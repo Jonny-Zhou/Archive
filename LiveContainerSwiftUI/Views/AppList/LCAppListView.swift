@@ -173,6 +173,13 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     @State private var gridSettingsPresent = false
     @State private var runningAppsTick = 0
 
+    // App folders (see LCFolderStore.swift)
+    @StateObject private var folderStore = LCFolderStore.shared
+    @State private var newFolderPromptPresent = false
+    @State private var newFolderName = ""
+    @State private var renameFolderTarget: LCFolder?
+    @State private var renameFolderName = ""
+
     @AppStorage("LCAppListGridMode", store: LCUtils.appGroupUserDefault) private var gridMode = false
     @AppStorage("LCAppGridColumns", store: LCUtils.appGroupUserDefault) private var gridColumns = 5
     @AppStorage("LCAppGridIconSize", store: LCUtils.appGroupUserDefault) private var gridIconSize = 0
@@ -213,6 +220,24 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         }
     }
     
+    var isSearching: Bool {
+        !searchContext.debouncedQuery.isEmpty
+    }
+
+    /// Apps shown on the main page: while searching, every match
+    /// (folders are bypassed); otherwise only ungrouped apps,
+    /// with folders rendered above them.
+    var mainPageApps: [LCAppModel] {
+        if isSearching {
+            return filteredApps
+        }
+        return filteredApps.filter { !folderStore.isFoldered($0) }
+    }
+
+    func folderApps(_ folder: LCFolder) -> [LCAppModel] {
+        folderStore.apps(inFolder: folder, from: sortedApps)
+    }
+
     var filteredHiddenApps: [LCAppModel] {
         let apps = sortedHiddenApps
         if searchContext.debouncedQuery.isEmpty || !sharedModel.isHiddenAppUnlocked {
@@ -236,9 +261,16 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 })
                 .hidden()
                 
-                appCollection(apps: filteredApps)
+                VStack(spacing: 12) {
+                    if !isSearching && !folderStore.folders.isEmpty {
+                        folderCollection
+                    }
+                    appCollection(apps: mainPageApps)
+                }
                 .padding()
                 .animation(searchContext.isTyping ? nil : .easeInOut, value: filteredApps)
+                .animation(searchContext.isTyping ? nil : .easeInOut, value: folderStore.folders)
+                .animation(searchContext.isTyping ? nil : .easeInOut, value: folderStore.membership)
 
                 VStack {
                     if LCUtils.appGroupUserDefault.bool(forKey: "LCStrictHiding") {
@@ -409,6 +441,14 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                                 Label("lc.appList.gridSettings".loc, systemImage: "square.grid.3x3.square")
                             }
                         }
+                        Divider()
+
+                        Button {
+                            newFolderName = ""
+                            newFolderPromptPresent = true
+                        } label: {
+                            Label("lc.folder.new".loc, systemImage: "folder.badge.plus")
+                        }
                     } label: {
                         Label("Sort by", systemImage: "line.3.horizontal.decrease.circle")
                     }
@@ -501,6 +541,36 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
             },
             actionCancel: {_ in
                 installUrlInput.close(result: nil)
+            }
+        )
+        .textFieldAlert(
+            isPresented: $newFolderPromptPresent,
+            title: "lc.folder.new".loc,
+            text: $newFolderName,
+            placeholder: "lc.folder.namePlaceholder".loc,
+            action: { newText in
+                if let newText {
+                    folderStore.createFolder(name: newText)
+                }
+            },
+            actionCancel: {_ in }
+        )
+        .textFieldAlert(
+            isPresented: Binding(
+                get: { renameFolderTarget != nil },
+                set: { if !$0 { renameFolderTarget = nil } }
+            ),
+            title: "lc.folder.rename".loc,
+            text: $renameFolderName,
+            placeholder: "lc.folder.namePlaceholder".loc,
+            action: { newText in
+                if let target = renameFolderTarget, let newText {
+                    folderStore.renameFolder(target, to: newText)
+                }
+                renameFolderTarget = nil
+            },
+            actionCancel: {_ in
+                renameFolderTarget = nil
             }
         )
         .sheet(isPresented: $jitAlert.show, onDismiss: {
@@ -691,6 +761,11 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         for app in sharedModel.hiddenApps {
             app.delegate = self
         }
+        // Forget folder membership of apps that are gone.
+        let validKeys = Set((sharedModel.apps + sharedModel.hiddenApps).compactMap {
+            LCFolderStore.appKey(for: $0)
+        })
+        folderStore.prune(validAppKeys: validKeys)
         didAppear = true
     }
 
@@ -718,6 +793,87 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 .transition(.scale)
             }
         }
+    }
+
+    /// Folders on the main page, above the ungrouped apps.
+    /// Tap opens the folder page; long-press renames or deletes
+    /// (deleting a folder never touches its apps).
+    @ViewBuilder
+    var folderCollection: some View {
+        if gridMode {
+            LazyVGrid(columns: gridLayoutColumns, spacing: 12) {
+                ForEach(folderStore.folders) { folder in
+                    let apps = folderApps(folder)
+                    LCFolderGridCell(folder: folder,
+                                     previewApps: Array(apps.prefix(4)),
+                                     appCount: apps.count,
+                                     iconSize: folderCellIconSize,
+                                     darkModeIcon: darkModeIcon)
+                        .onTapGesture {
+                            openFolder(folder)
+                        }
+                        .contextMenu {
+                            folderContextMenu(folder)
+                        }
+                }
+            }
+        } else {
+            LazyVStack(spacing: 12) {
+                ForEach(folderStore.folders) { folder in
+                    let apps = folderApps(folder)
+                    LCFolderBannerRow(folder: folder,
+                                      previewApps: Array(apps.prefix(4)),
+                                      appCount: apps.count,
+                                      darkModeIcon: darkModeIcon)
+                        .onTapGesture {
+                            openFolder(folder)
+                        }
+                        .contextMenu {
+                            folderContextMenu(folder)
+                        }
+                }
+            }
+        }
+    }
+
+    /// Mirrors LCAppGridView's cell icon sizing so folder cells
+    /// line up with app cells.
+    var folderCellIconSize: CGFloat {
+        let columns = effectiveGridColumns
+        let screenWidth = UIScreen.main.bounds.width
+        let cellWidth = (screenWidth - 32 - CGFloat(columns - 1) * 16) / CGFloat(columns)
+        let scale: CGFloat
+        switch gridIconSize {
+        case 1: scale = 0.85
+        case 2: scale = 0.7
+        default: scale = 1.0
+        }
+        return max(min(cellWidth * scale, cellWidth), 44)
+    }
+
+    @ViewBuilder
+    func folderContextMenu(_ folder: LCFolder) -> some View {
+        Button {
+            renameFolderName = folder.name
+            renameFolderTarget = folder
+        } label: {
+            Label("lc.folder.rename".loc, systemImage: "pencil")
+        }
+        Button(role: .destructive) {
+            folderStore.deleteFolder(folder)
+        } label: {
+            Label("lc.folder.delete".loc, systemImage: "trash")
+        }
+    }
+
+    func openFolder(_ folder: LCFolder) {
+        openNavigationView(view: AnyView(
+            LCFolderPageView(folder: folder,
+                             apps: { folderApps(folder) },
+                             content: { apps in
+                                 appCollection(apps: apps)
+                             })
+        ))
     }
 
     @ViewBuilder

@@ -609,6 +609,7 @@ private struct LCGridIconHost: UIViewRepresentable {
                                 Task { await actions.onCreateAppClip(app) }
                             },
                            ]))
+        rest.append(LCFolderStore.shared.addToFolderMenu(for: app))
         rest.append(UIAction(title: "lc.tabView.settings".loc,
                              image: UIImage(systemName: "gear")) { _ in
             actions.onOpenSettings(app)
