@@ -245,6 +245,8 @@ final class LCAppBannerViewController: UIViewController, UIContextMenuInteractio
         )
         sectionChildren.append(addToHomeScreenMenu)
 
+        sectionChildren.append(LCFolderStore.shared.addToFolderMenu(for: model))
+
         sectionChildren.append(UIAction(
             title: "lc.tabView.settings".loc,
             image: UIImage(systemName: "gear")
