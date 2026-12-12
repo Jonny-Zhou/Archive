@@ -268,6 +268,10 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                     appCollection(apps: mainPageApps)
                 }
                 .padding()
+                // Hide home icons while a pushed page (folder/settings)
+                // is open, so they don't show through its transparent
+                // background offset by the push parallax.
+                .opacity(isNavigationActive ? 0 : 1)
                 .animation(searchContext.isTyping ? nil : .easeInOut, value: filteredApps)
                 .animation(searchContext.isTyping ? nil : .easeInOut, value: folderStore.folders)
                 .animation(searchContext.isTyping ? nil : .easeInOut, value: folderStore.membership)
@@ -774,7 +778,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     // The 6-column option was removed from the grid settings
     // (Ann 2026-11-24); a stored 6 from before clamps to 5.
     var effectiveGridColumns: Int {
-        min(max(gridColumns, 3), 5)
+        min(max(gridColumns, 2), 5)
     }
 
     var gridLayoutColumns: [GridItem] {
