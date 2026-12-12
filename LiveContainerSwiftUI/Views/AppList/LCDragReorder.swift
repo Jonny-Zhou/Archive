@@ -66,6 +66,10 @@
 //    exit.
 //
 
+// Timing discrimination (swipe scrolls, hold+move
+// drags, hold opens the menu) and the upstream
+// be0c4ce sync landed across builds #61-#64.
+
 import SwiftUI
 import UIKit
 
