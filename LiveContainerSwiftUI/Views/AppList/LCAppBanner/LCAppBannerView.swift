@@ -118,17 +118,17 @@ final class LCAppBannerRootView: UIView {
 
             iconImageView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
             iconImageView.centerYAnchor.constraint(equalTo: centerYAnchor),
-            iconImageView.widthAnchor.constraint(equalToConstant: 60),
-            iconImageView.heightAnchor.constraint(equalToConstant: 60),
+            iconImageView.widthAnchor.constraint(equalToConstant: 52),
+            iconImageView.heightAnchor.constraint(equalToConstant: 52),
 
             detailStack.leadingAnchor.constraint(equalTo: iconImageView.trailingAnchor, constant: 10),
-            detailStack.trailingAnchor.constraint(lessThanOrEqualTo: runControl.leadingAnchor, constant: -10),
+            detailStack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -14),
             detailStack.centerYAnchor.constraint(equalTo: centerYAnchor),
 
-            runControl.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
-            runControl.centerYAnchor.constraint(equalTo: centerYAnchor),
-            runControl.widthAnchor.constraint(equalToConstant: 70),
-            runControl.heightAnchor.constraint(equalToConstant: 32)
+            runControl.leadingAnchor.constraint(equalTo: leadingAnchor),
+            runControl.trailingAnchor.constraint(equalTo: trailingAnchor),
+            runControl.topAnchor.constraint(equalTo: topAnchor),
+            runControl.bottomAnchor.constraint(equalTo: bottomAnchor)
         ])
     }
 
@@ -154,11 +154,12 @@ final class LCAppBannerRootView: UIView {
         iconImageView.image = icon
         nameLabel.text = model.displayName
         nameLabel.textColor = .label
-        versionLabel.text = "\(model.version) - \(model.bundleIdentifier)"
+        versionLabel.text = model.version
         versionLabel.textColor = textColor
         remarkLabel.text = model.uiRemark
         remarkLabel.textColor = textColor.withAlphaComponent(0.8)
-        remarkLabel.isHidden = model.uiRemark.isEmpty
+        remarkLabel.isHidden = true
+        containerLabel.isHidden = true
         containerLabel.text = model.uiSelectedContainer?.name ?? "lc.appBanner.noDataFolder".loc
         containerLabel.textColor = textColor
 
@@ -365,10 +366,13 @@ final class LCAppBannerRunControl: UIControl {
 
     private func setupView() {
         clipsToBounds = true
+        baseLayer.isHidden = true
+        progressCircleLayer.isHidden = true
         layer.addSublayer(baseLayer)
         layer.addSublayer(progressCircleLayer)
 
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        titleLabel.isHidden = true
         titleLabel.text = "lc.appBanner.run".loc
         titleLabel.textColor = .white
         titleLabel.font = .systemFont(ofSize: 16, weight: .bold)
