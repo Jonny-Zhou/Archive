@@ -182,11 +182,19 @@ class LCAppSortManager: ObservableObject {
         guard let targetId = getUniqueIdentifier(for: target), draggedId != targetId else { return }
         var ids = sortedApps.compactMap { getUniqueIdentifier(for: $0) }
         guard let from = ids.firstIndex(of: draggedId) else { return }
+        // Already immediately before the target: hover
+        // re-fires after each shift, so skip no-op moves
+        // instead of churning the order.
+        if from + 1 < ids.count, ids[from + 1] == targetId { return }
         ids.remove(at: from)
         guard let to = ids.firstIndex(of: targetId) else { return }
         ids.insert(draggedId, at: to)
-        customSortOrder = ids
-        if appSortType != .custom { appSortType = .custom }
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+            customSortOrder = ids
+            // Internal only: the sort menu no longer
+            // lists "custom", and nothing pops up.
+            if appSortType != .custom { appSortType = .custom }
+        }
     }
 
     private func sortByCustomOrder(_ appList: [LCAppModel], customSortOrder: [String]) -> [LCAppModel] {

@@ -169,7 +169,6 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     
     @State private var helpPresent = false
     
-    @State private var customSortViewPresent = false
 
     @State private var gridSettingsPresent = false
     @State private var runningAppsTick = 0
@@ -422,24 +421,16 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
+                        // "Custom" is an internal state only
+                        // (Jonny 2026-12-13): dragging writes
+                        // the manual order silently — no
+                        // menu entry, no page popping up.
+                        // Picking another sort here shows
+                        // that sort until the next drag.
                         Picker("Sort by", selection: $sharedAppSortManager.appSortType) {
-                            ForEach(AppSortType.allCases, id: \.self) { sortType in
+                            ForEach(AppSortType.allCases.filter { $0 != .custom }, id: \.self) { sortType in
                                 Label(sortType.displayName, systemImage: sortType.systemImage)
                                     .tag(sortType)
-                            }
-                        }
-                        .onChange(of: sharedAppSortManager.appSortType) { newValue in
-                            if sharedAppSortManager.appSortType == .custom {
-                                customSortViewPresent = true
-                            }
-                        }
-                        if sharedAppSortManager.appSortType == .custom {
-                            Divider()
-
-                            Button {
-                                customSortViewPresent = true
-                            } label: {
-                                Label("lc.appList.sort.customManage".loc, systemImage: "slider.horizontal.3")
                             }
                         }
                         Divider()
@@ -606,9 +597,6 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         }
         .sheet(isPresented: $helpPresent) {
             LCHelpView(isPresent: $helpPresent)
-        }
-        .sheet(isPresented: $customSortViewPresent) {
-            LCCustomSortView()
         }
         .sheet(isPresented: $gridSettingsPresent) {
             LCAppGridSettingsView()
@@ -812,14 +800,22 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
             LazyVGrid(columns: listLayoutColumns, spacing: 12) {
                 ForEach(apps, id: \.self) { app in
                     appBannerWithClose(app)
-                        .modifier(ReorderDragModifier(payload: sharedAppSortManager.getUniqueIdentifier(for: app) ?? "") { dragged in sharedAppSortManager.moveApp(draggedId: dragged, before: app) })
+                        .modifier(ReorderDragModifier(
+                        payload: sharedAppSortManager.getUniqueIdentifier(for: app) ?? "",
+                        preview: { LCAppDragPreview(app: app, darkModeIcon: darkModeIcon) },
+                        onHover: { dragged in sharedAppSortManager.moveApp(draggedId: dragged, before: app) }
+                    ) { dragged in sharedAppSortManager.moveApp(draggedId: dragged, before: app) })
                 }
             }
         } else {
             LazyVStack {
                 ForEach(apps, id: \.self) { app in
                     appBannerWithClose(app)
-                        .modifier(ReorderDragModifier(payload: sharedAppSortManager.getUniqueIdentifier(for: app) ?? "") { dragged in sharedAppSortManager.moveApp(draggedId: dragged, before: app) })
+                        .modifier(ReorderDragModifier(
+                        payload: sharedAppSortManager.getUniqueIdentifier(for: app) ?? "",
+                        preview: { LCAppDragPreview(app: app, darkModeIcon: darkModeIcon) },
+                        onHover: { dragged in sharedAppSortManager.moveApp(draggedId: dragged, before: app) }
+                    ) { dragged in sharedAppSortManager.moveApp(draggedId: dragged, before: app) })
                 }
                 .transition(.scale)
             }
@@ -846,7 +842,16 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                         .contextMenu {
                             folderContextMenu(folder)
                         }
-                        .modifier(ReorderDragModifier(payload: "folder:\(folder.id.uuidString)") { dragged in
+                        .modifier(ReorderDragModifier(
+                            payload: "folder:\(folder.id.uuidString)",
+                            preview: { LCFolderDragPreview(folder: folder, previewApps: Array(apps.prefix(4)), appCount: apps.count, darkModeIcon: darkModeIcon) },
+                            onHover: { dragged in
+                                if dragged.hasPrefix("folder:"), let id = UUID(uuidString: String(dragged.dropFirst(7))) {
+                                    folderStore.moveFolder(id: id, before: folder)
+                                }
+                            },
+                            highlightOnAppHover: true
+                        ) { dragged in
                             if dragged.hasPrefix("folder:"), let id = UUID(uuidString: String(dragged.dropFirst(7))) {
                                 folderStore.moveFolder(id: id, before: folder)
                             } else if let app = sortedApps.first(where: { sharedAppSortManager.matches(uniqueId: dragged, app: $0) }) {
@@ -870,7 +875,16 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                         .contextMenu {
                             folderContextMenu(folder)
                         }
-                        .modifier(ReorderDragModifier(payload: "folder:\(folder.id.uuidString)") { dragged in
+                        .modifier(ReorderDragModifier(
+                            payload: "folder:\(folder.id.uuidString)",
+                            preview: { LCFolderDragPreview(folder: folder, previewApps: Array(apps.prefix(4)), appCount: apps.count, darkModeIcon: darkModeIcon) },
+                            onHover: { dragged in
+                                if dragged.hasPrefix("folder:"), let id = UUID(uuidString: String(dragged.dropFirst(7))) {
+                                    folderStore.moveFolder(id: id, before: folder)
+                                }
+                            },
+                            highlightOnAppHover: true
+                        ) { dragged in
                             if dragged.hasPrefix("folder:"), let id = UUID(uuidString: String(dragged.dropFirst(7))) {
                                 folderStore.moveFolder(id: id, before: folder)
                             } else if let app = sortedApps.first(where: { sharedAppSortManager.matches(uniqueId: dragged, app: $0) }) {
@@ -894,7 +908,16 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                         .contextMenu {
                             folderContextMenu(folder)
                         }
-                        .modifier(ReorderDragModifier(payload: "folder:\(folder.id.uuidString)") { dragged in
+                        .modifier(ReorderDragModifier(
+                            payload: "folder:\(folder.id.uuidString)",
+                            preview: { LCFolderDragPreview(folder: folder, previewApps: Array(apps.prefix(4)), appCount: apps.count, darkModeIcon: darkModeIcon) },
+                            onHover: { dragged in
+                                if dragged.hasPrefix("folder:"), let id = UUID(uuidString: String(dragged.dropFirst(7))) {
+                                    folderStore.moveFolder(id: id, before: folder)
+                                }
+                            },
+                            highlightOnAppHover: true
+                        ) { dragged in
                             if dragged.hasPrefix("folder:"), let id = UUID(uuidString: String(dragged.dropFirst(7))) {
                                 folderStore.moveFolder(id: id, before: folder)
                             } else if let app = sortedApps.first(where: { sharedAppSortManager.matches(uniqueId: dragged, app: $0) }) {

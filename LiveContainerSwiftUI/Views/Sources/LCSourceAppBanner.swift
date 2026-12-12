@@ -234,7 +234,10 @@ struct LCSourceAppBanner: View {
     /// Outer frame copied from the App page's
     /// 2-column list card (LCAppBannerRootView), so
     /// the two card families are the same size on
-    /// screen: 88pt tall, 22pt continuous corner,
+    /// screen: 100pt tall (Jonny 2026-12-13: a
+    /// little more air than the App card's 88, the
+    /// source card carries more rows), 22pt
+    /// continuous corner,
     /// 14pt horizontal padding, 52pt icon with a
     /// 16pt continuous corner, 10pt between the
     /// icon column and the text column, regular
@@ -250,8 +253,8 @@ struct LCSourceAppBanner: View {
     /// (MM-dd); the right column carries the name,
     /// the version line and the install button at
     /// its normal size. Left column height: icon
-    /// 52 + 2 + capsule 16 + 1 + date 12 = 83 ≤ 88,
-    /// and the 88 frame centres it — fixed heights
+    /// 52 + 4 + capsule 16 + 3 + date 12 = 87 ≤ 100,
+    /// and the 100 frame centres it — fixed heights
     /// throughout, so the lazy grid still computes
     /// row offsets arithmetically instead of
     /// measuring cards, which is what keeps a
@@ -266,27 +269,27 @@ struct LCSourceAppBanner: View {
                     .frame(width: 52, height: 52)
                     .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                 sourceCapsule
-                    .padding(.top, 2)
+                    .padding(.top, 4)
                 if let dateText = updateDateText {
                     Text(dateText)
                         .font(.system(size: 10))
                         .foregroundStyle(dateTextColor)
                         .lineLimit(1)
-                        .padding(.top, 1)
+                        .padding(.top, 3)
                 }
             }
             VStack(alignment: .leading, spacing: 0) {
                 nameText
                 versionText
-                    .padding(.top, 2)
-                LCSourceInstallButton(app: app, buttonState: buttonState, tint: primaryColor, action: action)
                     .padding(.top, 4)
+                LCSourceInstallButton(app: app, buttonState: buttonState, tint: primaryColor, compact: true, action: action)
+                    .padding(.top, 6)
             }
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .frame(height: 88)
+        .frame(height: 100)
         .background { listCardBackground }
         .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         .onTapGesture { showDetail = true }

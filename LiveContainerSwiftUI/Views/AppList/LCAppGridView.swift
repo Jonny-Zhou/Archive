@@ -73,7 +73,11 @@ struct LCAppGridView: View {
                     actions: actions,
                     onUninstall: { runUninstallFlow(app) }
                 )
-                .modifier(ReorderDragModifier(payload: LCAppSortManager.shared.getUniqueIdentifier(for: app) ?? "") { dragged in onReorder?(dragged, app) })
+                .modifier(ReorderDragModifier(
+                    payload: LCAppSortManager.shared.getUniqueIdentifier(for: app) ?? "",
+                    preview: { LCAppDragPreview(app: app, darkModeIcon: darkModeIcon) },
+                    onHover: { dragged in onReorder?(dragged, app) }
+                ) { dragged in onReorder?(dragged, app) })
             }
         }
     }

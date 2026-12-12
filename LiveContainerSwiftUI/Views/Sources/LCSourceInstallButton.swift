@@ -56,9 +56,9 @@ struct LCSourceInstallButton: View {
     var compact: Bool = false
     let action: () -> Void
 
-    private var pillHeight: CGFloat { wide ? 36 : (compact ? 28 : 32) }
-    private var pillHPadding: CGFloat { wide ? 0 : (compact ? 12 : 18) }
-    private var pillFont: Font { compact ? .system(size: 13, weight: .bold) : .body.weight(.bold) }
+    private var pillHeight: CGFloat { wide ? 36 : (compact ? 26 : 32) }
+    private var pillHPadding: CGFloat { wide ? 0 : (compact ? 10 : 18) }
+    private var pillFont: Font { compact ? .system(size: 12, weight: .bold) : .body.weight(.bold) }
 
     @EnvironmentObject private var downloadHelper: DownloadHelper
     @ObservedObject private var store = LCDownloadStore.shared

@@ -2820,7 +2820,7 @@ public struct MultitaskDockSwiftView: View {
     @State private var dragOffset = CGSize.zero
     @State private var isMoving: Bool = false
     @State private var homeLongPressTriggered = false
-    @State private var showCloseAllConfirm = false
+
 
     /// The icons' pop state (Ann 2026-12-01, Weizhu's pop
     /// ported): seated (true) at rest. An opening dock
@@ -2937,7 +2937,9 @@ public struct MultitaskDockSwiftView: View {
                             .onEnded { _ in
                                 homeLongPressTriggered = true
                                 UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                                showCloseAllConfirm = true
+                                // No confirmation (Jonny 2026-12-13):
+                                // long-press closes everything at once.
+                                dockManager.closeAllApps()
                             }
                     )
                     .opacity(popShown || iconPopMode == 2 ? 1 : 0)
@@ -2972,12 +2974,6 @@ public struct MultitaskDockSwiftView: View {
             // the top and bottom so the end icons stay
             // inside the glass (see dockEndExtra).
             .padding(.vertical, dynamicPadding + dockManager.dockEndExtra(for: dockManager.dockWidth))
-            .alert("lc.multitask.closeAllTitle".loc, isPresented: $showCloseAllConfirm) {
-                Button("lc.common.no".loc, role: .cancel) {}
-                Button("lc.multitask.closeAllConfirm".loc, role: .destructive) {
-                    dockManager.closeAllApps()
-                }
-            }
             // Pill-shaped dock (Ann 2026-11-22): a capsule reads as
             // one floating control, not a panel. (The collapsed
             // resting visual is the handle.)

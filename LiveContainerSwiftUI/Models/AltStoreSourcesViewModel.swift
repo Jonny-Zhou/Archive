@@ -786,6 +786,16 @@ enum AltStoreSourceLoader {
             return nil
         }
 
+        // Aggregator sources pad their lists with
+        // non-app entries (announcements, certificate
+        // ads). Jonny 2026-12-13: keep them out of
+        // every list, search and count. The patterns
+        // are narrow so real apps are never caught.
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedName.hasPrefix("【公告】") || trimmedName.contains("P12个人证书") {
+            return nil
+        }
+
         // Non-standard ("91-style") sources carry no
         // bundleIdentifier at all; dropping those apps
         // used to empty the whole source. Synthesize a

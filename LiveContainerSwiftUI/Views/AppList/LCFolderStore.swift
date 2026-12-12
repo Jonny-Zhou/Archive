@@ -80,9 +80,12 @@ final class LCFolderStore: ObservableObject {
 
     func moveFolder(id: UUID, before target: LCFolder) {
         guard id != target.id, let from = folders.firstIndex(where: { $0.id == id }) else { return }
-        let folder = folders.remove(at: from)
-        guard let to = folders.firstIndex(where: { $0.id == target.id }) else { folders.insert(folder, at: from); return }
-        folders.insert(folder, at: to)
+        if from + 1 < folders.count, folders[from + 1].id == target.id { return }
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+            let folder = folders.remove(at: from)
+            guard let to = folders.firstIndex(where: { $0.id == target.id }) else { folders.insert(folder, at: from); return }
+            folders.insert(folder, at: to)
+        }
         save()
     }
 
