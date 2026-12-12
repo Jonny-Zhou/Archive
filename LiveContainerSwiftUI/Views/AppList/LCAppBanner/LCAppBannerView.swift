@@ -67,7 +67,9 @@ final class LCAppBannerRootView: UIView {
         iconImageView.clipsToBounds = true
         iconImageView.isAccessibilityElement = false
 
-        configureLabel(nameLabel, font: .systemFont(ofSize: 16, weight: .bold))
+        configureLabel(nameLabel, font: .systemFont(ofSize: 15, weight: .semibold))
+        nameLabel.adjustsFontSizeToFitWidth = true
+        nameLabel.minimumScaleFactor = 0.75
         configureLabel(versionLabel, font: .systemFont(ofSize: 12))
         configureLabel(remarkLabel, font: .systemFont(ofSize: 10))
         configureLabel(containerLabel, font: .systemFont(ofSize: 8))
@@ -428,7 +430,7 @@ final class LCAppBannerRunControl: UIControl {
         baseLayer.backgroundColor = color.withAlphaComponent(isSigning ? 0.2 : 1).cgColor
         progressCircleLayer.backgroundColor = color.cgColor
         progressCircleLayer.isHidden = !isSigning
-        titleLabel.isHidden = isSigning
+        titleLabel.isHidden = true
         if isSigning {
             activityIndicator.startAnimating()
             accessibilityValue = NumberFormatter.localizedString(from: NSNumber(value: self.progress), number: .percent)
