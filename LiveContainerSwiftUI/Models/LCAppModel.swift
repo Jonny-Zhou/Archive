@@ -160,7 +160,8 @@ class LCAppModel: ObservableObject, Hashable {
     
     public var displayName: String {
         get {
-            return appInfo.displayName() ?? "?"
+            return LCCustomizationStore.shared.customName(for: self)
+                ?? appInfo.displayName() ?? "?"
         }
     }
     
