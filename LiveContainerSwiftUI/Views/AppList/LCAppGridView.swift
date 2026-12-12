@@ -666,11 +666,17 @@ private struct LCAppGridCell: View {
                 .frame(width: hostSize, height: hostSize)
                 .offset(x: badgeSize * 0.125, y: -badgeSize * 0.125)
 
-            Text(app.displayName)
-                .font(.footnote)
-                .lineLimit(2)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: .infinity, minHeight: 34, alignment: .top)
+            VStack(spacing: 0) {
+                Text(app.displayName)
+                    .font(.footnote)
+                    .lineLimit(1)
+                Text(app.appInfo.version() ?? "")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity, minHeight: 34, alignment: .top)
         }
         .frame(maxWidth: .infinity)
     }

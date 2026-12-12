@@ -223,6 +223,19 @@ extension LCFolderStore {
 
 // MARK: - Folder cells
 
+/// Liquid Glass folder backdrop, falling back to the old flat
+/// secondary background where glass is unavailable.
+@ViewBuilder
+func folderGlassBackground(cornerRadius: CGFloat) -> some View {
+    if #available(iOS 26.0, *), SharedModel.isLiquidGlassEnabled {
+        Color.clear
+            .glassEffect(.regular, in: RoundedRectangle(cornerRadius: cornerRadius))
+    } else {
+        RoundedRectangle(cornerRadius: cornerRadius)
+            .fill(Color(.secondarySystemBackground))
+    }
+}
+
 /// Mini 2x2 preview of the folder's first apps inside a rounded
 /// square the size of an app icon, like the iOS home screen.
 struct LCFolderIconView: View {
@@ -235,8 +248,7 @@ struct LCFolderIconView: View {
         let spacing = size * 0.06
         let mini = (size - padding * 2 - spacing) / 2
         ZStack {
-            RoundedRectangle(cornerRadius: size * 0.2667)
-                .fill(Color(.secondarySystemBackground))
+            folderGlassBackground(cornerRadius: size * 0.2667)
             if previewApps.isEmpty {
                 Image(systemName: "folder.fill")
                     .font(.system(size: size * 0.42))
@@ -323,8 +335,7 @@ struct LCFolderBannerRow: View {
         }
         .padding(.horizontal, 14)
         .frame(height: 88)
-        .background(Color(.secondarySystemBackground))
-        .clipShape(RoundedRectangle(cornerRadius: 22))
+        .background { folderGlassBackground(cornerRadius: 22) }
         .contentShape(Rectangle())
     }
 }
