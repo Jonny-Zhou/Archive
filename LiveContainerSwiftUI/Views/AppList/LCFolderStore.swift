@@ -253,9 +253,11 @@ func folderGlassBackground(cornerRadius: CGFloat, tint: Color? = nil) -> some Vi
         if let tint {
             Color.clear
                 .glassEffect(.regular.tint(tint.opacity(0.18)), in: RoundedRectangle(cornerRadius: cornerRadius))
+                .overlay { LCFrostOverlay(shape: RoundedRectangle(cornerRadius: cornerRadius)) }
         } else {
             Color.clear
                 .glassEffect(.regular, in: RoundedRectangle(cornerRadius: cornerRadius))
+                .overlay { LCFrostOverlay(shape: RoundedRectangle(cornerRadius: cornerRadius)) }
         }
     } else if let tint {
         RoundedRectangle(cornerRadius: cornerRadius)
@@ -336,9 +338,12 @@ struct LCFolderGridCell: View {
                     .lineLimit(1)
                 Text("lc.folder.appCount %lld".localizeWithFormat(appCount))
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.primary.opacity(0.8))
                     .lineLimit(1)
             }
+            // Type straight on the wallpaper takes
+            // the halo (Jonny 2026-12-13, #57).
+            .lcWallpaperTextShadow()
             .multilineTextAlignment(.center)
             .frame(maxWidth: .infinity, minHeight: 34, alignment: .top)
         }
@@ -409,7 +414,8 @@ struct LCFolderPageView<Content: View>: View {
             let folderApps = apps()
             if folderApps.isEmpty {
                 Text("lc.folder.empty".loc)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.primary.opacity(0.75))
+                    .lcWallpaperTextShadow()
                     .padding(.top, 48)
             } else {
                 content(folderApps)
@@ -420,7 +426,7 @@ struct LCFolderPageView<Content: View>: View {
         .onPreferenceChange(LCDragFrameKey.self) { frames in
             dragController.setFrames(frames, scope: dragScope)
         }
-        .lcScrollDisabled(dragController.isDragActive)
+        .lcScrollDisabled(dragController.isScrollLocked)
         .onDisappear {
             dragController.cancel()
         }

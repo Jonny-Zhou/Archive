@@ -252,6 +252,21 @@ func lcCardColor(forKey key: String) -> Color {
     return Color(red: rgb.r, green: rgb.g, blue: rgb.b)
 }
 
+/// The core of a version string for card display
+/// (Jonny 2026-12-13, #57): the first three numeric
+/// segments — "4.3.0.100.101" reads as "4.3.0" on a
+/// card. Fewer than three segments (or a
+/// non-numeric segment before the third) keeps the
+/// string as stated; the detail page always shows
+/// the full version.
+func lcCoreVersion(_ version: String) -> String {
+    let parts = version.split(separator: ".", omittingEmptySubsequences: false)
+    guard parts.count > 3 else { return version }
+    let head = parts.prefix(3)
+    guard head.allSatisfy({ !$0.isEmpty && $0.allSatisfy(\.isNumber) }) else { return version }
+    return head.joined(separator: ".")
+}
+
 /// Segment-wise numeric version comparison (1.10 > 1.9); non-numeric
 /// segments count as 0.
 func lcIsVersion(_ a: String, newerThan b: String) -> Bool {

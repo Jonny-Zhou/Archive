@@ -122,6 +122,17 @@ final class LCDragController: ObservableObject {
 
     var isDragActive: Bool { draggingID != nil }
 
+    /// Scroll locks only once the drag is truly
+    /// moving (Jonny 2026-12-13, #57): locking at
+    /// arm time (long press recognised, finger
+    /// still) let the scroll-disabled toggle land
+    /// mid-touch, and a gesture cancelled that way
+    /// never delivered its end — the controller
+    /// stayed armed, scroll stayed locked, and
+    /// every later drag ran on stale state and
+    /// snapped back.
+    var isScrollLocked: Bool { draggingID != nil && hasMoved }
+
     // MARK: Frames
 
     func setFrames(_ frames: [String: CGRect], scope: String) {
@@ -168,7 +179,11 @@ final class LCDragController: ObservableObject {
     // MARK: Drag lifecycle
 
     func begin(id: String, collection: LCDragCollectionInfo) {
-        guard draggingID == nil, collection.ids.contains(id) else { return }
+        // Self-heal: a drag left armed by a
+        // cancelled gesture must not poison the
+        // next one (the #57 stuck state).
+        if draggingID != nil { reset() }
+        guard collection.ids.contains(id) else { return }
         let frames = framesByScope[collection.scope] ?? [:]
         self.collection = collection
         originalOrder = collection.ids
@@ -346,6 +361,14 @@ struct LCDragModifier: ViewModifier {
 
     private var isDragged: Bool { controller.isDragging(id) }
 
+    /// True while this card's gesture sequence is
+    /// live. GestureState resets on cancellation
+    /// too — the one signal a cancelled gesture
+    /// still sends — so the onChange below ends
+    /// the drag even when onEnded never fires
+    /// (scroll view takeover, scroll-lock toggle).
+    @GestureState private var gestureLive = false
+
     func body(content: Content) -> some View {
         let card = content
             // Measured inside the offset: this frame
@@ -379,15 +402,28 @@ struct LCDragModifier: ViewModifier {
             .animation(.spring(response: 0.25, dampingFraction: 0.8), value: isDragged)
 
         if enabled {
-            card.gesture(dragGesture)
+            // Simultaneous, never exclusive (Jonny
+            // 2026-12-13, #57): the scroll pan must
+            // keep its claim until the long press
+            // has actually recognised — an exclusive
+            // gesture on every card starved the
+            // scroll view, and the App page stopped
+            // scrolling over cards again.
+            card.simultaneousGesture(dragGesture)
+                .onChange(of: gestureLive) { live in
+                    if !live { controller.end() }
+                }
         } else {
             card
         }
     }
 
     private var dragGesture: some Gesture {
-        LongPressGesture(minimumDuration: 0.4, maximumDistance: 12)
+        LongPressGesture(minimumDuration: 0.4, maximumDistance: 10)
             .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named(LCDragSpace.name)))
+            .updating($gestureLive) { _, state, _ in
+                state = true
+            }
             .onChanged { value in
                 switch value {
                 case .first(true):

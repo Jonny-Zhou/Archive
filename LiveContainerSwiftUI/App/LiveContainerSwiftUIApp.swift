@@ -11,6 +11,9 @@ struct LiveContainerSwiftUIApp : SwiftUI.App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
     
     init() {
+        // Title halo over the wallpaper (Jonny
+        // 2026-12-13, #57 light-mode readability).
+        lcInstallNavigationTitleShadow()
         let fm = FileManager()
         var tempApps: [LCAppModel] = []
         var tempArm32EmuApps: [LCAppModel] = []

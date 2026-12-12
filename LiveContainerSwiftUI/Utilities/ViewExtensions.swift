@@ -329,6 +329,111 @@ extension UIViewController {
 // Tinted variants keep the cards' 0.18 tint unless
 // a caller asks for a stronger selection tint.
 
+/// The frost layer that rides on every glass
+/// surface (Jonny 2026-12-13, #57 device feedback):
+/// regular glass over a bright wallpaper washed
+/// the light-mode text out — black type on clear
+/// glass over a busy photo has almost no contrast
+/// where the photo runs light, and the wallpaper's
+/// own brightness does not follow the appearance.
+/// A white frost in light mode (black, far
+/// lighter, in dark — dark already read well and
+/// stays near-untouched) gives the type a floor
+/// to stand on while the wallpaper still shows
+/// through the glass around it.
+struct LCFrostOverlay<S: Shape>: View {
+    let shape: S
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        shape.fill(colorScheme == .dark
+            ? Color.black.opacity(0.10)
+            : Color.white.opacity(0.30))
+    }
+}
+
+/// The same frost as a dynamic UIColor, for the
+/// UIKit glass surfaces (the two banner cards,
+/// the search field).
+func lcFrostUIColor() -> UIColor {
+    UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor.black.withAlphaComponent(0.10)
+            : UIColor.white.withAlphaComponent(0.30)
+    }
+}
+
+/// Installs the frost view into a glass effect
+/// view's content view, pinned to its edges.
+/// Idempotent by tag, so update paths that run
+/// per render can call it freely.
+func lcInstallFrost(in effectView: UIVisualEffectView) {
+    let tag = 774412
+    if effectView.contentView.subviews.contains(where: { $0.tag == tag }) { return }
+    let frost = UIView()
+    frost.tag = tag
+    frost.isUserInteractionEnabled = false
+    frost.backgroundColor = lcFrostUIColor()
+    frost.translatesAutoresizingMaskIntoConstraints = false
+    effectView.contentView.addSubview(frost)
+    NSLayoutConstraint.activate([
+        frost.leadingAnchor.constraint(equalTo: effectView.contentView.leadingAnchor),
+        frost.trailingAnchor.constraint(equalTo: effectView.contentView.trailingAnchor),
+        frost.topAnchor.constraint(equalTo: effectView.contentView.topAnchor),
+        frost.bottomAnchor.constraint(equalTo: effectView.contentView.bottomAnchor),
+    ])
+}
+
+/// A soft halo for type that sits directly on the
+/// wallpaper (grid names, section headers): white
+/// behind black type in light mode, black behind
+/// white type in dark — the wallpaper's local
+/// brightness is unknowable, the halo is not.
+struct LCWallpaperTextShadow: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        content.shadow(color: colorScheme == .dark
+                ? Color.black.opacity(0.55)
+                : Color.white.opacity(0.65),
+            radius: 3, x: 0, y: 0.5)
+    }
+}
+
+extension View {
+    func lcWallpaperTextShadow() -> some View {
+        modifier(LCWallpaperTextShadow())
+    }
+}
+
+/// Navigation titles sit straight on the wallpaper
+/// (the bar itself is transparent over it), so the
+/// large titles take the same halo as grid type:
+/// a dynamic shadow in the title attributes —
+/// white in light mode, black in dark. Installed
+/// once at launch; the bar's own glass (iOS 26
+/// scroll-edge) is untouched.
+func lcInstallNavigationTitleShadow() {
+    let shadow = NSShadow()
+    shadow.shadowColor = UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor.black.withAlphaComponent(0.55)
+            : UIColor.white.withAlphaComponent(0.65)
+    }
+    shadow.shadowBlurRadius = 4
+    shadow.shadowOffset = CGSize(width: 0, height: 0.5)
+    let appearance = UINavigationBarAppearance()
+    // Transparent, as the bar already reads over
+    // the wallpaper; only the title halo is new.
+    appearance.configureWithTransparentBackground()
+    appearance.largeTitleTextAttributes = [.shadow: shadow]
+    appearance.titleTextAttributes = [.shadow: shadow]
+    UINavigationBar.appearance().standardAppearance = appearance
+    UINavigationBar.appearance().scrollEdgeAppearance = appearance
+    UINavigationBar.appearance().compactAppearance = appearance
+    UINavigationBar.appearance().compactScrollEdgeAppearance = appearance
+}
+
 /// Capsule glass background (segmented control,
 /// filter chips). `tint` nil = clear glass;
 /// `fallbackFill` nil = thin material below iOS 26,
@@ -342,9 +447,11 @@ func lcGlassCapsuleBackground(tint: Color? = nil,
         if let tint {
             Color.clear
                 .glassEffect(.regular.tint(tint.opacity(tintOpacity)), in: .capsule)
+                .overlay { LCFrostOverlay(shape: Capsule()) }
         } else {
             Color.clear
                 .glassEffect(.regular, in: .capsule)
+                .overlay { LCFrostOverlay(shape: Capsule()) }
         }
     } else if let fallbackFill {
         Capsule().fill(fallbackFill)
@@ -363,9 +470,11 @@ func lcGlassRoundedBackground(cornerRadius: CGFloat, tint: Color? = nil) -> some
         if let tint {
             Color.clear
                 .glassEffect(.regular.tint(tint.opacity(0.18)), in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                .overlay { LCFrostOverlay(shape: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)) }
         } else {
             Color.clear
                 .glassEffect(.regular, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                .overlay { LCFrostOverlay(shape: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)) }
         }
     } else {
         RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
@@ -387,6 +496,7 @@ struct LCGlassRowBackground: View {
         if #available(iOS 26.0, *), SharedModel.isLiquidGlassEnabled {
             Color.clear
                 .glassEffect(.regular, in: Rectangle())
+                .overlay { LCFrostOverlay(shape: Rectangle()) }
         } else {
             Rectangle().fill(.thinMaterial)
         }
@@ -402,11 +512,26 @@ struct LCGlassRowBackground: View {
 /// .listRowBackground(LCGlassRowBackground()) on
 /// each Section so the rows themselves turn glass.
 struct LCGlassFormModifier: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
+
     func body(content: Content) -> some View {
+        // No hairlines between glass rows (Jonny
+        // 2026-12-13, #57: the separators read as
+        // bright scratches across the glass slab),
+        // and a whisper of scrim behind the whole
+        // form so section headers and footers —
+        // type straight on the wallpaper — keep
+        // their contrast in light mode. The rows'
+        // own frost does the rest.
+        let base = content
+            .listRowSeparator(.hidden)
+            .background(colorScheme == .dark
+                ? Color.black.opacity(0.10)
+                : Color.white.opacity(0.16))
         if #available(iOS 16.0, *) {
-            content.scrollContentBackground(.hidden)
+            base.scrollContentBackground(.hidden)
         } else {
-            content.background(LCScrollBackgroundClearer())
+            base.background(LCScrollBackgroundClearer())
         }
     }
 }
@@ -610,6 +735,10 @@ final class LCSearchFieldGlassView: UIVisualEffectView {
         super.init(effect: effect)
         clipsToBounds = true
         layer.cornerCurve = .continuous
+        // The field's text and placeholder ride on
+        // this glass; the frost keeps them readable
+        // in light mode (Jonny 2026-12-13, #57).
+        lcInstallFrost(in: self)
     }
 
     @available(*, unavailable)

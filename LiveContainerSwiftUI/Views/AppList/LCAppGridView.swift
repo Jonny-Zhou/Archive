@@ -727,7 +727,7 @@ private struct LCAppGridCell: View {
                 Text(app.displayName)
                     .font(.footnote)
                     .lineLimit(1)
-                Text(app.appInfo.version() ?? "")
+                Text(lcCoreVersion(app.appInfo.version() ?? ""))
                     // Darkened (Jonny 2026-12-13): the
                     // secondary caption washed out over
                     // wallpaper. 80% primary, semibold.
@@ -735,6 +735,9 @@ private struct LCAppGridCell: View {
                     .foregroundStyle(Color.primary.opacity(0.8))
                     .lineLimit(1)
             }
+            // Type straight on the wallpaper takes
+            // the halo (Jonny 2026-12-13, #57).
+            .lcWallpaperTextShadow()
             .multilineTextAlignment(.center)
             .frame(maxWidth: .infinity, minHeight: 34, alignment: .top)
         }

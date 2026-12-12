@@ -89,6 +89,7 @@ private struct LCToastGlassBackground: ViewModifier {
         if #available(iOS 26.0, *), SharedModel.isLiquidGlassEnabled {
             content
                 .glassEffect(.regular, in: Capsule())
+                .overlay { LCFrostOverlay(shape: Capsule()) }
                 .shadow(color: .black.opacity(0.18), radius: 14, y: 6)
         } else {
             content

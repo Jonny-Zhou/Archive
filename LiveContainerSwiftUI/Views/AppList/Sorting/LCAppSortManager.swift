@@ -187,8 +187,10 @@ class LCAppSortManager: ObservableObject {
     /// the dragged id is reinserted next to its
     /// preview neighbours, so dragging inside a
     /// folder or the hidden section never reshuffles
-    /// the rest. Switches to custom sort silently —
-    /// internal only, no menu entry, no page.
+    /// the rest. Switches to custom sort — the
+    /// menu's 自定义 entry shows it selected
+    /// (restored Jonny 2026-12-13, #57), but no
+    /// page ever pops.
     func commitDragOrder(draggedId: String, collectionIds: [String], previewIndex: Int) {
         var order = customSortOrder
         // Seed from the current display order when
@@ -212,9 +214,20 @@ class LCAppSortManager: ObservableObject {
         } else {
             order.append(draggedId)
         }
+        // Land it beyond argument (Jonny
+        // 2026-12-13, #57: the drop snapped back
+        // under 安装时间）: switch to custom first
+        // so the order sink re-sorts too, write
+        // the order, then recompute both lists
+        // synchronously — no path leaves the old
+        // sort's arrangement on screen.
         withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
-            customSortOrder = order
             if appSortType != .custom { appSortType = .custom }
+            customSortOrder = order
+            sortedApps = getSortedApps(DataManager.shared.model.apps, sortType: .custom, customSortOrder: order)
+            if DataManager.shared.model.isHiddenAppUnlocked {
+                sortedHiddenApps = getSortedApps(DataManager.shared.model.hiddenApps, sortType: .custom, customSortOrder: order)
+            }
         }
     }
 

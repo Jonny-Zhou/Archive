@@ -468,7 +468,8 @@ struct LCSourcesView: View {
                 .foregroundColor(.secondary)
             Text(textKey.loc)
                 .multilineTextAlignment(.center)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.primary.opacity(0.75))
+                .lcWallpaperTextShadow()
         }
         .padding()
         .frame(maxWidth: .infinity, alignment: .center)

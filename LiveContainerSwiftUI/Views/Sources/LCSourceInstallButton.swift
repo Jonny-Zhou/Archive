@@ -155,13 +155,13 @@ struct LCSourceInstallButton: View {
                 if wide {
                     Image(systemName: "icloud.and.arrow.down")
                         .font(.system(size: 19, weight: .semibold))
-                        .foregroundStyle(tint)
+                        .foregroundStyle(Color.primary.opacity(0.8))
                         .frame(maxWidth: .infinity)
                         .frame(height: 36)
                 } else {
                     Image(systemName: "icloud.and.arrow.down")
                         .font(.system(size: compact ? 14 : 16, weight: .semibold))
-                        .foregroundStyle(tint)
+                        .foregroundStyle(Color.primary.opacity(0.8))
                         .frame(width: compact ? 52 : 64, height: pillHeight)
                 }
             }
@@ -181,7 +181,6 @@ struct LCSourceInstallButton: View {
             Text(buttonState.title)
                 .font(pillFont)
                 .lineLimit(1)
-                .minimumScaleFactor(0.1)
         }
         .foregroundColor(.secondary)
         .padding(.horizontal, pillHPadding)
@@ -198,11 +197,15 @@ struct LCSourceInstallButton: View {
             // The Ignored state rests grey (Ann 2026-11-27):
             // it is a toggle waiting to be lifted, not a
             // call to action, so it does not wear the tint.
+            // The tinted states take black or white by
+            // WCAG contrast against the tint (Jonny
+            // 2026-12-13, #57): the tint is the icon's
+            // colour, and a near-white icon (Facet) wore
+            // white text on a white capsule.
             Text(buttonState.title)
                 .font(pillFont)
-                .foregroundColor(buttonState == .ignored ? .secondary : .white)
+                .foregroundColor(buttonState == .ignored ? .secondary : lcContrastingTextColor(on: tint))
                 .lineLimit(1)
-                .minimumScaleFactor(0.1)
                 .padding(.horizontal, pillHPadding)
                 .frame(maxWidth: wide ? .infinity : nil)
                 .frame(height: pillHeight)

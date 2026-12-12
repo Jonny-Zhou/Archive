@@ -168,10 +168,11 @@ struct LCSourceAppBanner: View {
             app: app,
             source: source,
             buttonState: buttonState,
+            installedVersion: installedVersion,
             dynamicColors: dynamicColors,
             primaryColor: UIColor(primaryColor),
             iconColor: UIColor(iconTintColor),
-            textColor: UIColor(primaryColor.readableTextColor()),
+            textColor: UIColor.label.withAlphaComponent(0.85),
             phase: phase,
             statusText: phase.map {
                 lcSourceInstallStatusText(phase: $0, bundleID: app.bundleIdentifier, helper: downloadHelper)
@@ -246,18 +247,21 @@ struct LCSourceAppBanner: View {
     /// spacing, 16pt page padding on both pages).
     ///
     /// The information hierarchy is the native
-    /// large card's (Jonny 2026-12-13, after the
-    /// list card read as information-poor next to
-    /// it): name with the beta badge after it, the
-    /// date · size line (the install status while
-    /// a job runs), one truncated subtitle line,
-    /// and on the right the copy-link button, the
-    /// install button, and the version under it
-    /// right-aligned. The source capsule keeps its
-    /// spot under the icon in the left column. The
-    /// card is 112pt tall — a little more air than
-    /// the App card's 88, the source card carries
-    /// more rows — and fixed, so the lazy grid
+    /// large card's, trimmed to what a half-width
+    /// card can actually show (Jonny 2026-12-13,
+    /// #57: the subtitle line went — a card this
+    /// small never shows it whole): name with the
+    /// beta badge after it, the date · size line
+    /// (the install status while a job runs), and
+    /// on the right the copy-link and install
+    /// buttons on one row with the version under
+    /// them right-aligned. The source capsule
+    /// keeps its spot under the icon in the left
+    /// column. Every type size is fixed across
+    /// cards — nothing shrink-fits (Jonny's
+    /// baseline: same sizes on every card, long
+    /// versions core-trimmed instead). The card
+    /// is 100pt tall and fixed, so the lazy grid
     /// still computes row offsets arithmetically
     /// instead of measuring cards, which is what
     /// keeps a 23k-card mode swap fast. The install
@@ -270,8 +274,11 @@ struct LCSourceAppBanner: View {
                 SourceIconView(url: app.iconURL)
                     .frame(width: 52, height: 52)
                     .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                // Breathing room under the icon (Jonny
+                // 2026-12-13, #57: at 4pt the capsule
+                // read as stuck to the icon).
                 sourceCapsule
-                    .padding(.top, 4)
+                    .padding(.top, 8)
             }
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 5) {
@@ -281,37 +288,33 @@ struct LCSourceAppBanner: View {
                     }
                 }
                 dateSizeLine
-                if !subtitleLineText.isEmpty {
-                    Text(subtitleLineText)
-                        .font(.system(size: 11))
-                        .foregroundStyle(Color.primary.opacity(0.7))
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                }
                 Spacer(minLength: 0)
-                HStack(alignment: .bottom, spacing: 6) {
-                    if app.latestVersion?.downloadURL != nil {
-                        copyLinkButton
-                    }
-                    Spacer(minLength: 0)
-                    VStack(alignment: .trailing, spacing: 2) {
-                        LCSourceInstallButton(app: app, buttonState: buttonState, tint: primaryColor, compact: true, action: action)
-                        if let version = versionUnderButtonText {
-                            Text(version)
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(Color.primary.opacity(0.85))
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.75)
+                // Copy and install share one baseline
+                // row, the version under both (Jonny
+                // 2026-12-13, #57: the copy button used
+                // to sink to the version line).
+                VStack(alignment: .trailing, spacing: 2) {
+                    HStack(alignment: .center, spacing: 6) {
+                        if app.latestVersion?.downloadURL != nil {
+                            copyLinkButton
                         }
+                        LCSourceInstallButton(app: app, buttonState: buttonState, tint: primaryColor, compact: true, action: action)
+                    }
+                    if let version = versionUnderButtonText {
+                        Text(version)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Color.primary.opacity(0.85))
+                            .lineLimit(1)
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .trailing)
             }
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .frame(height: 112)
+        .frame(height: 100)
         .background { listCardBackground }
         .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         .onTapGesture { showDetail = true }
@@ -343,7 +346,6 @@ struct LCSourceAppBanner: View {
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(Color.primary.opacity(0.85))
                 .lineLimit(1)
-                .minimumScaleFactor(0.75)
         }
     }
 
@@ -354,21 +356,23 @@ struct LCSourceAppBanner: View {
         return LCSourceBannerRootView.dateSizeText(app: app)
     }
 
-    private var subtitleLineText: String {
-        LCSourceBannerRootView.subtitleText(app: app)
-    }
-
     /// The version under the install button,
     /// right-aligned like the native card's:
     /// "installed→latest" while an update waits,
     /// otherwise the latest version the source
-    /// states.
+    /// states — both core-trimmed (Jonny
+    /// 2026-12-13, #57). The arrow keys off the
+    /// button state, the same judgement that
+    /// shows 更新， so the two can never disagree
+    /// (the old lcIsVersion re-check could hide
+    /// the arrow under a visible 更新 button).
     private var versionUnderButtonText: String? {
         if let installedVersion, let latest = app.latestVersion,
-           lcIsVersion(latest.version, newerThan: installedVersion) {
-            return "\(installedVersion)→\(latest.version)"
+           buttonState == .update || buttonState == .ignored
+               || lcIsVersion(latest.version, newerThan: installedVersion) {
+            return "\(lcCoreVersion(installedVersion))→\(lcCoreVersion(latest.version))"
         }
-        return app.displayVersion
+        return app.displayVersion.map(lcCoreVersion)
     }
 
     /// The native card's copy-link button: copies
@@ -425,23 +429,21 @@ struct LCSourceAppBanner: View {
             .font(.system(size: 10, weight: .semibold))
             .foregroundStyle(textColor)
             .lineLimit(1)
-            .minimumScaleFactor(0.7)
             .padding(.horizontal, 7)
             .padding(.vertical, 2)
             .frame(maxWidth: 64)
             .background(Capsule().fill(fill))
     }
 
-    /// The App card's name metrics (14 semibold,
-    /// shrink-to-fit floor 0.75): the text column
-    /// here is the same width as the App card's, so
-    /// names truncate and shrink identically.
+    /// The App card's name size (14 semibold).
+    /// Fixed, never shrink-fitted (Jonny
+    /// 2026-12-13, #57 baseline: every card's
+    /// type the same size; long names truncate).
     private var nameText: some View {
         Text(app.name)
             .font(.system(size: 14, weight: .semibold))
             .foregroundStyle(.primary)
             .lineLimit(1)
-            .minimumScaleFactor(0.75)
     }
 
     /// Icon-tinted Liquid Glass, the App page list
@@ -457,6 +459,7 @@ struct LCSourceAppBanner: View {
         if #available(iOS 26.0, *), SharedModel.isLiquidGlassEnabled {
             Color.clear
                 .glassEffect(.regular.tint(iconTintColor.opacity(0.18)), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .overlay { LCFrostOverlay(shape: RoundedRectangle(cornerRadius: 22, style: .continuous)) }
         } else {
             RoundedRectangle(cornerRadius: 22, style: .continuous)
                 .fill(dynamicColors ? primaryColor.opacity(0.5) : Color("AppBannerBG"))
@@ -547,6 +550,10 @@ struct LCSourceBannerConfiguration {
     let app: AltStoreSourceApp
     let source: AltStoreSource
     let buttonState: LCSourceAppButtonState
+    /// The installed copy's version, for the
+    /// "installed→latest" version label while an
+    /// update waits (the list card's rule).
+    var installedVersion: String? = nil
     let dynamicColors: Bool
     var primaryColor: UIColor
     /// The icon main-hue tint (MD5 fallback until
@@ -573,16 +580,18 @@ struct LCSourceBannerConfiguration {
     /// The same configuration wearing a freshly
     /// extracted icon color: the glass tint always
     /// follows the icon, and with dynamic colors on
-    /// the primary (fills, button, derived text)
-    /// follows too — text color re-derived so the
-    /// status and subtitle lines stay readable on
-    /// the new tint.
+    /// the primary (fills, button) follows too.
+    /// Text color no longer derives from the tint
+    /// (Jonny 2026-12-13, #57): the shifted
+    /// readable color washed out over glass, so
+    /// the status and subtitle lines ride at label
+    /// alphas over the frosted glass, like the
+    /// list card's.
     func withIconColor(_ color: UIColor) -> LCSourceBannerConfiguration {
         var copy = self
         copy.iconColor = color
         if dynamicColors {
             copy.primaryColor = color
-            copy.textColor = UIColor(Color(color).readableTextColor())
         }
         return copy
     }
@@ -986,6 +995,9 @@ final class LCSourceBannerRootView: UIView {
         glassBackgroundView.clipsToBounds = true
         glassBackgroundView.isUserInteractionEnabled = false
         addSubview(glassBackgroundView)
+        // Light-mode frost over the glass (Jonny
+        // 2026-12-13, #57), the App card's layer.
+        lcInstallFrost(in: glassBackgroundView)
 
         iconImageView.contentMode = .scaleAspectFill
         iconImageView.layer.cornerRadius = 56 * 0.2
@@ -1149,7 +1161,7 @@ final class LCSourceBannerRootView: UIView {
 
         let subtitle = Self.subtitleText(app: app)
         subtitleLabel.text = subtitle
-        subtitleLabel.textColor = textColor
+        subtitleLabel.textColor = UIColor.label.withAlphaComponent(0.7)
         subtitleLabel.isHidden = subtitle.isEmpty
 
         // No download URL, no copy button (Ann 2026-11-27
@@ -1167,14 +1179,24 @@ final class LCSourceBannerRootView: UIView {
         installControl.update(configuration: configuration)
         columnWidthConstraint?.constant = max(70, installControl.intrinsicContentSize.width)
 
-        versionLabel.text = app.displayVersion
+        // Core-trimmed, with the installed→latest
+        // arrow while an update waits — the list
+        // card's rule (Jonny 2026-12-13, #57).
+        if let installedVersion = configuration.installedVersion,
+           let latest = app.latestVersion,
+           configuration.buttonState == .update || configuration.buttonState == .ignored
+               || lcIsVersion(latest.version, newerThan: installedVersion) {
+            versionLabel.text = "\(lcCoreVersion(installedVersion))→\(lcCoreVersion(latest.version))"
+        } else {
+            versionLabel.text = app.displayVersion.map(lcCoreVersion)
+        }
         // Darkened (Jonny 2026-12-13): the shifted
         // readable color washed out at 10pt. The
         // version now rides at 85% label color,
         // semibold — readable on the half-alpha tint
         // and on glass in both modes.
         versionLabel.textColor = UIColor.label.withAlphaComponent(0.85)
-        versionLabel.isHidden = app.displayVersion == nil
+        versionLabel.isHidden = versionLabel.text == nil
     }
 
     /// Black or white on a solid fill, by WCAG
@@ -1346,7 +1368,7 @@ final class LCSourceInstallControl: UIControl {
             modeWidth = 64
             backgroundColor = .tertiarySystemFill
             cloudImageView.isHidden = false
-            cloudImageView.tintColor = tint
+            cloudImageView.tintColor = UIColor.label.withAlphaComponent(0.8)
             cloudImageView.image = UIImage(systemName: "icloud.and.arrow.down",
                                            withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .semibold))
             isEnabled = true
@@ -1359,7 +1381,10 @@ final class LCSourceInstallControl: UIControl {
             let resting = configuration.buttonState == .ignored || configuration.buttonState == .unavailable
             capsuleLabel.isHidden = false
             capsuleLabel.text = configuration.buttonState.title
-            capsuleLabel.textColor = resting ? .secondaryLabel : .white
+            // Black or white by WCAG contrast against
+            // the tint (Jonny 2026-12-13, #57): a
+            // near-white icon tint wore white text.
+            capsuleLabel.textColor = resting ? .secondaryLabel : lcContrastingUIColor(on: tint)
             backgroundColor = resting ? .tertiarySystemFill : tint
             let titleWidth = (configuration.buttonState.title as NSString)
                 .size(withAttributes: [.font: capsuleLabel.font as Any]).width

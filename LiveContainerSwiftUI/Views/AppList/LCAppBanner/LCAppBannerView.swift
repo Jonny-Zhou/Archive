@@ -111,6 +111,10 @@ final class LCAppBannerRootView: UIView {
         runControl.translatesAutoresizingMaskIntoConstraints = false
         addSubview(visualBackgroundView)
         addSubview(glassBackgroundView)
+        // Light-mode frost over the glass (Jonny
+        // 2026-12-13, #57): regular glass over a
+        // bright wallpaper washed the type out.
+        lcInstallFrost(in: glassBackgroundView)
         addSubview(iconImageView)
         addSubview(detailStack)
         addSubview(runControl)
@@ -163,7 +167,9 @@ final class LCAppBannerRootView: UIView {
         iconImageView.image = icon
         nameLabel.text = model.displayName
         nameLabel.textColor = .label
-        versionLabel.text = model.version
+        // Core-trimmed like the source cards
+        // (Jonny 2026-12-13, #57).
+        versionLabel.text = lcCoreVersion(model.version)
         // Darkened (Jonny 2026-12-13): the accent-shifted
         // readable color washed out over glass and
         // wallpaper. 85% label color keeps the version

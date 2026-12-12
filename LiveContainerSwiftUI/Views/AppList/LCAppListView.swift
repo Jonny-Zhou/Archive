@@ -307,6 +307,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                                 HStack {
                                     Text("lc.appList.hiddenApps".loc)
                                         .font(.system(.title2).bold())
+                                        .lcWallpaperTextShadow()
                                     Spacer()
                                 }
 
@@ -319,7 +320,8 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                             
                             if sharedModel.hiddenApps.count == 0 {
                                 Text("lc.appList.hideAppTip".loc)
-                                    .foregroundStyle(.gray)
+                                    .foregroundStyle(Color.primary.opacity(0.75))
+                                    .lcWallpaperTextShadow()
                             }
                         }
                     } else if sharedModel.hiddenApps.count > 0 {
@@ -327,6 +329,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                             HStack {
                                 Text("lc.appList.hiddenApps".loc)
                                     .font(.system(.title2).bold())
+                                    .lcWallpaperTextShadow()
                                 Spacer()
                             }
                             if sharedModel.isHiddenAppUnlocked {
@@ -359,7 +362,8 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                     let appCount = sharedModel.isHiddenAppUnlocked ? filteredApps.count + filteredHiddenApps.count : filteredApps.count
                     Text(appCount > 0 || searchContext.debouncedQuery != "" ? "lc.appList.appCounter %lld".localizeWithFormat(appCount) : (sharedModel.multiLCStatus == 2 ? "lc.appList.convertToSharedToShowInLC2".loc : "lc.appList.installTip".loc))
                         .padding(.horizontal)
-                        .foregroundStyle(.gray)
+                        .foregroundStyle(Color.primary.opacity(0.75))
+                        .lcWallpaperTextShadow()
                         .animation(searchContext.isTyping ? nil : .easeInOut, value: appCount)
                         .onTapGesture(count: 3) {
                             Task { await authenticateUser() }
@@ -367,7 +371,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 }.animation(searchContext.isTyping ? nil : .easeInOut, value: LCUtils.appGroupUserDefault.bool(forKey: "LCStrictHiding"))
 
                 if sharedModel.multiLCStatus == 2 {
-                    Text("lc.appList.manageInPrimaryTip".loc).foregroundStyle(.gray).padding()
+                    Text("lc.appList.manageInPrimaryTip".loc).foregroundStyle(Color.primary.opacity(0.75)).lcWallpaperTextShadow().padding()
                 }
 
             }
@@ -375,7 +379,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
             .onPreferenceChange(LCDragFrameKey.self) { frames in
                 dragController.setFrames(frames, scope: "main")
             }
-            .lcScrollDisabled(dragController.isDragActive)
+            .lcScrollDisabled(dragController.isScrollLocked)
             .background(LCSearchBarGlassStyler())
             .onDisappear {
                 // No drag (or scroll lock) outlives
@@ -445,14 +449,18 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
-                        // "Custom" is an internal state only
-                        // (Jonny 2026-12-13): dragging writes
-                        // the manual order silently — no
-                        // menu entry, no page popping up.
-                        // Picking another sort here shows
-                        // that sort until the next drag.
+                        // 自定义 is back as a menu entry
+                        // (Jonny 2026-12-13, #57): dragging
+                        // lands in custom sort and the
+                        // menu must say so — with the
+                        // entry missing, the Picker's
+                        // selection had no matching tag
+                        // while custom was active. Picking
+                        // another sort shows that sort
+                        // until the next drag; no page
+                        // ever pops either way.
                         Picker("Sort by", selection: $sharedAppSortManager.appSortType) {
-                            ForEach(AppSortType.allCases.filter { $0 != .custom }, id: \.self) { sortType in
+                            ForEach(AppSortType.allCases, id: \.self) { sortType in
                                 Label(sortType.displayName, systemImage: sortType.systemImage)
                                     .tag(sortType)
                             }
