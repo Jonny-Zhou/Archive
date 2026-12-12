@@ -268,71 +268,130 @@ struct LCSourceAppBanner: View {
     /// control is the same LCSourceInstallButton
     /// the detail page uses, so ring / cloud /
     /// capsule behavior is unchanged.
-    private var listCard: some View {
-        HStack(alignment: .center, spacing: 10) {
-            // Fixed 64pt column (Jonny 2026-12-13,
-            // #58 follow-up): the capsule's width
-            // varies with the source name, and a
-            // content-sized column let the icon's
-            // centre wander card to card. At a fixed
-            // width the icon and the capsule share
-            // one centre line on every card; long
-            // names truncate inside the capsule.
-            VStack(spacing: 0) {
-                SourceIconView(url: app.iconURL)
-                    .frame(width: 52, height: 52)
-                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                // Breathing room under the icon (Jonny
-                // 2026-12-13, #57: at 4pt the capsule
-                // read as stuck to the icon).
-                sourceCapsule
-                    .padding(.top, 8)
+    /// The list card's fixed-size metrics, chosen
+    /// by the width the grid actually gave the
+    /// card (Jonny 2026-12-13, #60 follow-up).
+    /// The card's row is built from fixed widths
+    /// (icon column, copy button, install pill),
+    /// and a frame cannot shrink below its
+    /// content's minimum — at the old fixed sizes
+    /// the row's minimum (208pt) beat the column
+    /// width (198pt on Jonny's phone), so cards
+    /// drew wider than their cells and overlapped
+    /// their neighbours. Each tier's sizes sum to
+    /// less than the column widths it serves, so
+    /// the content always fits its cell: the
+    /// wide tier keeps the App card's 52pt icon
+    /// and the 66pt three-character pill; narrower
+    /// columns step the icon, gaps and pill down
+    /// together, keeping every proportion.
+    private struct ListCardMetrics {
+        let hPadding: CGFloat
+        let iconSize: CGFloat
+        let columnWidth: CGFloat
+        let columnSpacing: CGFloat
+        let copyWidth: CGFloat
+        let buttonGap: CGFloat
+        let installWidth: CGFloat
+
+        init(cardWidth: CGFloat) {
+            if cardWidth >= 194 {
+                hPadding = 12; iconSize = 52; columnWidth = 60
+                columnSpacing = 8; copyWidth = 26; buttonGap = 10
+                installWidth = 66
+            } else if cardWidth >= 150 {
+                hPadding = 10; iconSize = 44; columnWidth = 48
+                columnSpacing = 6; copyWidth = 22; buttonGap = 8
+                installWidth = 60
+            } else {
+                hPadding = 8; iconSize = 36; columnWidth = 42
+                columnSpacing = 4; copyWidth = 18; buttonGap = 6
+                installWidth = 52
             }
-            .frame(width: 64)
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 5) {
-                    nameText
-                    if app.isBeta {
-                        betaBadge
-                    }
-                }
-                dateSizeLine
-                Spacer(minLength: 0)
-                // Copy and install share one baseline
-                // row (Jonny 2026-12-13, #57: the copy
-                // button used to sink to the version
-                // line), with a wider gap so the copy
-                // button sits clearly left of the
-                // capsule (#58 follow-up). The version
-                // centres on the two buttons' shared
-                // centre line — the zero-width frame
-                // lets a wider arrow version overflow
-                // symmetrically instead of pushing the
-                // buttons around, so every card's
-                // version lands on the same axis.
-                VStack(alignment: .center, spacing: 2) {
-                    HStack(alignment: .center, spacing: 12) {
-                        if app.latestVersion?.downloadURL != nil {
-                            copyLinkButton
-                        }
-                        LCSourceInstallButton(app: app, buttonState: buttonState, tint: primaryColor, compact: true, action: action)
-                    }
-                    if let version = versionUnderButtonText {
-                        Text(version)
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(Color.primary.opacity(0.85))
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                            .frame(width: 0, alignment: .center)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .trailing)
-            }
-            Spacer(minLength: 0)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .frame(maxWidth: .infinity, alignment: .leading)
+
+        var iconCorner: CGFloat { iconSize * 0.3 }
+        /// The two buttons' combined width: the
+        /// version line centres inside exactly
+        /// this width, so it can never push the
+        /// buttons or spill past the card.
+        func buttonsWidth(hasCopy: Bool) -> CGFloat {
+            (hasCopy ? copyWidth + buttonGap : 0) + installWidth
+        }
+    }
+
+    private var listCard: some View {
+        GeometryReader { proxy in
+            let metrics = ListCardMetrics(cardWidth: proxy.size.width)
+            HStack(alignment: .center, spacing: metrics.columnSpacing) {
+                // Fixed-width column (Jonny
+                // 2026-12-13, #58 follow-up): the
+                // capsule's width varies with the
+                // source name, and a content-sized
+                // column let the icon's centre
+                // wander card to card. At a fixed
+                // width the icon and the capsule
+                // share one centre line on every
+                // card; long names truncate inside
+                // the capsule.
+                VStack(spacing: 0) {
+                    SourceIconView(url: app.iconURL)
+                        .frame(width: metrics.iconSize, height: metrics.iconSize)
+                        .clipShape(RoundedRectangle(cornerRadius: metrics.iconCorner, style: .continuous))
+                    // Breathing room under the icon
+                    // (Jonny 2026-12-13, #57: at 4pt
+                    // the capsule read as stuck to
+                    // the icon).
+                    sourceCapsule(maxWidth: metrics.columnWidth)
+                        .padding(.top, 8)
+                }
+                .frame(width: metrics.columnWidth)
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 5) {
+                        nameText
+                        if app.isBeta {
+                            betaBadge
+                        }
+                    }
+                    dateSizeLine
+                    Spacer(minLength: 0)
+                    // Copy and install share one
+                    // baseline row (Jonny
+                    // 2026-12-13, #57), the copy
+                    // button clearly left of the
+                    // capsule (#58 follow-up). The
+                    // version centres in a container
+                    // exactly as wide as the two
+                    // buttons together — a fixed
+                    // width, so a long arrow version
+                    // truncates inside it instead of
+                    // overflowing the card (the #60
+                    // zero-width frame let it spill
+                    // symmetrically over the
+                    // neighbours).
+                    VStack(alignment: .center, spacing: 2) {
+                        HStack(alignment: .center, spacing: metrics.buttonGap) {
+                            if app.latestVersion?.downloadURL != nil {
+                                copyLinkButton(width: metrics.copyWidth)
+                            }
+                            LCSourceInstallButton(app: app, buttonState: buttonState, tint: primaryColor, compact: true, compactWidth: metrics.installWidth, action: action)
+                        }
+                        if let version = versionUnderButtonText {
+                            Text(version)
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(Color.primary.opacity(0.85))
+                                .lineLimit(1)
+                                .frame(width: metrics.buttonsWidth(hasCopy: app.latestVersion?.downloadURL != nil), alignment: .center)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, metrics.hPadding)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        }
         .frame(height: 100)
         .background { listCardBackground }
         .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
@@ -401,7 +460,7 @@ struct LCSourceAppBanner: View {
     /// download URL exists — the native card's
     /// rule, so it never flashes having copied
     /// nothing.
-    private var copyLinkButton: some View {
+    private func copyLinkButton(width: CGFloat) -> some View {
         Button {
             copyAction()
             copiedFlash = true
@@ -412,7 +471,7 @@ struct LCSourceAppBanner: View {
             Image(systemName: copiedFlash ? "checkmark" : "doc.on.doc")
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(Color.primary.opacity(0.75))
-                .frame(width: 28, height: 30)
+                .frame(width: width, height: 30)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -441,7 +500,7 @@ struct LCSourceAppBanner: View {
     /// the capsule (Jonny 2026-12-13: the hairline
     /// added against busy wallpaper read as an ugly
     /// outline on device).
-    private var sourceCapsule: some View {
+    private func sourceCapsule(maxWidth: CGFloat) -> some View {
         let fill = source.badgeColor ?? Color.primary
         let textColor = lcContrastingTextColor(on: fill)
         return Text(source.lcDisplayName)
@@ -450,7 +509,7 @@ struct LCSourceAppBanner: View {
             .lineLimit(1)
             .padding(.horizontal, 7)
             .padding(.vertical, 2)
-            .frame(maxWidth: 64)
+            .frame(maxWidth: maxWidth)
             .background(Capsule().fill(fill))
     }
 

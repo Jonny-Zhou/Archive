@@ -57,10 +57,21 @@ struct LCSourceInstallButton: View {
     /// truncates (#58 follow-up). Ignored when
     /// wide is true.
     var compact: Bool = false
+    /// The compact pill's fixed width. 66 is the
+    /// list card's three-character size; narrower
+    /// grid columns pass a smaller width so the
+    /// card's fixed-size row still fits its cell
+    /// (Jonny 2026-12-13, #60 follow-up: at 66 the
+    /// row's minimum width beat the column and
+    /// neighbouring cards overlapped). Three
+    /// characters at the 12pt pill font need
+    /// ~50pt, so even the narrowest tier keeps
+    /// 已跳过 whole.
+    var compactWidth: CGFloat = 66
     let action: () -> Void
 
     private var pillHeight: CGFloat { wide ? 36 : (compact ? 30 : 32) }
-    private var pillWidth: CGFloat? { compact && !wide ? 66 : nil }
+    private var pillWidth: CGFloat? { compact && !wide ? compactWidth : nil }
     private var pillHPadding: CGFloat { wide ? 0 : (compact ? 6 : 18) }
     private var pillFont: Font { compact ? .system(size: 12, weight: .bold) : .body.weight(.bold) }
 

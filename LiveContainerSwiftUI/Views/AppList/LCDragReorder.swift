@@ -9,14 +9,18 @@
 //  original card stayed put, which read as broken
 //  twice over. Here the card itself moves:
 //
-//  - A LongPressGesture (0.4s) sequenced before a
-//    DragGesture arms the drag. Before the long
-//    press recognises, the gesture claims nothing,
-//    so scrolling is never stolen (the #51 lesson:
-//    no always-on small-distance drag gesture).
-//    Hold still and the long-press menu still
-//    opens as before; move, and the drag takes
-//    over with the menu suppressed.
+//  - One simultaneous DragGesture (distance 0)
+//    discriminates by touch timing (Jonny
+//    2026-12-13, #60 follow-up — the sequenced
+//    long-press gesture before it starved the
+//    scroll view over cards): movement beyond
+//    8pt before 0.35s of contact yields the
+//    touch to scrolling entirely; a finger still
+//    within 8pt at 0.35s arms the drag, and
+//    movement after that drags the card. Hold
+//    still and the long-press menu still opens
+//    as before; move after arming, and the drag
+//    takes over with the menu suppressed.
 //  - While dragging, the card's own view is offset
 //    so the grab point stays under the finger (no
 //    jump on pickup), scaled 1.04 with a shadow,
@@ -205,8 +209,20 @@ final class LCDragController: ObservableObject {
               let targetRect = slotRects[target] else {
             return .zero
         }
-        return CGSize(width: targetRect.midX - homeRect.midX,
-                      height: targetRect.midY - homeRect.midY)
+        let offset = CGSize(width: targetRect.midX - homeRect.midX,
+                            height: targetRect.midY - homeRect.midY)
+        // Stale-geometry guard (Jonny 2026-12-13,
+        // #60 follow-up): a yielding card never
+        // travels farther than the drag itself
+        // could carry it — an offset beyond any
+        // plausible slot distance means the slot
+        // table disagrees with the layout, and
+        // standing still beats flying across the
+        // page.
+        guard abs(offset.width) <= 600, abs(offset.height) <= 600 else {
+            return .zero
+        }
+        return offset
     }
 
     // MARK: Drag lifecycle
@@ -254,13 +270,32 @@ final class LCDragController: ObservableObject {
     func update(finger: CGPoint, start: CGPoint) {
         guard let draggingID, let collection else { return }
         // Slot frames can lag a drag that starts the
-        // moment a page appears (#58 hardening): if
-        // the snapshot came up empty, re-capture it
-        // from the latest reported frames before
-        // any geometry is derived from it.
-        if slotRects.allSatisfy({ $0 == nil }) {
+        // moment a page appears, or a layout switch
+        // (list/grid, rotation) whose new frames
+        // have not all reported yet (#58 hardening,
+        // widened #60 follow-up: a stale slot table
+        // is what sent cards flying). Until the
+        // drag truly moves, re-capture the table
+        // from the latest reported frames on every
+        // event; once moving, the layout is frozen
+        // and the table must hold still.
+        if !hasMoved {
             let frames = framesByScope[collection.scope] ?? [:]
-            slotRects = originalOrder.map { frames["\(collection.scope)|\(collection.key)|\($0)"] }
+            let refreshed = originalOrder.map { frames["\(collection.scope)|\(collection.key)|\($0)"] }
+            if refreshed.contains(where: { $0 != nil }) {
+                slotRects = refreshed
+            }
+            let folderPrefix = "\(collection.scope)|folders|folder:"
+            let refreshedFolders = frames.compactMap { key, rect -> (id: UUID, rect: CGRect)? in
+                guard key.hasPrefix(folderPrefix),
+                      let folderID = UUID(uuidString: String(key.dropFirst(folderPrefix.count))) else {
+                    return nil
+                }
+                return (id: folderID, rect: rect)
+            }
+            if !refreshedFolders.isEmpty {
+                folderSlots = refreshedFolders
+            }
             if grabDelta == nil,
                let index = originalIndexByID[draggingID],
                index < slotRects.count, let rect = slotRects[index] {
@@ -450,13 +485,36 @@ struct LCDragModifier: ViewModifier {
 
     private var isDragged: Bool { controller.isDragging(id) }
 
-    /// True while this card's gesture sequence is
-    /// live. GestureState resets on cancellation
-    /// too — the one signal a cancelled gesture
-    /// still sends — so the onChange below ends
-    /// the drag even when onEnded never fires
-    /// (scroll view takeover, scroll-lock toggle).
+    /// True while this card's gesture is live.
+    /// GestureState resets on cancellation too —
+    /// the one signal a cancelled gesture still
+    /// sends — so the onChange below ends the
+    /// drag even when onEnded never fires (scroll
+    /// view takeover, menu presentation).
     @GestureState private var gestureLive = false
+
+    /// This touch's discrimination state (Jonny
+    /// 2026-12-13, #60 follow-up): pending until
+    /// timing decides — movement past the
+    /// tolerance before the long-press threshold
+    /// yields the touch to scrolling; stillness
+    /// at the threshold arms the drag.
+    private enum TouchPhase {
+        case idle
+        case pending(touchDown: Date)
+        case yielded
+        case armed
+    }
+    @State private var touchPhase: TouchPhase = .idle
+
+    /// Long-press threshold and movement
+    /// tolerance for the discrimination. The
+    /// threshold sits below the menu's own
+    /// long-press duration, so a hold that arms
+    /// and then moves drags, while a hold that
+    /// never moves still reaches the menu.
+    private static let armDuration: TimeInterval = 0.35
+    private static let armTolerance: CGFloat = 8
 
     func body(content: Content) -> some View {
         let card = content
@@ -498,46 +556,95 @@ struct LCDragModifier: ViewModifier {
             .animation(.spring(response: 0.25, dampingFraction: 1.0), value: isDragged)
 
         if enabled {
-            // Simultaneous, never exclusive (Jonny
-            // 2026-12-13, #57): the scroll pan must
-            // keep its claim until the long press
-            // has actually recognised — an exclusive
-            // gesture on every card starved the
-            // scroll view, and the App page stopped
-            // scrolling over cards again.
+            // Simultaneous, never exclusive: the
+            // scroll pan keeps its claim on every
+            // touch, and the timing discrimination
+            // below decides per touch whether the
+            // drag may take over (Jonny 2026-12-13,
+            // #60 follow-up).
             card.simultaneousGesture(dragGesture)
                 .onChange(of: gestureLive) { live in
-                    if !live { controller.end() }
+                    if !live {
+                        // Cancellation (menu presented,
+                        // scroll takeover): end an armed
+                        // drag exactly like a drop, and
+                        // clear the touch state either
+                        // way.
+                        if case .armed = touchPhase {
+                            controller.end()
+                        }
+                        touchPhase = .idle
+                    }
                 }
         } else {
             card
         }
     }
 
+    /// The timing discrimination (Jonny
+    /// 2026-12-13): long press + movement drags,
+    /// long press without movement opens the
+    /// menu, and a plain swipe scrolls. One
+    /// zero-distance drag reports the touch from
+    /// contact; movement beyond the tolerance
+    /// before the threshold yields the touch to
+    /// scrolling for its whole lifetime (the
+    /// gesture claims nothing, locks nothing);
+    /// a finger still within tolerance at the
+    /// threshold arms the drag, after which
+    /// movement drags the card and the scroll
+    /// lock engages through the controller.
     private var dragGesture: some Gesture {
-        LongPressGesture(minimumDuration: 0.4, maximumDistance: 10)
-            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named(LCDragSpace.name)))
+        DragGesture(minimumDistance: 0, coordinateSpace: .named(LCDragSpace.name))
             .updating($gestureLive) { _, state, _ in
                 state = true
             }
             .onChanged { value in
-                switch value {
-                case .first(true):
-                    controller.begin(id: id, collection: collectionProvider())
-                case .second(_, let dragValue):
-                    if controller.draggingID == nil {
-                        controller.begin(id: id, collection: collectionProvider())
-                    }
-                    if let dragValue {
-                        controller.update(finger: dragValue.location, start: dragValue.startLocation)
-                    }
-                default:
+                let movement = hypot(value.translation.width, value.translation.height)
+                switch touchPhase {
+                case .idle:
+                    // value.time is the gesture's
+                    // start; the first event's own
+                    // clock covers the reading where
+                    // it is not — the earlier of the
+                    // two is the touch-down.
+                    let touchDown = min(value.time, Date())
+                    touchPhase = .pending(touchDown: touchDown)
+                    evaluatePending(touchDown: touchDown, movement: movement, value: value)
+                case .pending(let touchDown):
+                    evaluatePending(touchDown: touchDown, movement: movement, value: value)
+                case .armed:
+                    controller.update(finger: value.location, start: value.startLocation)
+                case .yielded:
                     break
                 }
             }
             .onEnded { _ in
-                controller.end()
+                if case .armed = touchPhase {
+                    controller.end()
+                }
+                touchPhase = .idle
             }
+    }
+
+    /// One pending-touch evaluation: at the
+    /// threshold a still finger arms the drag, a
+    /// moved one yields to scrolling; before the
+    /// threshold, movement past tolerance yields
+    /// at once.
+    private func evaluatePending(touchDown: Date, movement: CGFloat, value: DragGesture.Value) {
+        let elapsed = Date().timeIntervalSince(touchDown)
+        if elapsed >= Self.armDuration {
+            if movement <= Self.armTolerance {
+                touchPhase = .armed
+                controller.begin(id: id, collection: collectionProvider())
+                controller.update(finger: value.location, start: value.startLocation)
+            } else {
+                touchPhase = .yielded
+            }
+        } else if movement > Self.armTolerance {
+            touchPhase = .yielded
+        }
     }
 }
 
