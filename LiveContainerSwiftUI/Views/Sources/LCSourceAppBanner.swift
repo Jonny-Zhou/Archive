@@ -56,14 +56,15 @@ func lcContrastingTextColor(on fill: Color) -> Color {
     Color(lcContrastingUIColor(on: UIColor(fill)))
 }
 
-/// yyyy-MM-dd for card metadata, shared by the list
-/// card's version · date row and the native card's
+/// MM-dd for card metadata (Jonny 2026-12-13: month
+/// and day are enough on a card), shared by the list
+/// card's date under the icon and the native card's
 /// date · size line. Main-thread use only (view
 /// rendering), like the per-card formatter it
 /// replaces.
 private let lcSourceDisplayDateFormatter: DateFormatter = {
     let formatter = DateFormatter()
-    formatter.dateFormat = "yyyy-MM-dd"
+    formatter.dateFormat = "MM-dd"
     return formatter
 }()
 
@@ -228,50 +229,60 @@ struct LCSourceAppBanner: View {
 
     // MARK: - List-mode card
 
-    /// The 2-column grid card (Jonny 2026-12-13),
-    /// metric-matched to the App page's 2-column
-    /// list card (LCAppBannerRootView): 88pt tall,
-    /// 22pt continuous corner, 52pt icon at 14pt
-    /// leading with a 16pt continuous corner,
-    /// vertically centred exactly where the App
-    /// card's icon sits, 10pt to the text column,
-    /// 14pt trailing — the grid outside already
-    /// matches (12pt spacing, 16pt page padding).
-    /// The first compact cut shrank the icon to 44
-    /// to fit a full-width button row under it, and
-    /// Jonny flagged the smaller icon on device; the
-    /// button now lives in the text column instead.
-    /// The column stacks name / source capsule /
-    /// version · date / install pill: the capsule
-    /// and the pill are each too wide to share the
-    /// ~89pt column with anything else, so each
-    /// gets its own row. Fixed heights throughout
-    /// (name 17 + 2 + capsule 16 + 1 + version 15 +
-    /// 2 + pill 28 = 81 ≤ 88), and the 88 frame
-    /// centres the stack — the lazy grid still
-    /// computes row offsets arithmetically instead
-    /// of measuring cards, which is what keeps a
+    /// The 2-column grid card (Jonny 2026-12-13).
+    ///
+    /// Outer frame copied from the App page's
+    /// 2-column list card (LCAppBannerRootView), so
+    /// the two card families are the same size on
+    /// screen: 88pt tall, 22pt continuous corner,
+    /// 14pt horizontal padding, 52pt icon with a
+    /// 16pt continuous corner, 10pt between the
+    /// icon column and the text column, regular
+    /// glass tinted 0.18 with the icon's main-hue
+    /// color. The grids outside already match too
+    /// (12pt column and row spacing, 16pt page
+    /// padding on both pages).
+    ///
+    /// Inside, two columns (Jonny 2026-12-13, after
+    /// the four-row right stack read as cramped on
+    /// device): the left column stacks the icon,
+    /// the source capsule and the update date
+    /// (MM-dd); the right column carries the name,
+    /// the version line and the install button at
+    /// its normal size. Left column height: icon
+    /// 52 + 2 + capsule 16 + 1 + date 12 = 83 ≤ 88,
+    /// and the 88 frame centres it — fixed heights
+    /// throughout, so the lazy grid still computes
+    /// row offsets arithmetically instead of
+    /// measuring cards, which is what keeps a
     /// 23k-card mode swap fast. The install control
     /// is the same LCSourceInstallButton the detail
     /// page uses, so ring / cloud / capsule behavior
     /// is unchanged.
     private var listCard: some View {
         HStack(alignment: .center, spacing: 10) {
-            SourceIconView(url: app.iconURL)
-                .frame(width: 52, height: 52)
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-            VStack(alignment: .leading, spacing: 0) {
-                nameText
+            VStack(spacing: 0) {
+                SourceIconView(url: app.iconURL)
+                    .frame(width: 52, height: 52)
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                 sourceCapsule
                     .padding(.top, 2)
-                versionDateRow
-                    .padding(.top, 1)
-                HStack(spacing: 0) {
-                    Spacer(minLength: 0)
-                    LCSourceInstallButton(app: app, buttonState: buttonState, tint: primaryColor, compact: true, action: action)
+                if let dateText = updateDateText {
+                    Text(dateText)
+                        .font(.system(size: 10))
+                        .foregroundStyle(dateTextColor)
+                        .lineLimit(1)
+                        .padding(.top, 1)
                 }
-                .padding(.top, 2)
             }
+            VStack(alignment: .leading, spacing: 0) {
+                nameText
+                versionText
+                    .padding(.top, 2)
+                LCSourceInstallButton(app: app, buttonState: buttonState, tint: primaryColor, action: action)
+                    .padding(.top, 4)
+            }
+            Spacer(minLength: 0)
         }
         .padding(.horizontal, 14)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -284,9 +295,11 @@ struct LCSourceAppBanner: View {
 
     /// The source capsule: the source's own badge
     /// color as a solid fill (the UIKit banner badge's
-    /// treatment), width following the text. The name
-    /// is the cleaned display name, so promotional
-    /// tails never stretch the capsule.
+    /// treatment), width following the text, capped
+    /// so a long source name shrinks instead of
+    /// squeezing the text column. The name is the
+    /// cleaned display name, so promotional tails
+    /// never stretch the capsule.
     ///
     /// Text color (Jonny 2026-12-13, device feedback:
     /// unreadable): black or white, whichever gives
@@ -298,9 +311,10 @@ struct LCSourceAppBanner: View {
     /// brightness by 0.4, so saturated badge colors
     /// produced washed-out same-hue text at roughly
     /// 2:1 contrast. The WCAG pick guarantees at
-    /// least ~4.6:1 on any fill. A hairline stroke
-    /// in the text color at low alpha keeps the
-    /// capsule's edge defined over busy wallpaper.
+    /// least ~4.6:1 on any fill. No stroke around
+    /// the capsule (Jonny 2026-12-13: the hairline
+    /// added against busy wallpaper read as an ugly
+    /// outline on device).
     private var sourceCapsule: some View {
         let fill = source.badgeColor ?? Color.primary
         let textColor = lcContrastingTextColor(on: fill)
@@ -308,10 +322,11 @@ struct LCSourceAppBanner: View {
             .font(.system(size: 10, weight: .semibold))
             .foregroundStyle(textColor)
             .lineLimit(1)
+            .minimumScaleFactor(0.7)
             .padding(.horizontal, 7)
             .padding(.vertical, 2)
+            .frame(maxWidth: 64)
             .background(Capsule().fill(fill))
-            .overlay(Capsule().stroke(textColor.opacity(0.25), lineWidth: 0.5))
     }
 
     /// The App card's name metrics (14 semibold,
@@ -326,45 +341,17 @@ struct LCSourceAppBanner: View {
             .minimumScaleFactor(0.75)
     }
 
-    /// Version and update date on one baseline row:
-    /// the version at the App card's 12 semibold,
-    /// the date a step below it at 10.
-    @ViewBuilder
-    private var versionDateRow: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 4) {
-            versionText
-            if let dateText = updateDateText {
-                if versionLineText != nil {
-                    Text("·")
-                        .font(.system(size: 10))
-                        .foregroundStyle(dateTextColor)
-                }
-                Text(dateText)
-                    .font(.system(size: 10))
-                    .foregroundStyle(dateTextColor)
-                    .lineLimit(1)
-            }
-        }
-    }
-
     /// The latest version's release date (Jonny
-    /// 2026-12-13), yyyy-MM-dd like the native
-    /// card's date line. Shown beside a plain
-    /// version line only: while a job is in the
-    /// pipeline the status text owns the row, and
-    /// the installed→latest arrow form is long
-    /// enough to push the date out of the 2-column
-    /// card (the detail page and native card still
-    /// show it). No date in the source, no text.
+    /// 2026-12-13), MM-dd under the icon. It used to
+    /// hide while a job was in the pipeline or an
+    /// update arrow was showing, because it shared
+    /// the version row; in its own spot under the
+    /// icon it shows whenever the source states a
+    /// date. No date in the source, no text.
     /// displayReleaseDate already covers the
     /// string-dated compat sources (91 among them)
     /// through the loader's parsing.
     private var updateDateText: String? {
-        guard downloadHelper.sourceInstallStates[app.bundleIdentifier] == nil else { return nil }
-        if let installedVersion, let latest = app.latestVersion,
-           lcIsVersion(latest.version, newerThan: installedVersion) {
-            return nil
-        }
         guard let date = app.displayReleaseDate else { return nil }
         return lcSourceDisplayDateFormatter.string(from: date)
     }
@@ -385,6 +372,7 @@ struct LCSourceAppBanner: View {
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(versionTextColor)
                 .lineLimit(1)
+                .minimumScaleFactor(0.75)
         }
     }
 

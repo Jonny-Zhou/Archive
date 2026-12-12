@@ -39,9 +39,6 @@ struct LCAppGridView: View {
     let darkModeIcon: Bool
     let actions: LCAppGridActions
     var onReorder: ((String, LCAppModel) -> Void)? = nil
-    /// Jiggle edit mode (nil/false = legacy system drag).
-    var editState: LCEditState? = nil
-    var editable = false
 
 
 
@@ -74,19 +71,10 @@ struct LCAppGridView: View {
                     iconSize: cellIconSize,
                     darkModeIcon: darkModeIcon,
                     actions: actions,
-                    onUninstall: { runUninstallFlow(app) },
-                    editSuppressed: editable && (editState?.isEditing == true || editState?.draggingID != nil)
+                    onUninstall: { runUninstallFlow(app) }
                 )
-                .modifier(editItemModifier(for: app))
+                .modifier(ReorderDragModifier(payload: LCAppSortManager.shared.getUniqueIdentifier(for: app) ?? "") { dragged in onReorder?(dragged, app) })
             }
-        }
-    }
-
-    private func editItemModifier(for app: LCAppModel) -> LCEditOrLegacyModifier {
-        LCEditOrLegacyModifier(state: editable ? editState : nil,
-                               payloadID: LCAppSortManager.shared.getUniqueIdentifier(for: app) ?? "",
-                               isFolder: false) { dragged in
-            onReorder?(dragged, app)
         }
     }
 
@@ -197,34 +185,6 @@ private final class LCGridIconHostView: UIView, UIContextMenuInteractionDelegate
     private var onClose: (() -> Void)?
     private var menuProvider: (() -> UIMenu)?
 
-    /// Jiggle edit mode (or an active edit drag): taps don't
-    /// launch, the badge doesn't close, no long-press menu.
-    /// The menu interaction itself is disabled (not just
-    /// gated in its configuration callback) so a menu whose
-    /// long-press began before the edit drag started is
-    /// cancelled instead of popping up mid-drag (Jonny
-    /// 2026-12-13).
-    var interactionSuppressed = false {
-        didSet {
-            badgeButton.isEnabled = !interactionSuppressed
-            applyMenuSuppression()
-        }
-    }
-    private var menuInteraction: UIContextMenuInteraction?
-
-    /// UIContextMenuInteraction has no isEnabled switch, so
-    /// suppression removes the interaction (which also
-    /// dismisses a menu already on screen) and re-adds it
-    /// when suppression lifts.
-    private func applyMenuSuppression() {
-        guard let interaction = menuInteraction else { return }
-        if interactionSuppressed {
-            removeInteraction(interaction)
-        } else if !interactions.contains(where: { $0 === interaction }) {
-            addInteraction(interaction)
-        }
-    }
-
     private var badgeSize: CGFloat { min(max(iconSize * 0.4, 18), 34) }
     private var overhang: CGFloat { badgeSize * 0.25 }
     private var ribbonHeight: CGFloat { iconSize * 0.28 }
@@ -276,9 +236,7 @@ private final class LCGridIconHostView: UIView, UIContextMenuInteractionDelegate
         singleTap.delegate = self
         addGestureRecognizer(singleTap)
 
-        let interaction = UIContextMenuInteraction(delegate: self)
-        menuInteraction = interaction
-        applyMenuSuppression()
+        addInteraction(UIContextMenuInteraction(delegate: self))
     }
 
     @available(*, unavailable)
@@ -517,7 +475,6 @@ private final class LCGridIconHostView: UIView, UIContextMenuInteractionDelegate
     }
 
     @objc private func handleSingleTap() {
-        guard !interactionSuppressed else { return }
         latchLaunchDim()
         // The tapped icon's frame in window coordinates: a running
         // app's window grows out of it (iOS-style entrance).
@@ -533,8 +490,7 @@ private final class LCGridIconHostView: UIView, UIContextMenuInteractionDelegate
 
     func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
                                 configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
-        guard !interactionSuppressed else { return nil }
-        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+        UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
             self?.menuProvider?()
         }
     }
@@ -585,7 +541,6 @@ private struct LCGridIconHost: UIViewRepresentable {
     let isRunning: Bool
     let actions: LCAppGridActions
     let onUninstall: () -> Void
-    var editSuppressed = false
 
     func makeUIView(context: Context) -> LCGridIconHostView {
         let view = LCGridIconHostView()
@@ -598,7 +553,6 @@ private struct LCGridIconHost: UIViewRepresentable {
     }
 
     private func configure(_ view: LCGridIconHostView) {
-        view.interactionSuppressed = editSuppressed
         view.configure(
             icon: app.displayIcon(darkModeIcon: darkModeIcon),
             iconSize: iconSize,
@@ -692,7 +646,6 @@ private struct LCAppGridCell: View {
     let darkModeIcon: Bool
     let actions: LCAppGridActions
     let onUninstall: () -> Void
-    var editSuppressed = false
 
     // Close-badge diameter, scaled with the icon (0.4x, clamped).
     private var badgeSize: CGFloat {
@@ -712,8 +665,7 @@ private struct LCAppGridCell: View {
                            darkModeIcon: darkModeIcon,
                            isRunning: actions.isRunning(app),
                            actions: actions,
-                           onUninstall: onUninstall,
-                           editSuppressed: editSuppressed)
+                           onUninstall: onUninstall)
                 .frame(width: hostSize, height: hostSize)
                 .offset(x: badgeSize * 0.125, y: -badgeSize * 0.125)
 

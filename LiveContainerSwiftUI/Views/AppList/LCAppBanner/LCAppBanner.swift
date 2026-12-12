@@ -25,19 +25,9 @@ struct LCAppBanner: UIViewControllerRepresentable {
     @AppStorage("darkModeIcon", store: LCUtils.appGroupUserDefault) private var darkModeIcon = false
     private let sharedModel = DataManager.shared.model
 
-    /// While the app list is in jiggle edit mode, taps must
-    /// not launch and the long-press menu must not appear.
-    var editSuppressed = false
-
     init(appModel: LCAppModel, delegate: LCAppBannerDelegate) {
         _model = ObservedObject(wrappedValue: appModel)
         self.delegate = delegate
-    }
-
-    func editSuppressed(_ suppressed: Bool) -> Self {
-        var copy = self
-        copy.editSuppressed = suppressed
-        return copy
     }
 
     func makeUIViewController(context: Context) -> UIViewController {
@@ -49,7 +39,6 @@ struct LCAppBanner: UIViewControllerRepresentable {
         guard let viewController = uiViewController as? LCAppBannerViewController else {
             return
         }
-        viewController.editInteractionSuppressed = editSuppressed
         viewController.update(
             model: model,
             dynamicColors: dynamicColors,

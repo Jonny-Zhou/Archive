@@ -28,35 +28,6 @@ final class LCAppBannerViewController: UIViewController, UIContextMenuInteractio
     private var touchIsDown = false
     private var pressFeedbackAlpha: CGFloat = 1
 
-    /// Jiggle edit mode: taps don't launch, no long-press menu.
-    ///
-    /// Suppression must reach the UIKit interaction, not
-    /// just the configuration callback: a menu whose
-    /// long-press started before the finger moved (the
-    /// edit-drag entry) has already been configured by the
-    /// time edit mode begins, and checking the flag in
-    /// `configurationForMenuAtLocation` alone let it pop
-    /// up mid-drag (Jonny 2026-12-13). Disabling the
-    /// interaction cancels a menu that is highlighting or
-    /// already presented.
-    var editInteractionSuppressed = false {
-        didSet { applyMenuSuppression() }
-    }
-    private var contextMenuInteraction: UIContextMenuInteraction?
-
-    /// UIContextMenuInteraction has no isEnabled switch, so
-    /// suppression removes the interaction from the banner
-    /// (which also dismisses a menu already on screen) and
-    /// re-adds it when suppression lifts.
-    private func applyMenuSuppression() {
-        guard let interaction = contextMenuInteraction else { return }
-        if editInteractionSuppressed {
-            bannerView.removeInteraction(interaction)
-        } else if !bannerView.interactions.contains(where: { $0 === interaction }) {
-            bannerView.addInteraction(interaction)
-        }
-    }
-
     private func updatePressFeedback() {
         let alpha: CGFloat = (touchIsDown || configuration.model.isAppRunning) ? 0.7 : 1
         guard pressFeedbackAlpha != alpha else { return }
@@ -103,9 +74,7 @@ final class LCAppBannerViewController: UIViewController, UIContextMenuInteractio
 
         preferredContentSize = CGSize(width: 0, height: LCAppBannerRootView.bannerHeight)
         bannerView.runControl.addTarget(self, action: #selector(runButtonTapped), for: .touchUpInside)
-        let menuInteraction = UIContextMenuInteraction(delegate: self)
-        contextMenuInteraction = menuInteraction
-        applyMenuSuppression()
+        bannerView.addInteraction(UIContextMenuInteraction(delegate: self))
 
         // No double tap (Ann 2026-11-27: it went, in both
         // the list and the grid — upstream had it open
@@ -152,7 +121,6 @@ final class LCAppBannerViewController: UIViewController, UIContextMenuInteractio
     }
 
     @objc private func runButtonTapped() {
-        guard !editInteractionSuppressed else { return }
         if #available(iOS 16.0, *),
            let currentDataFolder = configuration.model.uiSelectedContainer?.folderName,
            MultitaskManager.isUsing(container: currentDataFolder) {
@@ -311,8 +279,7 @@ final class LCAppBannerViewController: UIViewController, UIContextMenuInteractio
         _ interaction: UIContextMenuInteraction,
         configurationForMenuAtLocation location: CGPoint
     ) -> UIContextMenuConfiguration? {
-        guard !editInteractionSuppressed else { return nil }
-        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+        UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
             self?.makeContextMenu()
         }
     }
