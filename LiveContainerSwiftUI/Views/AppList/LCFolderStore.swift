@@ -86,6 +86,15 @@ final class LCFolderStore: ObservableObject {
         save()
     }
 
+    /// Edit-mode live reorder: move folder after target.
+    func moveFolder(id: UUID, after target: LCFolder) {
+        guard id != target.id, let from = folders.firstIndex(where: { $0.id == id }) else { return }
+        let folder = folders.remove(at: from)
+        guard let to = folders.firstIndex(where: { $0.id == target.id }) else { folders.insert(folder, at: from); return }
+        folders.insert(folder, at: to + 1)
+        save()
+    }
+
     func renameFolder(_ folder: LCFolder, to name: String) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty,
@@ -356,6 +365,7 @@ struct LCFolderPageView<Content: View>: View {
     let folder: LCFolder
     let apps: () -> [LCAppModel]
     @ViewBuilder let content: ([LCAppModel]) -> Content
+    var editState: LCEditState? = nil
 
     @ObservedObject private var store = LCFolderStore.shared
 
@@ -373,7 +383,23 @@ struct LCFolderPageView<Content: View>: View {
             } else {
                 content(folderApps)
                     .padding()
+                    .coordinateSpace(name: LCEditState.spaceName)
+                    .onPreferenceChange(LCEditFrameKey.self) { frames in
+                        editState?.folderFrames = frames
+                    }
+                    .modifier(LCEditBackgroundExitModifier(state: editState ?? LCEditState()))
             }
+        }
+        .modifier(LCScrollLockModifier(locked: editState?.draggingID != nil))
+        .overlay(alignment: .bottom) {
+            if editState?.isEditing == true {
+                LCEditDoneButton { editState?.endEditing() }
+            }
+        }
+        .onAppear { editState?.folderPageActive = true }
+        .onDisappear {
+            editState?.folderPageActive = false
+            editState?.endEditing()
         }
         .navigationTitle(currentFolder?.name ?? folder.name)
         .navigationBarTitleDisplayMode(.inline)
