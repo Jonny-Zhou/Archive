@@ -1347,7 +1347,9 @@ final class LCSourceInstallControl: UIControl {
     }
 
     private func initialize() {
-        capsuleLabel.font = .boldSystemFont(ofSize: 17)
+        // Same capsule text as the app page run button
+        // (Ann 2026-12-13): 16pt bold, white on tint.
+        capsuleLabel.font = .systemFont(ofSize: 16, weight: .bold)
         capsuleLabel.textAlignment = .center
         capsuleLabel.lineBreakMode = .byTruncatingTail
         capsuleLabel.adjustsFontSizeToFitWidth = true
@@ -1375,8 +1377,8 @@ final class LCSourceInstallControl: UIControl {
             subview.translatesAutoresizingMaskIntoConstraints = false
         }
         NSLayoutConstraint.activate([
-            capsuleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 18),
-            capsuleLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -18),
+            capsuleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            capsuleLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
             capsuleLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
 
             cloudImageView.centerXAnchor.constraint(equalTo: centerXAnchor),
@@ -1453,21 +1455,37 @@ final class LCSourceInstallControl: UIControl {
         } else {
             // The Ignored state rests grey (Ann 2026-11-27):
             // a toggle waiting to be lifted, not a call to
-            // action, so it does not wear the tint. The
-            // unavailable (locked) state rests grey too,
-            // and disabled: there is nothing to tap.
-            let resting = configuration.buttonState == .ignored || configuration.buttonState == .unavailable
+            // action, so it does not wear the tint.
+            let ignored = configuration.buttonState == .ignored
             capsuleLabel.isHidden = false
             capsuleLabel.text = configuration.buttonState.title
-            // Black or white by WCAG contrast against
-            // the tint (Jonny 2026-12-13, #57): a
-            // near-white icon tint wore white text.
-            capsuleLabel.textColor = resting ? .secondaryLabel : lcContrastingUIColor(on: tint)
-            backgroundColor = resting ? .tertiarySystemFill : tint
-            let titleWidth = (configuration.buttonState.title as NSString)
-                .size(withAttributes: [.font: capsuleLabel.font as Any]).width
-            modeWidth = ceil(titleWidth) + 36
-            isEnabled = configuration.buttonState != .unavailable
+            capsuleLabel.textColor = ignored ? .secondaryLabel : .white
+            backgroundColor = ignored ? .tertiarySystemFill : tint
+            // Same fixed 70x32 capsule as the app page
+            // run button (Ann 2026-12-13); longer titles
+            // shrink to fit like there.
+            modeWidth = 70
+            isEnabled = true
+            // Fork overrides on the upstream capsule
+            // above (Jonny 2026-12-13): the unavailable
+            // (locked) state rests grey and disabled —
+            // there is nothing to tap — and the title
+            // wears black or white by WCAG contrast
+            // against the tint, since a near-white
+            // icon tint wore unreadable white text
+            // (#57). Written as post-branch overrides
+            // so upstream capsule changes keep merging
+            // cleanly. The list card's pill keeps its
+            // own three-character sizing in
+            // LCSourceInstallButton; the fixed 70
+            // above is the native card's.
+            if configuration.buttonState == .unavailable {
+                capsuleLabel.textColor = .secondaryLabel
+                backgroundColor = .tertiarySystemFill
+                isEnabled = false
+            } else if !ignored {
+                capsuleLabel.textColor = lcContrastingUIColor(on: tint)
+            }
         }
         invalidateIntrinsicContentSize()
     }
