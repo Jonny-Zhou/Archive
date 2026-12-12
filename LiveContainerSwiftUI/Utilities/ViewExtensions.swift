@@ -313,3 +313,369 @@ extension UIViewController {
         }
     }
 }
+
+// MARK: - Liquid Glass surfaces (Jonny 2026-12-13)
+//
+// One glass recipe for the chrome that used to sit
+// opaque over the LCHome wallpaper: the search bars,
+// the sources segment picker and filter chips, and
+// the Form/List rows on the settings, tweaks and
+// app-settings pages. iOS 26/27 wears real Liquid
+// Glass (regular, the App cards' style) behind the
+// same availability + isLiquidGlassEnabled gate the
+// cards use; below that, a thin material stands in
+// so the wallpaper still shows through, blurred —
+// the closest pre-26 reading of the same surface.
+// Tinted variants keep the cards' 0.18 tint unless
+// a caller asks for a stronger selection tint.
+
+/// Capsule glass background (segmented control,
+/// filter chips). `tint` nil = clear glass;
+/// `fallbackFill` nil = thin material below iOS 26,
+/// otherwise that solid fill (the accent selection
+/// colour, as the old chips wore).
+@ViewBuilder
+func lcGlassCapsuleBackground(tint: Color? = nil,
+                              tintOpacity: Double = 0.18,
+                              fallbackFill: Color? = nil) -> some View {
+    if #available(iOS 26.0, *), SharedModel.isLiquidGlassEnabled {
+        if let tint {
+            Color.clear
+                .glassEffect(.regular.tint(tint.opacity(tintOpacity)), in: .capsule)
+        } else {
+            Color.clear
+                .glassEffect(.regular, in: .capsule)
+        }
+    } else if let fallbackFill {
+        Capsule().fill(fallbackFill)
+    } else {
+        Capsule()
+            .fill(.thinMaterial)
+            .overlay(Capsule().stroke(Color.primary.opacity(0.08), lineWidth: 0.5))
+    }
+}
+
+/// Rounded-rectangle glass background for card-like
+/// containers (the sources error card).
+@ViewBuilder
+func lcGlassRoundedBackground(cornerRadius: CGFloat, tint: Color? = nil) -> some View {
+    if #available(iOS 26.0, *), SharedModel.isLiquidGlassEnabled {
+        if let tint {
+            Color.clear
+                .glassEffect(.regular.tint(tint.opacity(0.18)), in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        } else {
+            Color.clear
+                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        }
+    } else {
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            .fill(.thinMaterial)
+    }
+}
+
+/// One Form/List row's glass background. Square
+/// corners on purpose: the rows of a grouped
+/// section stack edge to edge, so square glass
+/// reads as one continuous slab per section (the
+/// grouped container, now glass instead of black)
+/// while rounded rows would notch wallpaper
+/// between every pair. The section's outer corners
+/// come out square too — the system only rounds
+/// its own cell backgrounds, not custom ones.
+struct LCGlassRowBackground: View {
+    var body: some View {
+        if #available(iOS 26.0, *), SharedModel.isLiquidGlassEnabled {
+            Color.clear
+                .glassEffect(.regular, in: Rectangle())
+        } else {
+            Rectangle().fill(.thinMaterial)
+        }
+    }
+}
+
+/// Lets the LCHome wallpaper through a Form/List:
+/// hides the scroll content's own opaque grouped
+/// background on iOS 16+, and below that clears the
+/// backing table view's background in UIKit (the
+/// pre-16 List/Form are UITableView-backed and have
+/// no SwiftUI spelling for this). Pair with
+/// .listRowBackground(LCGlassRowBackground()) on
+/// each Section so the rows themselves turn glass.
+struct LCGlassFormModifier: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 16.0, *) {
+            content.scrollContentBackground(.hidden)
+        } else {
+            content.background(LCScrollBackgroundClearer())
+        }
+    }
+}
+
+extension View {
+    func lcGlassForm() -> some View {
+        modifier(LCGlassFormModifier())
+    }
+
+    /// scrollDisabled behind its iOS 16 availability
+    /// gate (the drag lock): below 16 the scroll
+    /// view simply keeps scrolling, as before.
+    @ViewBuilder
+    func lcScrollDisabled(_ disabled: Bool) -> some View {
+        if #available(iOS 16.0, *) {
+            scrollDisabled(disabled)
+        } else {
+            self
+        }
+    }
+}
+
+/// iOS 15 stand-in for scrollContentBackground:
+/// finds the window's table/collection views and
+/// clears their backgrounds so the wallpaper
+/// behind the page shows through. Runs on window
+/// attach and a few retries after, because the
+/// table view is created as the List mounts.
+/// Clearing every table in the window is safe
+/// here: the only lists in the app are these
+/// settings-style pages (sheets keep their own
+/// opaque sheet background behind the cleared
+/// table, so they look unchanged).
+struct LCScrollBackgroundClearer: UIViewRepresentable {
+    func makeUIView(context: Context) -> LCScrollBackgroundClearerView {
+        let view = LCScrollBackgroundClearerView()
+        view.isUserInteractionEnabled = false
+        return view
+    }
+
+    func updateUIView(_ uiView: LCScrollBackgroundClearerView, context: Context) {
+        uiView.scheduleClear()
+    }
+}
+
+final class LCScrollBackgroundClearerView: UIView {
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        scheduleClear()
+    }
+
+    func scheduleClear() {
+        for delay in [0.0, 0.15, 0.4, 1.0] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                self?.clearBackgrounds()
+            }
+        }
+    }
+
+    private func clearBackgrounds() {
+        guard let window else { return }
+        Self.clear(in: window)
+    }
+
+    private static func clear(in view: UIView) {
+        if let tableView = view as? UITableView {
+            tableView.backgroundColor = .clear
+            tableView.backgroundView = nil
+        } else if let collectionView = view as? UICollectionView {
+            collectionView.backgroundColor = .clear
+            collectionView.backgroundView = nil
+        }
+        for subview in view.subviews {
+            clear(in: subview)
+        }
+    }
+}
+
+// MARK: - Search bar glass
+
+/// Puts Liquid Glass behind the system search
+/// field (Jonny 2026-12-13: over the wallpaper the
+/// .searchable field rendered as a grey-blue slab).
+///
+/// The .searchable bar itself stays — its drawer
+/// geometry, cancel button and keyboard behaviour
+/// took four attempts to settle (see
+/// LCSegmentShell) and a hand-drawn bar would have
+/// to re-win all of that. Instead the field's own
+/// fill is cleared and a glass effect view is
+/// pinned behind the field inside the search bar,
+/// tracking its frame through the cancel-button
+/// animation by constraints. The effect view is a
+/// sibling BELOW the field, never a subview of it:
+/// a subview would sit over the field's drawn text
+/// and blur it.
+///
+/// The styler is a zero-size background view on
+/// the page: on window attach, on every SwiftUI
+/// update, and on a short retry ladder (the
+/// drawer bar is created as the page mounts), it
+/// walks the window for UISearchBars and styles
+/// any it finds. Styling is idempotent — an
+/// already-styled bar is recognised by the glass
+/// view's tag and left alone.
+struct LCSearchBarGlassStyler: UIViewRepresentable {
+    func makeUIView(context: Context) -> LCSearchBarGlassStylerView {
+        let view = LCSearchBarGlassStylerView()
+        view.isUserInteractionEnabled = false
+        return view
+    }
+
+    func updateUIView(_ uiView: LCSearchBarGlassStylerView, context: Context) {
+        uiView.scheduleStyle()
+    }
+}
+
+final class LCSearchBarGlassStylerView: UIView {
+    private var lastSchedule = Date.distantPast
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        scheduleStyle()
+    }
+
+    func scheduleStyle() {
+        // updateUIView fires on every SwiftUI pass;
+        // the ladder only needs re-arming a few
+        // times a second at most.
+        guard Date().timeIntervalSince(lastSchedule) > 0.3 else { return }
+        lastSchedule = Date()
+        for delay in [0.0, 0.15, 0.4, 1.0] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                self?.styleSearchBars()
+            }
+        }
+    }
+
+    private func styleSearchBars() {
+        guard let window else { return }
+        var searchBars: [UISearchBar] = []
+        Self.collectSearchBars(in: window, into: &searchBars)
+        for searchBar in searchBars {
+            Self.style(searchBar)
+        }
+    }
+
+    private static func collectSearchBars(in view: UIView, into searchBars: inout [UISearchBar]) {
+        if let searchBar = view as? UISearchBar {
+            searchBars.append(searchBar)
+        }
+        for subview in view.subviews {
+            collectSearchBars(in: subview, into: &searchBars)
+        }
+    }
+
+    private static let glassTag = 774411
+
+    private static func style(_ searchBar: UISearchBar) {
+        let field = searchBar.searchTextField
+        field.backgroundColor = .clear
+        // No bar backdrop of its own: the navigation
+        // bar's glass (or the wallpaper) is the
+        // backdrop, the field's glass is the surface.
+        searchBar.backgroundImage = UIImage()
+        // The field lives in a container view inside
+        // the bar, so the glass goes into that same
+        // container, directly below the field.
+        guard let container = field.superview else { return }
+        if container.subviews.contains(where: { $0.tag == glassTag }) {
+            return
+        }
+        let glass = LCSearchFieldGlassView()
+        glass.tag = glassTag
+        glass.isUserInteractionEnabled = false
+        glass.translatesAutoresizingMaskIntoConstraints = false
+        container.insertSubview(glass, belowSubview: field)
+        NSLayoutConstraint.activate([
+            glass.leadingAnchor.constraint(equalTo: field.leadingAnchor),
+            glass.trailingAnchor.constraint(equalTo: field.trailingAnchor),
+            glass.topAnchor.constraint(equalTo: field.topAnchor),
+            glass.bottomAnchor.constraint(equalTo: field.bottomAnchor),
+        ])
+    }
+}
+
+/// The glass behind the search field: real Liquid
+/// Glass on iOS 26/27, ultra-thin material below.
+/// Corner radius follows the field's own shape —
+/// a capsule on iOS 26 (its search fields are
+/// capsules), the classic 10pt field corner
+/// before that.
+final class LCSearchFieldGlassView: UIVisualEffectView {
+    init() {
+        let effect: UIVisualEffect
+        if #available(iOS 26.0, *), SharedModel.isLiquidGlassEnabled {
+            effect = UIGlassEffect(style: .regular)
+        } else {
+            effect = UIBlurEffect(style: .systemUltraThinMaterial)
+        }
+        super.init(effect: effect)
+        clipsToBounds = true
+        layer.cornerCurve = .continuous
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if #available(iOS 26.0, *) {
+            layer.cornerRadius = bounds.height / 2
+        } else {
+            layer.cornerRadius = 10
+        }
+    }
+}
+
+// MARK: - Glass segmented control
+
+/// The sources page's 软件/更新/下载 bar as glass
+/// (Jonny 2026-12-13): the system segmented
+/// Picker rendered as a flat grey track over the
+/// wallpaper. A glass capsule track with a
+/// sliding accent-glass selection pill — same
+/// selection semantics as the Picker it replaces
+/// (tap to select, counts in the labels), drawn
+/// from the same glass helpers as the chips below
+/// it so the two rows read as one family.
+struct LCGlassSegmentedControl: View {
+    struct Option: Identifiable {
+        let tag: Int
+        let title: String
+        var id: Int { tag }
+    }
+
+    @Binding var selection: Int
+    let options: [Option]
+
+    @Namespace private var pillNamespace
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(options) { option in
+                let isSelected = selection == option.tag
+                Button {
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                        selection = option.tag
+                    }
+                } label: {
+                    Text(option.title)
+                        .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
+                        .foregroundStyle(isSelected ? Color.white : Color.primary.opacity(0.85))
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 32)
+                        .background {
+                            if isSelected {
+                                lcGlassCapsuleBackground(tint: Color.accentColor, tintOpacity: 0.6, fallbackFill: Color.accentColor)
+                                    .matchedGeometryEffect(id: "lcGlassSegmentPill", in: pillNamespace)
+                            }
+                        }
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+            }
+        }
+        .padding(3)
+        .background { lcGlassCapsuleBackground() }
+    }
+}

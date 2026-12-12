@@ -92,7 +92,7 @@ struct LCContainerView : View {
                     }
                 } footer: {
                     Text("lc.container.defaultContainerDesc".loc)
-                }
+                } .listRowBackground(LCGlassRowBackground())
                 
                 Section {
                     Toggle(isOn: $container.spoofIdentifierForVendor) {
@@ -112,7 +112,7 @@ struct LCContainerView : View {
                                 }
                         }
                     }
-                }
+                } .listRowBackground(LCGlassRowBackground())
 
                 Section {
                     if inUse {
@@ -153,7 +153,7 @@ struct LCContainerView : View {
                         }
                         
                     }
-                }
+                } .listRowBackground(LCGlassRowBackground())
             } else {
                 Section {
                     if container.bookmarkResolved {
@@ -162,7 +162,7 @@ struct LCContainerView : View {
                         Text("lc.container.bookmarkResolveInProgress".loc)
                     }
 
-                }
+                } .listRowBackground(LCGlassRowBackground())
                 
                 Section {
                     Button(role:.destructive) {
@@ -170,9 +170,9 @@ struct LCContainerView : View {
                     } label: {
                         Text("lc.container.removeContainer".loc)
                     }
-                }
+                } .listRowBackground(LCGlassRowBackground())
             }
-        }
+        }.lcGlassForm()
         .navigationTitle(container.name)
         .navigationBarTitleDisplayMode(.inline)
         .alert("lc.common.error".loc, isPresented: $errorShow){

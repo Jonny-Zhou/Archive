@@ -177,7 +177,7 @@ struct LCSourceAppDetailView: View {
                     )
                 }
                 .padding(.vertical, 4)
-            }
+            } .listRowBackground(LCGlassRowBackground())
 
             if let descriptionText {
                 Section {
@@ -185,7 +185,7 @@ struct LCSourceAppDetailView: View {
                         .font(.body)
                 } header: {
                     Text("lc.sources.detail.description".loc)
-                }
+                } .listRowBackground(LCGlassRowBackground())
             }
 
             // 更新说明（Ann 2026-12-10）：最新版说明
@@ -218,7 +218,7 @@ struct LCSourceAppDetailView: View {
                     }
                 } header: {
                     Text("lc.sources.detail.releaseNotes".loc)
-                }
+                } .listRowBackground(LCGlassRowBackground())
             }
 
             // 包名单独一段放在介绍下面（Ann 2026-11-26 定版）：段标题
@@ -228,7 +228,7 @@ struct LCSourceAppDetailView: View {
                 Text(app.bundleIdentifier)
             } header: {
                 Text("lc.sources.detail.bundleId".loc)
-            }
+            } .listRowBackground(LCGlassRowBackground())
 
             if !app.screenshots.isEmpty {
                 Section {
@@ -245,7 +245,7 @@ struct LCSourceAppDetailView: View {
                     .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
                 } header: {
                     Text("lc.sources.detail.screenshots".loc)
-                }
+                } .listRowBackground(LCGlassRowBackground())
             }
 
             if !historyVersions.isEmpty {
@@ -294,9 +294,9 @@ struct LCSourceAppDetailView: View {
                     }
                 } header: {
                     Text("lc.sources.detail.versions".loc)
-                }
+                } .listRowBackground(LCGlassRowBackground())
             }
-        }
+        }.lcGlassForm()
         // 图标主色随图标一起到（与列表卡同一套取色）：
         // 按钮先以兜底色显示，图标加载后换成图标色。
         .task(id: SourceIconView.LoadID(url: app.iconURL, generation: iconCache.retryGeneration)) {
@@ -399,7 +399,7 @@ struct LCSourceAppVersionDetailView: View {
                     }
                 }
                 .padding(.vertical, 4)
-            }
+            } .listRowBackground(LCGlassRowBackground())
 
             Section {
                 if let date = version.releaseDate {
@@ -418,7 +418,7 @@ struct LCSourceAppVersionDetailView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-            }
+            } .listRowBackground(LCGlassRowBackground())
 
             if let notes = version.localizedDescription, !notes.isEmpty {
                 Section {
@@ -426,7 +426,7 @@ struct LCSourceAppVersionDetailView: View {
                         .font(.body)
                 } header: {
                     Text("lc.sources.detail.releaseNotes".loc)
-                }
+                } .listRowBackground(LCGlassRowBackground())
             }
 
             Section {
@@ -454,8 +454,8 @@ struct LCSourceAppVersionDetailView: View {
                         .frame(maxWidth: .infinity)
                         .modifier(ListRowSeparatorLeadingFix())
                 }
-            }
-        }
+            } .listRowBackground(LCGlassRowBackground())
+        }.lcGlassForm()
         .navigationTitle(versionTitle)
         .navigationBarTitleDisplayMode(.inline)
     }

@@ -228,7 +228,7 @@ struct PSGroup: View {
             Text(delegate.localize(title))
         } footer: {
             Text(delegate.localize(footerText))
-        }
+        } .listRowBackground(LCGlassRowBackground())
     }
     
 }
@@ -324,7 +324,7 @@ struct AppPreferencePageView : View {
                 ForEach(children.indices, id: \.self) { i in
                     children[i]
                 }
-            }
+            }.lcGlassForm()
 
     }
 }

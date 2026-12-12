@@ -422,17 +422,27 @@ struct LCSourcesView: View {
     @ViewBuilder
     private var segmentPicker: some View {
         if !viewModel.sources.isEmpty || downloadStore.count > 0 {
-            Picker("lc.sources.segment".loc, selection: $selectedSegment) {
-                Text("lc.sources.segment.software".loc).tag(0)
-                Text("lc.sources.segment.updatesWithCount".localizeWithFormat(updateBadgeCount)).tag(1)
-                if downloadsPageEnabled {
-                    Text("lc.sources.segment.downloadsWithCount".localizeWithFormat(visibleDownloadCount)).tag(2)
-                }
-            }
-            .pickerStyle(.segmented)
-            .padding(.horizontal)
-            .padding(.vertical, 8)
+            // Glass segmented bar (Jonny 2026-12-13):
+            // the system segmented Picker sat as a
+            // flat grey track over the wallpaper.
+            // Same three segments, same counts, same
+            // selection — glass track, sliding
+            // accent-glass pill.
+            LCGlassSegmentedControl(selection: $selectedSegment, options: segmentOptions)
+                .padding(.horizontal)
+                .padding(.vertical, 8)
         }
+    }
+
+    private var segmentOptions: [LCGlassSegmentedControl.Option] {
+        var options = [
+            LCGlassSegmentedControl.Option(tag: 0, title: "lc.sources.segment.software".loc),
+            LCGlassSegmentedControl.Option(tag: 1, title: "lc.sources.segment.updatesWithCount".localizeWithFormat(updateBadgeCount)),
+        ]
+        if downloadsPageEnabled {
+            options.append(LCGlassSegmentedControl.Option(tag: 2, title: "lc.sources.segment.downloadsWithCount".localizeWithFormat(visibleDownloadCount)))
+        }
+        return options
     }
 
     /// The picker hides itself when there are no sources
@@ -617,7 +627,18 @@ struct LCSourcesView: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 7)
-            .background(Capsule().fill(isSelected ? Color.accentColor : Color(uiColor: UIColor.secondarySystemBackground)))
+            // Glass capsules (Jonny 2026-12-13): the
+            // unselected chips wore the flat secondary
+            // background — solid black in dark mode
+            // over the wallpaper. Clear glass now,
+            // accent-tinted glass when selected.
+            .background {
+                if isSelected {
+                    lcGlassCapsuleBackground(tint: Color.accentColor, tintOpacity: 0.6, fallbackFill: Color.accentColor)
+                } else {
+                    lcGlassCapsuleBackground()
+                }
+            }
             .foregroundColor(isSelected ? .white : .primary)
         }
         .buttonStyle(.plain)
@@ -669,10 +690,7 @@ struct LCSourcesView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding()
-            .background(
-                RoundedRectangle(cornerRadius: 18)
-                    .fill(Color(uiColor: UIColor.secondarySystemBackground))
-            )
+            .background { lcGlassRoundedBackground(cornerRadius: 18) }
             .padding(.horizontal)
         }
     }

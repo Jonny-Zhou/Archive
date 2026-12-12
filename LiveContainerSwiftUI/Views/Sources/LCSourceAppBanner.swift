@@ -113,6 +113,9 @@ struct LCSourceAppBanner: View {
     @ObservedObject private var store = LCDownloadStore.shared
     @ObservedObject private var iconCache = SourceIconCache.shared
     @State private var showDetail = false
+    /// The list card's copy button checkmark flash,
+    /// mirroring the native card's copied state.
+    @State private var copiedFlash = false
     /// The icon main-hue color once this card's icon
     /// has loaded, tagged with the URL it came from
     /// so a recycled card never wears the previous
@@ -233,35 +236,34 @@ struct LCSourceAppBanner: View {
     ///
     /// Outer frame copied from the App page's
     /// 2-column list card (LCAppBannerRootView), so
-    /// the two card families are the same size on
-    /// screen: 100pt tall (Jonny 2026-12-13: a
-    /// little more air than the App card's 88, the
-    /// source card carries more rows), 22pt
-    /// continuous corner,
-    /// 14pt horizontal padding, 52pt icon with a
-    /// 16pt continuous corner, 10pt between the
-    /// icon column and the text column, regular
-    /// glass tinted 0.18 with the icon's main-hue
-    /// color. The grids outside already match too
-    /// (12pt column and row spacing, 16pt page
-    /// padding on both pages).
+    /// the two card families match on screen: 22pt
+    /// continuous corner, 14pt horizontal padding,
+    /// 52pt icon with a 16pt continuous corner,
+    /// 10pt between the icon column and the text
+    /// column, regular glass tinted 0.18 with the
+    /// icon's main-hue color. The grids outside
+    /// already match too (12pt column and row
+    /// spacing, 16pt page padding on both pages).
     ///
-    /// Inside, two columns (Jonny 2026-12-13, after
-    /// the four-row right stack read as cramped on
-    /// device): the left column stacks the icon,
-    /// the source capsule and the update date
-    /// (MM-dd); the right column carries the name,
-    /// the version line and the install button at
-    /// its normal size. Left column height: icon
-    /// 52 + 4 + capsule 16 + 3 + date 12 = 87 ≤ 100,
-    /// and the 100 frame centres it — fixed heights
-    /// throughout, so the lazy grid still computes
-    /// row offsets arithmetically instead of
-    /// measuring cards, which is what keeps a
-    /// 23k-card mode swap fast. The install control
-    /// is the same LCSourceInstallButton the detail
-    /// page uses, so ring / cloud / capsule behavior
-    /// is unchanged.
+    /// The information hierarchy is the native
+    /// large card's (Jonny 2026-12-13, after the
+    /// list card read as information-poor next to
+    /// it): name with the beta badge after it, the
+    /// date · size line (the install status while
+    /// a job runs), one truncated subtitle line,
+    /// and on the right the copy-link button, the
+    /// install button, and the version under it
+    /// right-aligned. The source capsule keeps its
+    /// spot under the icon in the left column. The
+    /// card is 112pt tall — a little more air than
+    /// the App card's 88, the source card carries
+    /// more rows — and fixed, so the lazy grid
+    /// still computes row offsets arithmetically
+    /// instead of measuring cards, which is what
+    /// keeps a 23k-card mode swap fast. The install
+    /// control is the same LCSourceInstallButton
+    /// the detail page uses, so ring / cloud /
+    /// capsule behavior is unchanged.
     private var listCard: some View {
         HStack(alignment: .center, spacing: 10) {
             VStack(spacing: 0) {
@@ -270,30 +272,128 @@ struct LCSourceAppBanner: View {
                     .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                 sourceCapsule
                     .padding(.top, 4)
-                if let dateText = updateDateText {
-                    Text(dateText)
-                        .font(.system(size: 10))
-                        .foregroundStyle(dateTextColor)
-                        .lineLimit(1)
-                        .padding(.top, 3)
-                }
             }
-            VStack(alignment: .leading, spacing: 0) {
-                nameText
-                versionText
-                    .padding(.top, 4)
-                LCSourceInstallButton(app: app, buttonState: buttonState, tint: primaryColor, compact: true, action: action)
-                    .padding(.top, 6)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 5) {
+                    nameText
+                    if app.isBeta {
+                        betaBadge
+                    }
+                }
+                dateSizeLine
+                if !subtitleLineText.isEmpty {
+                    Text(subtitleLineText)
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.primary.opacity(0.7))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                Spacer(minLength: 0)
+                HStack(alignment: .bottom, spacing: 6) {
+                    if app.latestVersion?.downloadURL != nil {
+                        copyLinkButton
+                    }
+                    Spacer(minLength: 0)
+                    VStack(alignment: .trailing, spacing: 2) {
+                        LCSourceInstallButton(app: app, buttonState: buttonState, tint: primaryColor, compact: true, action: action)
+                        if let version = versionUnderButtonText {
+                            Text(version)
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(Color.primary.opacity(0.85))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.75)
+                        }
+                    }
+                }
             }
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 14)
+        .padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .frame(height: 100)
+        .frame(height: 112)
         .background { listCardBackground }
         .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         .onTapGesture { showDetail = true }
         .contextMenu { listCardMenuItems }
+    }
+
+    /// The native card's beta badge, SwiftUI form:
+    /// same judgement (app.isBeta), same orange
+    /// heavy-caps treatment as LCSourceBannerRootView.
+    private var betaBadge: some View {
+        Text("lc.sources.badge.beta".loc.uppercased())
+            .font(.system(size: 9, weight: .heavy))
+            .foregroundStyle(.white)
+            .lineLimit(1)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
+            .background(Capsule().fill(Color.orange))
+            .layoutPriority(1)
+    }
+
+    /// Date · size, or the install status while a
+    /// job for this app is in the pipeline — the
+    /// native card's status line, same text source.
+    @ViewBuilder
+    private var dateSizeLine: some View {
+        let text = dateSizeLineText
+        if !text.isEmpty {
+            Text(text)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(Color.primary.opacity(0.85))
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+        }
+    }
+
+    private var dateSizeLineText: String {
+        if let phase = downloadHelper.sourceInstallStates[app.bundleIdentifier] {
+            return lcSourceInstallStatusText(phase: phase, bundleID: app.bundleIdentifier, helper: downloadHelper)
+        }
+        return LCSourceBannerRootView.dateSizeText(app: app)
+    }
+
+    private var subtitleLineText: String {
+        LCSourceBannerRootView.subtitleText(app: app)
+    }
+
+    /// The version under the install button,
+    /// right-aligned like the native card's:
+    /// "installed→latest" while an update waits,
+    /// otherwise the latest version the source
+    /// states.
+    private var versionUnderButtonText: String? {
+        if let installedVersion, let latest = app.latestVersion,
+           lcIsVersion(latest.version, newerThan: installedVersion) {
+            return "\(installedVersion)→\(latest.version)"
+        }
+        return app.displayVersion
+    }
+
+    /// The native card's copy-link button: copies
+    /// the latest download URL (the page answers
+    /// with its toast), flashing a checkmark the
+    /// way the UIKit card does. Shown only when a
+    /// download URL exists — the native card's
+    /// rule, so it never flashes having copied
+    /// nothing.
+    private var copyLinkButton: some View {
+        Button {
+            copyAction()
+            copiedFlash = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                copiedFlash = false
+            }
+        } label: {
+            Image(systemName: copiedFlash ? "checkmark" : "doc.on.doc")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Color.primary.opacity(0.75))
+                .frame(width: 26, height: 26)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("lc.sources.detail.copyDownloadURL".loc)
     }
 
     /// The source capsule: the source's own badge
@@ -342,66 +442,6 @@ struct LCSourceAppBanner: View {
             .foregroundStyle(.primary)
             .lineLimit(1)
             .minimumScaleFactor(0.75)
-    }
-
-    /// The latest version's release date (Jonny
-    /// 2026-12-13), MM-dd under the icon. It used to
-    /// hide while a job was in the pipeline or an
-    /// update arrow was showing, because it shared
-    /// the version row; in its own spot under the
-    /// icon it shows whenever the source states a
-    /// date. No date in the source, no text.
-    /// displayReleaseDate already covers the
-    /// string-dated compat sources (91 among them)
-    /// through the loader's parsing.
-    private var updateDateText: String? {
-        guard let date = app.displayReleaseDate else { return nil }
-        return lcSourceDisplayDateFormatter.string(from: date)
-    }
-
-    private var dateTextColor: Color {
-        Color.primary.opacity(0.7)
-    }
-
-    /// The version under the name: the install status
-    /// while a job is in the pipeline (the banner card
-    /// does the same), "installed→latest" when an
-    /// update is waiting, otherwise the latest version
-    /// the source states.
-    @ViewBuilder
-    private var versionText: some View {
-        if let text = versionLineText {
-            Text(text)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(versionTextColor)
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
-        }
-    }
-
-    private var versionLineText: String? {
-        if let phase = downloadHelper.sourceInstallStates[app.bundleIdentifier] {
-            return lcSourceInstallStatusText(phase: phase, bundleID: app.bundleIdentifier, helper: downloadHelper)
-        }
-        if let installedVersion, let latest = app.latestVersion,
-           lcIsVersion(latest.version, newerThan: installedVersion) {
-            return "\(installedVersion)→\(latest.version)"
-        }
-        return app.displayVersion
-    }
-
-    /// Darkened on Jonny's device feedback
-    /// (2026-12-13): the secondary label washed out
-    /// over glass and wallpaper, and the fallback's
-    /// readableTextColor() shift was too weak. The
-    /// version now rides at 85% primary — clearly
-    /// darker than the old secondary in both modes
-    /// while still sitting below the name's weight.
-    /// The tinted fallback fill is half-alpha over
-    /// the page background, so primary stays legible
-    /// there too.
-    private var versionTextColor: Color {
-        Color.primary.opacity(0.85)
     }
 
     /// Icon-tinted Liquid Glass, the App page list
@@ -895,7 +935,11 @@ final class LCSourceBannerRootView: UIView {
         return max(56, textHeight, versionFloor) + 24
     }
 
-    private static func subtitleText(app: AltStoreSourceApp) -> String {
+    /// Internal (not private) so the list card
+    /// reads the same subtitle and date · size
+    /// lines as this native card (Jonny
+    /// 2026-12-13: one information hierarchy).
+    static func subtitleText(app: AltStoreSourceApp) -> String {
         if let subtitle = app.subtitle, !subtitle.isEmpty {
             return subtitle
         }
@@ -908,7 +952,7 @@ final class LCSourceBannerRootView: UIView {
     // 第二行起 = 更新日期 · 大小（Ann 2026-11-26）：只读
     // versions 的 date 标准字段；两样都没有时回退
     // bundle ID。
-    private static func dateSizeText(app: AltStoreSourceApp) -> String {
+    static func dateSizeText(app: AltStoreSourceApp) -> String {
         var parts: [String] = []
         if let date = app.displayReleaseDate {
             parts.append(lcSourceDisplayDateFormatter.string(from: date))

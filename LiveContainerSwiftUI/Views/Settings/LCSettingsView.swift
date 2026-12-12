@@ -129,7 +129,7 @@ struct LCSettingsView: View {
                         Text("lc.settings.jitLess".loc)
                     } footer: {
                         Text("lc.settings.jitLessDesc".loc)
-                    }
+                    } .listRowBackground(LCGlassRowBackground())
                 }
                 // Background & Multitasking (Ann 2026-11-27):
                 // Multiple LiveContainers, Multitask and
@@ -175,7 +175,7 @@ struct LCSettingsView: View {
                     }
                 } header: {
                     Text("lc.settings.backgroundMultitask".loc)
-                }
+                } .listRowBackground(LCGlassRowBackground())
 
                 // Source Management (Ann 2026-11-27): the
                 // manage-sources entry that used to sit
@@ -203,7 +203,7 @@ struct LCSettingsView: View {
                         .disabled(!downloadsPageEnabled)
                     } header: {
                         Text("lc.settings.sourceManagement".loc)
-                    }
+                    } .listRowBackground(LCGlassRowBackground())
                 }
 
                 Section {
@@ -235,7 +235,7 @@ struct LCSettingsView: View {
                     Text("JIT")
                 } footer: {
                     Text("lc.settings.JitDesc".loc)
-                }
+                } .listRowBackground(LCGlassRowBackground())
                 
                 Section{
                     Toggle(isOn: $dynamicColors) {
@@ -265,7 +265,7 @@ struct LCSettingsView: View {
                     }
                 } header: {
                     Text("lc.settings.interface".loc)
-                }
+                } .listRowBackground(LCGlassRowBackground())
 
                 Section {
                     Toggle(isOn: $silentSwitchApp) {
@@ -290,7 +290,7 @@ struct LCSettingsView: View {
                         Text("lc.settings.silentOpenWebPageDesc".loc)
                         Text("lc.settings.dontSignDesc".loc)
                     }
-                }
+                } .listRowBackground(LCGlassRowBackground())
 
                 if sharedModel.isHiddenAppUnlocked {
                     Section {
@@ -299,7 +299,7 @@ struct LCSettingsView: View {
                         }
                     } footer: {
                         Text("lc.settings.strictHidingDesc".loc)
-                    }
+                    } .listRowBackground(LCGlassRowBackground())
                 }
 
                 Section {
@@ -323,7 +323,7 @@ struct LCSettingsView: View {
                     } label: {
                         Text("lc.settings.selected32BitEmulator".loc)
                     }
-                }
+                } .listRowBackground(LCGlassRowBackground())
                 
                 Section {
                     HStack {
@@ -348,7 +348,7 @@ struct LCSettingsView: View {
                     Text("lc.settings.about".loc)
                 } footer: {
                     Text("lc.settings.warning".loc)
-                }
+                } .listRowBackground(LCGlassRowBackground())
                 
                 VStack{
                     Text(LCUtils.getVersionInfo())
@@ -416,9 +416,9 @@ struct LCSettingsView: View {
                         Text("lc.settings.developer.title".loc)
                     } footer: {
                         Text("lc.settings.injectLCItselfDesc".loc)
-                    }
+                    } .listRowBackground(LCGlassRowBackground())
                 }
-            }
+            }.lcGlassForm()
             .navigationBarTitle("lc.tabView.settings".loc)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -824,7 +824,8 @@ struct LCAppIconPickerView: View {
                     }
                 }
             }
-        }
+            .listRowBackground(LCGlassRowBackground())
+        }.lcGlassForm()
         .navigationTitle("lc.settings.appIcon".loc)
         .navigationBarTitleDisplayMode(.inline)
     }

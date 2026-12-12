@@ -89,7 +89,7 @@ struct LCMultitaskSettingView: View {
                     }
 
                 }
-            }
+            } .listRowBackground(LCGlassRowBackground())
             
             Section {
                 VStack(alignment: .leading, spacing: 12) {
@@ -176,7 +176,7 @@ struct LCMultitaskSettingView: View {
                 Toggle(isOn: $shakeToHideHandle) {
                     Text("lc.settings.shakeToHideHandle".loc)
                 }
-            }
+            } .listRowBackground(LCGlassRowBackground())
 
             // The tutorial entries (Ann 2026-11-27): the
             // gesture guide and the multitask explanation
@@ -199,8 +199,8 @@ struct LCMultitaskSettingView: View {
                 } label: {
                     Text("lc.multitask.quickSwitchGuide.title".loc)
                 }
-            }
-        }
+            } .listRowBackground(LCGlassRowBackground())
+        }.lcGlassForm()
         .navigationTitle("lc.appBanner.multitask".loc)
         .navigationBarTitleDisplayMode(.inline)
         // The color picker is a CENTERED popup, not a

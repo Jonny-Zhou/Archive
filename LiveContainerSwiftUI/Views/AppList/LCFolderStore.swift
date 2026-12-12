@@ -78,13 +78,16 @@ final class LCFolderStore: ObservableObject {
         return folder
     }
 
-    func moveFolder(id: UUID, before target: LCFolder) {
-        guard id != target.id, let from = folders.firstIndex(where: { $0.id == id }) else { return }
-        if from + 1 < folders.count, folders[from + 1].id == target.id { return }
+    /// Drag reorder commit: the preview order the
+    /// drag showed becomes the folder order, the
+    /// dragged folder landing at `index`.
+    func moveFolder(id: UUID, toIndex index: Int) {
+        guard let from = folders.firstIndex(where: { $0.id == id }) else { return }
+        let target = min(max(index, 0), folders.count - 1)
+        guard target != from else { return }
         withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
             let folder = folders.remove(at: from)
-            guard let to = folders.firstIndex(where: { $0.id == target.id }) else { folders.insert(folder, at: from); return }
-            folders.insert(folder, at: to)
+            folders.insert(folder, at: target)
         }
         save()
     }
@@ -386,6 +389,13 @@ struct LCFolderBannerRow: View {
 struct LCFolderPageView<Content: View>: View {
     let folder: LCFolder
     let apps: () -> [LCAppModel]
+    /// The App page's drag controller and this
+    /// page's drag scope, so folder-page cards drag
+    /// with the same body-follows-finger reorder
+    /// (own frames, own scroll lock, cancelled on
+    /// the way out so no lock outlives the page).
+    @ObservedObject var dragController: LCDragController
+    var dragScope: String = ""
     @ViewBuilder let content: ([LCAppModel]) -> Content
 
     @ObservedObject private var store = LCFolderStore.shared
@@ -405,6 +415,14 @@ struct LCFolderPageView<Content: View>: View {
                 content(folderApps)
                     .padding()
             }
+        }
+        .coordinateSpace(name: LCDragSpace.name)
+        .onPreferenceChange(LCDragFrameKey.self) { frames in
+            dragController.setFrames(frames, scope: dragScope)
+        }
+        .lcScrollDisabled(dragController.isDragActive)
+        .onDisappear {
+            dragController.cancel()
         }
         .navigationTitle(currentFolder?.name ?? folder.name)
         .navigationBarTitleDisplayMode(.inline)

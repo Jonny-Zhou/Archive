@@ -106,7 +106,7 @@ struct LCAppSettingsView: View {
                 }
             } header: {
                 Text("lc.common.data".loc)
-            }
+            } .listRowBackground(LCGlassRowBackground())
             
             Section {
                 List{
@@ -116,8 +116,9 @@ struct LCAppSettingsView: View {
                         } label: {
                             Text(model.uiContainers[i].name)
                         }
+                        .listRowBackground(LCGlassRowBackground())
                     }
-                }
+                }.lcGlassForm()
                 if(model.uiContainers.count < SharedModel.keychainAccessGroupCount) {
                     Button {
                         Task{ await createFolder() }
@@ -140,7 +141,7 @@ struct LCAppSettingsView: View {
                 
             } header: {
                 Text("lc.common.container".loc)
-            }
+            } .listRowBackground(LCGlassRowBackground())
             
             
             Section {
@@ -216,7 +217,7 @@ struct LCAppSettingsView: View {
                     } else {
                         Text("lc.appSettings.launchWithJitDesc".loc)
                     }
-            }
+            } .listRowBackground(LCGlassRowBackground())
 
             Section {
                 Toggle(isOn: $model.uiIsLocked) {
@@ -240,7 +241,7 @@ struct LCAppSettingsView: View {
                     Text("lc.appSettings.hideAppDesc".loc)
                         .transition(.opacity.combined(with: .slide))
                 }
-            }
+            } .listRowBackground(LCGlassRowBackground())
             
             if #available(iOS 16.0, *) {
                 Section {
@@ -251,7 +252,7 @@ struct LCAppSettingsView: View {
                     } label: {
                         Text("lc.appBanner.multitask".loc)
                     }
-                }
+                } .listRowBackground(LCGlassRowBackground())
             }
             
             Section {
@@ -277,7 +278,7 @@ struct LCAppSettingsView: View {
                                 Text("lc.common.language".loc)
                             }
                             .pickerStyle(.inline)
-                        }
+                        }.lcGlassForm()
 
                     } else {
                         Text("lc.common.loading".loc)
@@ -299,7 +300,7 @@ struct LCAppSettingsView: View {
                     }
                     
                 }
-            }
+            } .listRowBackground(LCGlassRowBackground())
             
             Section {
                 Toggle(isOn: $model.uiFixFilePickerNew) {
@@ -320,7 +321,7 @@ struct LCAppSettingsView: View {
                 Text("lc.appSettings.fixes".loc)
             } footer: {
                 Text("lc.appSettings.useLCBundleIdDesc".loc)
-            }
+            } .listRowBackground(LCGlassRowBackground())
             
             if SharedModel.isPhone {
                 Section {
@@ -331,7 +332,7 @@ struct LCAppSettingsView: View {
                     } label: {
                         Text("lc.apppSettings.orientationLock".loc)
                     }
-                }
+                } .listRowBackground(LCGlassRowBackground())
             }
             
             Section {
@@ -351,7 +352,7 @@ struct LCAppSettingsView: View {
                 
             } footer: {
                 Text("lc.appSettings.hideLiveContainerDesc".loc)
-            }
+            } .listRowBackground(LCGlassRowBackground())
             
             if #available(iOS 16.0, *) {
                 Section {
@@ -360,7 +361,7 @@ struct LCAppSettingsView: View {
                     }
                 } footer: {
                     Text("lc.appSettings.classicModeDesc".loc)
-                }
+                } .listRowBackground(LCGlassRowBackground())
             }
 
             if #available(iOS 16.0, *) {
@@ -370,7 +371,7 @@ struct LCAppSettingsView: View {
                     }
                 } footer: {
                     Text("lc.appSettings.statusBarFixDesc".loc)
-                }
+                } .listRowBackground(LCGlassRowBackground())
             }
             
             Section {
@@ -379,7 +380,7 @@ struct LCAppSettingsView: View {
                 }
             } footer: {
                 Text("lc.appSettings.fspoofSDKVersionDesc".loc)
-            }
+            } .listRowBackground(LCGlassRowBackground())
 
             
             Section {
@@ -388,7 +389,7 @@ struct LCAppSettingsView: View {
                 }
             } footer: {
                 Text("lc.appSettings.fixFilePickerDesc".loc)
-            }
+            } .listRowBackground(LCGlassRowBackground())
             
             Section {
                 Button("lc.appSettings.forceSign".loc) {
@@ -397,7 +398,7 @@ struct LCAppSettingsView: View {
                 .disabled(model.isAppRunning)
             } footer: {
                 Text("lc.appSettings.forceSignDesc".loc)
-            }
+            } .listRowBackground(LCGlassRowBackground())
             
             Section {
                 HStack {
@@ -414,9 +415,9 @@ struct LCAppSettingsView: View {
                 }
             } header: {
                 Text("lc.common.statistics")
-            }
+            } .listRowBackground(LCGlassRowBackground())
 
-        }
+        }.lcGlassForm()
         .navigationTitle(appInfo.displayName())
         .navigationBarTitleDisplayMode(.inline)
         .alert("lc.common.error".loc, isPresented: $errorShow) {

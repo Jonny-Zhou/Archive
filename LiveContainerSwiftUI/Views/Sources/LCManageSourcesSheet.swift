@@ -91,7 +91,7 @@ struct ManageSourcesSheet: View {
                     }
                 } header: {
                     Text("\("lc.sources.manage.current".loc) (\(viewModel.sources.count))")
-                }
+                } .listRowBackground(LCGlassRowBackground())
                 
                 Section {
                     VStack(alignment: .leading, spacing: 12) {
@@ -125,7 +125,7 @@ struct ManageSourcesSheet: View {
                     .padding(.vertical, 4)
                 } header: {
                     Text("lc.sources.manage.manual".loc)
-                }
+                } .listRowBackground(LCGlassRowBackground())
 
                 Section {
                     VStack(alignment: .leading, spacing: 12) {
@@ -184,8 +184,8 @@ struct ManageSourcesSheet: View {
                     Text("lc.sources.udid.section".loc)
                 } footer: {
                     Text("lc.sources.udid.footer".loc)
-                }
-            }
+                } .listRowBackground(LCGlassRowBackground())
+            }.lcGlassForm()
             .listStyle(.insetGrouped)
             .onAppear {
                 currentUDID = LCSourceDeviceUDID.current()

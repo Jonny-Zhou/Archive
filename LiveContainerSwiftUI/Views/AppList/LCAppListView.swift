@@ -175,6 +175,12 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
 
     // App folders (see LCFolderStore.swift)
     @StateObject private var folderStore = LCFolderStore.shared
+
+    // Body-follows-finger drag-to-reorder (see
+    // LCDragReorder.swift). Owned here so the App
+    // page and the folder pages it pushes share
+    // one drag state.
+    @StateObject private var dragController = LCDragController()
     @State private var newFolderPromptPresent = false
     @State private var newFolderName = ""
     @State private var renameFolderTarget: LCFolder?
@@ -265,10 +271,18 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 VStack(spacing: 12) {
                     if !isSearching && !folderStore.folders.isEmpty {
                         folderCollection
+                            // A dragged folder rides over
+                            // the app cards below it, not
+                            // under them.
+                            .zIndex(dragController.activeKey == "folders" ? 2 : 0)
                     }
-                    appCollection(apps: mainPageApps)
+                    appCollection(apps: mainPageApps, scope: "main", key: "apps")
                 }
                 .padding()
+                // The dragged card rides over the hidden
+                // section below while a main-page drag
+                // is live.
+                .zIndex(dragController.isDragActive && dragController.activeScope == "main" ? 1 : 0)
                 // Hide home icons while a pushed page (folder/settings)
                 // is open, so they don't show through its transparent
                 // background offset by the push parallax. The fade-out
@@ -296,7 +310,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                                     Spacer()
                                 }
 
-                                appCollection(apps: filteredHiddenApps)
+                                appCollection(apps: filteredHiddenApps, scope: "main", key: "hidden")
 
                             }
                             .padding()
@@ -316,7 +330,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                                 Spacer()
                             }
                             if sharedModel.isHiddenAppUnlocked {
-                                appCollection(apps: filteredHiddenApps)
+                                appCollection(apps: filteredHiddenApps, scope: "main", key: "hidden")
                             } else if gridMode {
                                 LazyVGrid(columns: gridLayoutColumns, spacing: 12) {
                                     ForEach(filteredHiddenApps, id: \.self) { _ in
@@ -357,7 +371,17 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 }
 
             }
-            .coordinateSpace(name: "scroll")
+            .coordinateSpace(name: LCDragSpace.name)
+            .onPreferenceChange(LCDragFrameKey.self) { frames in
+                dragController.setFrames(frames, scope: "main")
+            }
+            .lcScrollDisabled(dragController.isDragActive)
+            .background(LCSearchBarGlassStyler())
+            .onDisappear {
+                // No drag (or scroll lock) outlives
+                // the page: tab switch, push, cover.
+                dragController.cancel()
+            }
             .onAppear {
                 if !didAppear {
                     onAppear()
@@ -792,34 +816,151 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         Array(repeating: GridItem(.flexible(), spacing: 12), count: effectiveListColumns)
     }
 
+    /// The apps in render order for one collection:
+    /// the drag preview order while a drag is live
+    /// in it, the real order otherwise. Apps with
+    /// no drag id (no bundle id/path) keep their
+    /// place at the end during a drag.
+    func dragOrderedApps(_ apps: [LCAppModel], scope: String, key: String) -> [LCAppModel] {
+        let ids = apps.compactMap { sharedAppSortManager.getUniqueIdentifier(for: $0) }
+        let order = dragController.displayOrder(scope: scope, key: key, fallback: ids)
+        guard order != ids else { return apps }
+        var byID: [String: LCAppModel] = [:]
+        for app in apps {
+            if let id = sharedAppSortManager.getUniqueIdentifier(for: app) {
+                byID[id] = app
+            }
+        }
+        let ordered = order.compactMap { byID[$0] }
+        let placed = Set(order)
+        return ordered + apps.filter {
+            guard let id = sharedAppSortManager.getUniqueIdentifier(for: $0) else { return true }
+            return !placed.contains(id)
+        }
+    }
+
+    /// Dropping an app on a folder assigns it —
+    /// only on the App page's main collection,
+    /// where the folders are on screen.
+    func appDropOnFolderHandler(scope: String, key: String) -> ((String, UUID) -> Void)? {
+        guard scope == "main", key == "apps" else { return nil }
+        return { draggedID, folderID in
+            guard let app = sortedApps.first(where: { sharedAppSortManager.matches(uniqueId: draggedID, app: $0) }),
+                  let folder = folderStore.folders.first(where: { $0.id == folderID }) else { return }
+            folderStore.assign(app, to: folder)
+        }
+    }
+
+    func appDragCollection(scope: String, key: String, apps: [LCAppModel]) -> LCDragCollectionInfo {
+        LCDragCollectionInfo(
+            scope: scope,
+            key: key,
+            ids: apps.compactMap { sharedAppSortManager.getUniqueIdentifier(for: $0) },
+            commit: { draggedID, order, index in
+                sharedAppSortManager.commitDragOrder(draggedId: draggedID, collectionIds: order, previewIndex: index)
+            },
+            dropOnFolder: appDropOnFolderHandler(scope: scope, key: key)
+        )
+    }
+
     @ViewBuilder
-    func appCollection(apps: [LCAppModel]) -> some View {
+    func appCollection(apps: [LCAppModel], scope: String = "main", key: String = "apps") -> some View {
+        let orderedApps = dragOrderedApps(apps, scope: scope, key: key)
         if gridMode {
-            LCAppGridView(apps: apps, columns: effectiveGridColumns, iconSize: gridIconSize, darkModeIcon: darkModeIcon, actions: gridActions, onReorder: { dragged, target in sharedAppSortManager.moveApp(draggedId: dragged, before: target) })
+            LCAppGridView(
+                apps: orderedApps,
+                columns: effectiveGridColumns,
+                iconSize: gridIconSize,
+                darkModeIcon: darkModeIcon,
+                actions: gridActions,
+                dragController: dragController,
+                dragScope: scope,
+                dragKey: key,
+                dragEnabled: !isSearching,
+                onCommitDrag: { draggedID, order, index in
+                    sharedAppSortManager.commitDragOrder(draggedId: draggedID, collectionIds: order, previewIndex: index)
+                },
+                onDropOnFolder: appDropOnFolderHandler(scope: scope, key: key)
+            )
         } else if effectiveListColumns > 1 {
             LazyVGrid(columns: listLayoutColumns, spacing: 12) {
-                ForEach(apps, id: \.self) { app in
+                ForEach(orderedApps, id: \.self) { app in
                     appBannerWithClose(app)
-                        .modifier(ReorderDragModifier(
-                        payload: sharedAppSortManager.getUniqueIdentifier(for: app) ?? "",
-                        preview: { LCAppDragPreview(app: app, darkModeIcon: darkModeIcon) },
-                        onHover: { dragged in sharedAppSortManager.moveApp(draggedId: dragged, before: app) }
-                    ) { dragged in sharedAppSortManager.moveApp(draggedId: dragged, before: app) })
+                        .modifier(LCDragModifier(
+                            id: sharedAppSortManager.getUniqueIdentifier(for: app) ?? "",
+                            scope: scope,
+                            collectionKey: key,
+                            enabled: !isSearching && sharedAppSortManager.getUniqueIdentifier(for: app) != nil,
+                            controller: dragController,
+                            collectionProvider: { appDragCollection(scope: scope, key: key, apps: apps) }
+                        ))
                 }
             }
         } else {
             LazyVStack {
-                ForEach(apps, id: \.self) { app in
+                ForEach(orderedApps, id: \.self) { app in
                     appBannerWithClose(app)
-                        .modifier(ReorderDragModifier(
-                        payload: sharedAppSortManager.getUniqueIdentifier(for: app) ?? "",
-                        preview: { LCAppDragPreview(app: app, darkModeIcon: darkModeIcon) },
-                        onHover: { dragged in sharedAppSortManager.moveApp(draggedId: dragged, before: app) }
-                    ) { dragged in sharedAppSortManager.moveApp(draggedId: dragged, before: app) })
+                        .modifier(LCDragModifier(
+                            id: sharedAppSortManager.getUniqueIdentifier(for: app) ?? "",
+                            scope: scope,
+                            collectionKey: key,
+                            enabled: !isSearching && sharedAppSortManager.getUniqueIdentifier(for: app) != nil,
+                            controller: dragController,
+                            collectionProvider: { appDragCollection(scope: scope, key: key, apps: apps) }
+                        ))
                 }
                 .transition(.scale)
             }
         }
+    }
+
+    /// Folders in render order (drag preview while
+    /// a folder drag is live).
+    var dragOrderedFolders: [LCFolder] {
+        let ids = folderStore.folders.map { "folder:\($0.id.uuidString)" }
+        let order = dragController.displayOrder(scope: "main", key: "folders", fallback: ids)
+        guard order != ids else { return folderStore.folders }
+        var byID: [String: LCFolder] = [:]
+        for folder in folderStore.folders {
+            byID["folder:\(folder.id.uuidString)"] = folder
+        }
+        return order.compactMap { byID[$0] }
+    }
+
+    func folderDragCollection() -> LCDragCollectionInfo {
+        LCDragCollectionInfo(
+            scope: "main",
+            key: "folders",
+            ids: folderStore.folders.map { "folder:\($0.id.uuidString)" },
+            commit: { draggedID, _, index in
+                guard let folderID = UUID(uuidString: String(draggedID.dropFirst("folder:".count))) else { return }
+                folderStore.moveFolder(id: folderID, toIndex: index)
+            },
+            dropOnFolder: nil
+        )
+    }
+
+    /// One folder card with its tap, menu and drag
+    /// wiring, shared by the three folder layouts.
+    @ViewBuilder
+    func folderCard<Content: View>(_ folder: LCFolder, highlightCornerRadius: CGFloat, @ViewBuilder content: () -> Content) -> some View {
+        content()
+            .onTapGesture {
+                openFolder(folder)
+            }
+            .modifier(LCDragAwareContextMenu(suppressed: dragController.shouldSuppressMenu(for: "folder:\(folder.id.uuidString)")) {
+                folderContextMenu(folder)
+            })
+            .modifier(LCDragModifier(
+                id: "folder:\(folder.id.uuidString)",
+                scope: "main",
+                collectionKey: "folders",
+                enabled: !isSearching,
+                highlighted: dragController.highlightedFolderID == folder.id,
+                highlightCornerRadius: highlightCornerRadius,
+                controller: dragController,
+                collectionProvider: { folderDragCollection() }
+            ))
     }
 
     /// Folders on the main page, above the ungrouped apps.
@@ -829,101 +970,41 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     var folderCollection: some View {
         if gridMode {
             LazyVGrid(columns: gridLayoutColumns, spacing: 12) {
-                ForEach(folderStore.folders) { folder in
+                ForEach(dragOrderedFolders) { folder in
                     let apps = folderApps(folder)
-                    LCFolderGridCell(folder: folder,
-                                     previewApps: Array(apps.prefix(4)),
-                                     appCount: apps.count,
-                                     iconSize: folderCellIconSize,
-                                     darkModeIcon: darkModeIcon)
-                        .onTapGesture {
-                            openFolder(folder)
-                        }
-                        .contextMenu {
-                            folderContextMenu(folder)
-                        }
-                        .modifier(ReorderDragModifier(
-                            payload: "folder:\(folder.id.uuidString)",
-                            preview: { LCFolderDragPreview(folder: folder, previewApps: Array(apps.prefix(4)), appCount: apps.count, darkModeIcon: darkModeIcon) },
-                            onHover: { dragged in
-                                if dragged.hasPrefix("folder:"), let id = UUID(uuidString: String(dragged.dropFirst(7))) {
-                                    folderStore.moveFolder(id: id, before: folder)
-                                }
-                            },
-                            highlightOnAppHover: true
-                        ) { dragged in
-                            if dragged.hasPrefix("folder:"), let id = UUID(uuidString: String(dragged.dropFirst(7))) {
-                                folderStore.moveFolder(id: id, before: folder)
-                            } else if let app = sortedApps.first(where: { sharedAppSortManager.matches(uniqueId: dragged, app: $0) }) {
-                                folderStore.assign(app, to: folder)
-                            }
-                        })
+                    folderCard(folder, highlightCornerRadius: 16) {
+                        LCFolderGridCell(folder: folder,
+                                         previewApps: Array(apps.prefix(4)),
+                                         appCount: apps.count,
+                                         iconSize: folderCellIconSize,
+                                         darkModeIcon: darkModeIcon)
+                    }
                 }
             }
         } else if effectiveListColumns > 1 {
             LazyVGrid(columns: listLayoutColumns, spacing: 12) {
-                ForEach(folderStore.folders) { folder in
+                ForEach(dragOrderedFolders) { folder in
                     let apps = folderApps(folder)
-                    LCFolderBannerRow(folder: folder,
-                                      previewApps: Array(apps.prefix(4)),
-                                      appCount: apps.count,
-                                      darkModeIcon: darkModeIcon,
-                                      compact: effectiveListColumns >= 3)
-                        .onTapGesture {
-                            openFolder(folder)
-                        }
-                        .contextMenu {
-                            folderContextMenu(folder)
-                        }
-                        .modifier(ReorderDragModifier(
-                            payload: "folder:\(folder.id.uuidString)",
-                            preview: { LCFolderDragPreview(folder: folder, previewApps: Array(apps.prefix(4)), appCount: apps.count, darkModeIcon: darkModeIcon) },
-                            onHover: { dragged in
-                                if dragged.hasPrefix("folder:"), let id = UUID(uuidString: String(dragged.dropFirst(7))) {
-                                    folderStore.moveFolder(id: id, before: folder)
-                                }
-                            },
-                            highlightOnAppHover: true
-                        ) { dragged in
-                            if dragged.hasPrefix("folder:"), let id = UUID(uuidString: String(dragged.dropFirst(7))) {
-                                folderStore.moveFolder(id: id, before: folder)
-                            } else if let app = sortedApps.first(where: { sharedAppSortManager.matches(uniqueId: dragged, app: $0) }) {
-                                folderStore.assign(app, to: folder)
-                            }
-                        })
+                    folderCard(folder, highlightCornerRadius: 22) {
+                        LCFolderBannerRow(folder: folder,
+                                          previewApps: Array(apps.prefix(4)),
+                                          appCount: apps.count,
+                                          darkModeIcon: darkModeIcon,
+                                          compact: effectiveListColumns >= 3)
+                    }
                 }
             }
         } else {
             LazyVStack(spacing: 12) {
-                ForEach(folderStore.folders) { folder in
+                ForEach(dragOrderedFolders) { folder in
                     let apps = folderApps(folder)
-                    LCFolderBannerRow(folder: folder,
-                                      previewApps: Array(apps.prefix(4)),
-                                      appCount: apps.count,
-                                      darkModeIcon: darkModeIcon,
-                                      compact: effectiveListColumns >= 3)
-                        .onTapGesture {
-                            openFolder(folder)
-                        }
-                        .contextMenu {
-                            folderContextMenu(folder)
-                        }
-                        .modifier(ReorderDragModifier(
-                            payload: "folder:\(folder.id.uuidString)",
-                            preview: { LCFolderDragPreview(folder: folder, previewApps: Array(apps.prefix(4)), appCount: apps.count, darkModeIcon: darkModeIcon) },
-                            onHover: { dragged in
-                                if dragged.hasPrefix("folder:"), let id = UUID(uuidString: String(dragged.dropFirst(7))) {
-                                    folderStore.moveFolder(id: id, before: folder)
-                                }
-                            },
-                            highlightOnAppHover: true
-                        ) { dragged in
-                            if dragged.hasPrefix("folder:"), let id = UUID(uuidString: String(dragged.dropFirst(7))) {
-                                folderStore.moveFolder(id: id, before: folder)
-                            } else if let app = sortedApps.first(where: { sharedAppSortManager.matches(uniqueId: dragged, app: $0) }) {
-                                folderStore.assign(app, to: folder)
-                            }
-                        })
+                    folderCard(folder, highlightCornerRadius: 22) {
+                        LCFolderBannerRow(folder: folder,
+                                          previewApps: Array(apps.prefix(4)),
+                                          appCount: apps.count,
+                                          darkModeIcon: darkModeIcon,
+                                          compact: effectiveListColumns >= 3)
+                    }
                 }
             }
         }
@@ -960,18 +1041,22 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     }
 
     func openFolder(_ folder: LCFolder) {
+        let scope = "folder:\(folder.id.uuidString)"
         openNavigationView(view: AnyView(
             LCFolderPageView(folder: folder,
                              apps: { folderApps(folder) },
+                             dragController: dragController,
+                             dragScope: scope,
                              content: { apps in
-                                 appCollection(apps: apps)
+                                 appCollection(apps: apps, scope: scope, key: "apps")
                              })
         ))
     }
 
     @ViewBuilder
     func appBannerWithClose(_ app: LCAppModel) -> some View {
-        LCAppBanner(appModel: app, delegate: self)
+        LCAppBanner(appModel: app, delegate: self,
+                    suppressContextMenu: dragController.shouldSuppressMenu(for: sharedAppSortManager.getUniqueIdentifier(for: app) ?? ""))
             .overlay(alignment: .topLeading) {
                 if isAppRunning(app) {
                     // The banner icon is a 60pt square at x 14, y 14 inside

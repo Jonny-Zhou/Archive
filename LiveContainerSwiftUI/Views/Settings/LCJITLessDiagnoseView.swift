@@ -68,7 +68,7 @@ struct LCEntitlementView : View {
                         }
 
                     }
-                }
+                } .listRowBackground(LCGlassRowBackground())
 
                 
                 Section {
@@ -79,8 +79,8 @@ struct LCEntitlementView : View {
                     }
                     Text(entitlementContent)
                         .font(.system(.subheadline, design: .monospaced))
-                }
-            }
+                } .listRowBackground(LCGlassRowBackground())
+            }.lcGlassForm()
             .navigationTitle(isLiveProcess ? "LiveProcess Entitlements" : "LiveContainer Entitlements")
             .navigationBarTitleDisplayMode(.inline)
         } else {
@@ -238,7 +238,7 @@ struct LCJITLessDiagnoseView : View {
                             Text("LiveProcess Entitlements".loc)
                         }
                     }
-                }
+                } .listRowBackground(LCGlassRowBackground())
                     
                 Section() {
                     HStack {
@@ -296,7 +296,7 @@ struct LCJITLessDiagnoseView : View {
                         }
                     }
                     
-                }
+                } .listRowBackground(LCGlassRowBackground())
                                 
                 Section {
                     Button {
@@ -314,9 +314,9 @@ struct LCJITLessDiagnoseView : View {
                             .bold()
                             .rainbow()
                     }
-                }
+                } .listRowBackground(LCGlassRowBackground())
 
-            }
+            }.lcGlassForm()
             .navigationTitle("lc.settings.jitlessDiagnose".loc)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

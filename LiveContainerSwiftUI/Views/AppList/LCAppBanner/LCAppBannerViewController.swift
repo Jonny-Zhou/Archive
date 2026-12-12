@@ -20,6 +20,7 @@ final class LCAppBannerViewController: UIViewController, UIContextMenuInteractio
     private let bannerView = LCAppBannerRootView()
     private var configuration: LCAppBannerConfiguration
     private var exportTemporaryDirectory: URL?
+    private var contextMenuInteraction: UIContextMenuInteraction?
 
     // Press feedback, identical to the grid cells (and the iOS home
     // screen): no shrink and the banner itself does not move — the icon
@@ -74,7 +75,9 @@ final class LCAppBannerViewController: UIViewController, UIContextMenuInteractio
 
         preferredContentSize = CGSize(width: 0, height: LCAppBannerRootView.bannerHeight)
         bannerView.runControl.addTarget(self, action: #selector(runButtonTapped), for: .touchUpInside)
-        bannerView.addInteraction(UIContextMenuInteraction(delegate: self))
+        let interaction = UIContextMenuInteraction(delegate: self)
+        bannerView.addInteraction(interaction)
+        contextMenuInteraction = interaction
 
         // No double tap (Ann 2026-11-27: it went, in both
         // the list and the grid — upstream had it open
@@ -91,6 +94,27 @@ final class LCAppBannerViewController: UIViewController, UIContextMenuInteractio
 
     deinit {
         cleanupExportTemporaryDirectory()
+    }
+
+    /// Drag-to-reorder suppression (Jonny
+    /// 2026-12-13): while this card is being
+    /// dragged, its context-menu interaction is
+    /// removed so the menu cannot pop mid-drag;
+    /// restored the moment the drag ends. A hold
+    /// that never moved never suppresses, so the
+    /// menu still opens exactly as before.
+    func setContextMenuSuppressed(_ suppressed: Bool) {
+        loadViewIfNeeded()
+        if suppressed {
+            if let interaction = contextMenuInteraction {
+                bannerView.removeInteraction(interaction)
+                contextMenuInteraction = nil
+            }
+        } else if contextMenuInteraction == nil {
+            let interaction = UIContextMenuInteraction(delegate: self)
+            bannerView.addInteraction(interaction)
+            contextMenuInteraction = interaction
+        }
     }
 
     func update(

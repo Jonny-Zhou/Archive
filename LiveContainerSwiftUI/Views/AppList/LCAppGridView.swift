@@ -38,7 +38,18 @@ struct LCAppGridView: View {
     let iconSize: Int
     let darkModeIcon: Bool
     let actions: LCAppGridActions
-    var onReorder: ((String, LCAppModel) -> Void)? = nil
+    /// Body-follows-finger drag wiring (see
+    /// LCDragReorder.swift): the App page's
+    /// controller, this collection's scope/key,
+    /// and its commit / folder-drop handlers. The
+    /// apps arrive already in preview order while
+    /// a drag is live (the list view applies it).
+    @ObservedObject var dragController: LCDragController
+    var dragScope: String = "main"
+    var dragKey: String = "apps"
+    var dragEnabled: Bool = true
+    var onCommitDrag: ((_ draggedID: String, _ previewOrder: [String], _ previewIndex: Int) -> Void)? = nil
+    var onDropOnFolder: ((_ draggedID: String, _ folderID: UUID) -> Void)? = nil
 
 
 
@@ -66,18 +77,31 @@ struct LCAppGridView: View {
     var body: some View {
         LazyVGrid(columns: gridColumns, spacing: 12) {
             ForEach(apps, id: \.self) { app in
+                let uniqueID = LCAppSortManager.shared.getUniqueIdentifier(for: app) ?? ""
                 LCAppGridCell(
                     app: app,
                     iconSize: cellIconSize,
                     darkModeIcon: darkModeIcon,
                     actions: actions,
+                    suppressContextMenu: dragController.shouldSuppressMenu(for: uniqueID),
                     onUninstall: { runUninstallFlow(app) }
                 )
-                .modifier(ReorderDragModifier(
-                    payload: LCAppSortManager.shared.getUniqueIdentifier(for: app) ?? "",
-                    preview: { LCAppDragPreview(app: app, darkModeIcon: darkModeIcon) },
-                    onHover: { dragged in onReorder?(dragged, app) }
-                ) { dragged in onReorder?(dragged, app) })
+                .modifier(LCDragModifier(
+                    id: uniqueID,
+                    scope: dragScope,
+                    collectionKey: dragKey,
+                    enabled: dragEnabled && !uniqueID.isEmpty,
+                    controller: dragController,
+                    collectionProvider: {
+                        LCDragCollectionInfo(
+                            scope: dragScope,
+                            key: dragKey,
+                            ids: apps.compactMap { LCAppSortManager.shared.getUniqueIdentifier(for: $0) },
+                            commit: { draggedID, order, index in onCommitDrag?(draggedID, order, index) },
+                            dropOnFolder: onDropOnFolder
+                        )
+                    }
+                ))
             }
         }
     }
@@ -188,6 +212,7 @@ private final class LCGridIconHostView: UIView, UIContextMenuInteractionDelegate
     private var onLaunch: ((CGRect?) -> Void)?
     private var onClose: (() -> Void)?
     private var menuProvider: (() -> UIMenu)?
+    private var contextMenuInteraction: UIContextMenuInteraction?
 
     private var badgeSize: CGFloat { min(max(iconSize * 0.4, 18), 34) }
     private var overhang: CGFloat { badgeSize * 0.25 }
@@ -240,7 +265,28 @@ private final class LCGridIconHostView: UIView, UIContextMenuInteractionDelegate
         singleTap.delegate = self
         addGestureRecognizer(singleTap)
 
-        addInteraction(UIContextMenuInteraction(delegate: self))
+        let interaction = UIContextMenuInteraction(delegate: self)
+        addInteraction(interaction)
+        contextMenuInteraction = interaction
+    }
+
+    /// Drag-to-reorder suppression (Jonny
+    /// 2026-12-13): while this cell is being
+    /// dragged, the context-menu interaction is
+    /// removed so the menu cannot pop mid-drag;
+    /// restored when the drag ends. A hold that
+    /// never moved keeps its menu.
+    func setContextMenuSuppressed(_ suppressed: Bool) {
+        if suppressed {
+            if let interaction = contextMenuInteraction {
+                removeInteraction(interaction)
+                contextMenuInteraction = nil
+            }
+        } else if contextMenuInteraction == nil {
+            let interaction = UIContextMenuInteraction(delegate: self)
+            addInteraction(interaction)
+            contextMenuInteraction = interaction
+        }
     }
 
     @available(*, unavailable)
@@ -544,6 +590,7 @@ private struct LCGridIconHost: UIViewRepresentable {
     let darkModeIcon: Bool
     let isRunning: Bool
     let actions: LCAppGridActions
+    var suppressContextMenu: Bool = false
     let onUninstall: () -> Void
 
     func makeUIView(context: Context) -> LCGridIconHostView {
@@ -557,6 +604,7 @@ private struct LCGridIconHost: UIViewRepresentable {
     }
 
     private func configure(_ view: LCGridIconHostView) {
+        view.setContextMenuSuppressed(suppressContextMenu)
         view.configure(
             icon: app.displayIcon(darkModeIcon: darkModeIcon),
             iconSize: iconSize,
@@ -649,6 +697,7 @@ private struct LCAppGridCell: View {
     let iconSize: CGFloat
     let darkModeIcon: Bool
     let actions: LCAppGridActions
+    var suppressContextMenu: Bool = false
     let onUninstall: () -> Void
 
     // Close-badge diameter, scaled with the icon (0.4x, clamped).
@@ -669,6 +718,7 @@ private struct LCAppGridCell: View {
                            darkModeIcon: darkModeIcon,
                            isRunning: actions.isRunning(app),
                            actions: actions,
+                           suppressContextMenu: suppressContextMenu,
                            onUninstall: onUninstall)
                 .frame(width: hostSize, height: hostSize)
                 .offset(x: badgeSize * 0.125, y: -badgeSize * 0.125)
@@ -725,7 +775,7 @@ struct LCAppGridSettingsView: View {
                     .pickerStyle(.segmented)
                 } header: {
                     Text("lc.appGrid.columns".loc)
-                }
+                } .listRowBackground(LCGlassRowBackground())
 
                 Section {
                     Picker("lc.appGrid.iconSize".loc, selection: $gridIconSize) {
@@ -736,8 +786,8 @@ struct LCAppGridSettingsView: View {
                     .pickerStyle(.segmented)
                 } header: {
                     Text("lc.appGrid.iconSize".loc)
-                }
-            }
+                } .listRowBackground(LCGlassRowBackground())
+            }.lcGlassForm()
             .navigationTitle("lc.appList.gridSettings".loc)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

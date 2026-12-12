@@ -48,7 +48,7 @@ struct LCKeepAliveSettingsView: View {
                 }
             } footer: {
                 Text("lc.keepAlive.watchdogDesc".loc)
-            }
+            } .listRowBackground(LCGlassRowBackground())
 
             Section {
                 if states.isEmpty {
@@ -63,7 +63,7 @@ struct LCKeepAliveSettingsView: View {
                 Text("lc.keepAlive.status".loc)
             } footer: {
                 Text("lc.keepAlive.desc".loc)
-            }
+            } .listRowBackground(LCGlassRowBackground())
 
             Section {
                 Toggle(isOn: $keepAliveLogEnabled) {
@@ -77,8 +77,8 @@ struct LCKeepAliveSettingsView: View {
                 } label: {
                     Text("lc.keepAlive.logView".loc)
                 }
-            }
-        }
+            } .listRowBackground(LCGlassRowBackground())
+        }.lcGlassForm()
         .navigationTitle("lc.keepAlive.entry".loc)
         .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in
             states = CZFHostKeepAlive.readAllStates()

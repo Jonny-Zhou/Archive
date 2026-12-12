@@ -176,23 +176,44 @@ class LCAppSortManager: ObservableObject {
         }
     }
     
-    /// Drag reorder: move dragged app before target, based on the
-    /// currently displayed order, and switch to custom sort.
-    func moveApp(draggedId: String, before target: LCAppModel) {
-        guard let targetId = getUniqueIdentifier(for: target), draggedId != targetId else { return }
-        var ids = sortedApps.compactMap { getUniqueIdentifier(for: $0) }
-        guard let from = ids.firstIndex(of: draggedId) else { return }
-        // Already immediately before the target: hover
-        // re-fires after each shift, so skip no-op moves
-        // instead of churning the order.
-        if from + 1 < ids.count, ids[from + 1] == targetId { return }
-        ids.remove(at: from)
-        guard let to = ids.firstIndex(of: targetId) else { return }
-        ids.insert(draggedId, at: to)
+    /// Drag reorder commit (Jonny 2026-12-13): the
+    /// drag previewed the new order live; this
+    /// lands it. `collectionIds` is the dragged
+    /// collection's full preview order (the App
+    /// page's ungrouped apps, one folder's apps, or
+    /// the hidden apps) and `previewIndex` the
+    /// dragged app's slot in it. The shared custom
+    /// order keeps every other app's relative place:
+    /// the dragged id is reinserted next to its
+    /// preview neighbours, so dragging inside a
+    /// folder or the hidden section never reshuffles
+    /// the rest. Switches to custom sort silently —
+    /// internal only, no menu entry, no page.
+    func commitDragOrder(draggedId: String, collectionIds: [String], previewIndex: Int) {
+        var order = customSortOrder
+        // Seed from the current display order when
+        // the stored order does not know the dragged
+        // app or its neighbours (first drag ever, or
+        // an order written before these apps existed).
+        let neighbours = collectionIds.filter { $0 != draggedId }
+        if !order.contains(draggedId) || neighbours.contains(where: { !order.contains($0) }) {
+            var seen = Set<String>()
+            order = (sortedApps + sortedHiddenApps)
+                .compactMap { getUniqueIdentifier(for: $0) }
+                .filter { seen.insert($0).inserted }
+        }
+        order.removeAll { $0 == draggedId }
+        if previewIndex < neighbours.count,
+           let to = order.firstIndex(of: neighbours[previewIndex]) {
+            order.insert(draggedId, at: to)
+        } else if let last = neighbours.last,
+                  let after = order.firstIndex(of: last) {
+            order.insert(draggedId, at: after + 1)
+        } else {
+            order.append(draggedId)
+        }
         withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
-            customSortOrder = ids
-            // Internal only: the sort menu no longer
-            // lists "custom", and nothing pops up.
+            customSortOrder = order
             if appSortType != .custom { appSortType = .custom }
         }
     }

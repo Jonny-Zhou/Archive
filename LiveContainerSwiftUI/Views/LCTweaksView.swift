@@ -249,8 +249,8 @@ struct LCTweakFolderView : View {
                         .foregroundStyle(.gray)
                         .font(.system(size: 12))
                 }
-            }
-        }
+            } .listRowBackground(LCGlassRowBackground())
+        }.lcGlassForm()
         .onAppear {
             refreshSignedStates()
         }

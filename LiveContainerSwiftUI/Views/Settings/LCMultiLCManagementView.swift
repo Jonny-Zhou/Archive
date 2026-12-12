@@ -86,7 +86,7 @@ struct LCMultiLCManagementView : View, InstallAnotherLCButtonDelegate {
                 InstallAnotherLCButton(lcName: "LiveContainer3", delegate: self)
             } header: {
                 Text("lc.settings.multiLCInstall".loc)
-            }
+            } .listRowBackground(LCGlassRowBackground())
 
             Section {
                 ForEach(launchPriorityItems) { item in
@@ -100,7 +100,7 @@ struct LCMultiLCManagementView : View, InstallAnotherLCButtonDelegate {
                 Text("lc.settings.multiLCLaunchPriority".loc)
             } footer: {
                 Text("lc.settings.multiLCLaunchPriorityDesc".loc)
-            }
+            } .listRowBackground(LCGlassRowBackground())
             Section {
                 Toggle(isOn: $useGameCategory) {
                     Text("lc.settings.multiLCInstall.useGameCategory".loc)
@@ -116,8 +116,8 @@ struct LCMultiLCManagementView : View, InstallAnotherLCButtonDelegate {
                 // group footer there is gone; each page
                 // carries its own description).
                 Text("lc.settings.multiLCDesc".loc)
-            }
-        }
+            } .listRowBackground(LCGlassRowBackground())
+        }.lcGlassForm()
         .environment(\.editMode, .constant(.active))
         .onAppear {
             reloadLaunchPriorityItems()

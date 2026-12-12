@@ -87,7 +87,7 @@ struct LCDataManagementView : View {
                     Text("lc.settings.cleanCaches".loc) 
                 }
 
-            }
+            } .listRowBackground(LCGlassRowBackground())
             
             Section {
                 Button {
@@ -100,7 +100,7 @@ struct LCDataManagementView : View {
                             .foregroundStyle(.secondary)
                     }
                 }
-            }
+            } .listRowBackground(LCGlassRowBackground())
             
             Section {
                 ForEach(folderPaths, id:\.desc) { path in
@@ -123,8 +123,8 @@ struct LCDataManagementView : View {
                         .buttonStyle(.bordered)
                     }
                 }
-            }
-        }
+            } .listRowBackground(LCGlassRowBackground())
+        }.lcGlassForm()
         .navigationTitle("lc.settings.dataManagement".loc)
         .navigationBarTitleDisplayMode(.inline)
         .alert("lc.common.error".loc, isPresented: $errorShow){

@@ -61,6 +61,11 @@ struct LCSegmentShell<Picker: View, Content: View>: View {
             .frame(minHeight: viewportHeight + 1, alignment: .top)
         }
         .modifier(LCSegmentSearchBar(context: searchContext))
+        // Glass behind the drawer search field
+        // (Jonny 2026-12-13): the field's grey-blue
+        // fill over the wallpaper becomes glass;
+        // the .searchable bar itself is untouched.
+        .background(LCSearchBarGlassStyler())
         .background(GeometryReader { proxy in
             Color.clear
                 .onAppear { viewportHeight = proxy.size.height }
