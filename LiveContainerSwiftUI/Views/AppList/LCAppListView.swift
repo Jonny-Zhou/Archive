@@ -176,6 +176,9 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
 
     // App folders (see LCFolderStore.swift)
     @StateObject private var folderStore = LCFolderStore.shared
+
+    // Jiggle edit mode (see LCJiggleEdit.swift)
+    @StateObject private var editState = LCEditState()
     @State private var newFolderPromptPresent = false
     @State private var newFolderName = ""
     @State private var renameFolderTarget: LCFolder?
@@ -270,6 +273,11 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                     appCollection(apps: mainPageApps)
                 }
                 .padding()
+                .coordinateSpace(name: LCEditState.spaceName)
+                .onPreferenceChange(LCEditFrameKey.self) { frames in
+                    editState.mainFrames = frames
+                }
+                .modifier(LCEditBackgroundExitModifier(state: editState))
                 // Hide home icons while a pushed page (folder/settings)
                 // is open, so they don't show through its transparent
                 // background offset by the push parallax.
@@ -289,7 +297,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                                     Spacer()
                                 }
 
-                                appCollection(apps: filteredHiddenApps)
+                                appCollection(apps: filteredHiddenApps, editable: false)
 
                             }
                             .padding()
@@ -309,7 +317,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                                 Spacer()
                             }
                             if sharedModel.isHiddenAppUnlocked {
-                                appCollection(apps: filteredHiddenApps)
+                                appCollection(apps: filteredHiddenApps, editable: false)
                             } else if gridMode {
                                 LazyVGrid(columns: gridLayoutColumns, spacing: 12) {
                                     ForEach(filteredHiddenApps, id: \.self) { _ in
@@ -351,7 +359,17 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
 
             }
             .coordinateSpace(name: "scroll")
+            .modifier(LCScrollLockModifier(locked: editState.draggingID != nil))
+            .overlay(alignment: .bottom) {
+                if editState.isEditing && !isNavigationActive {
+                    LCEditDoneButton { editState.endEditing() }
+                }
+            }
+            .onChange(of: isSearching) { searching in
+                if searching { editState.endEditing() }
+            }
             .onAppear {
+                wireEditHandlers()
                 if !didAppear {
                     onAppear()
                 }
@@ -796,22 +814,51 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         Array(repeating: GridItem(.flexible(), spacing: 12), count: effectiveListColumns)
     }
 
+    /// Connects LCEditState's drag callbacks to the sort
+    /// manager / folder store. Captures only reference-type
+    /// singletons, so wiring once is enough.
+    func wireEditHandlers() {
+        let sortManager = sharedAppSortManager
+        let folders = folderStore
+        editState.appReorder = { draggedID, targetID, after in
+            guard let target = sortManager.sortedApps.first(where: { sortManager.matches(uniqueId: targetID, app: $0) }) else { return }
+            if after {
+                sortManager.moveApp(draggedId: draggedID, after: target)
+            } else {
+                sortManager.moveApp(draggedId: draggedID, before: target)
+            }
+        }
+        editState.folderReorder = { draggedID, targetID, after in
+            guard let target = folders.folders.first(where: { $0.id == targetID }) else { return }
+            if after {
+                folders.moveFolder(id: draggedID, after: target)
+            } else {
+                folders.moveFolder(id: draggedID, before: target)
+            }
+        }
+        editState.dropAppOnFolder = { appID, folderID in
+            guard let folder = folders.folders.first(where: { $0.id == folderID }),
+                  let app = sortManager.sortedApps.first(where: { sortManager.matches(uniqueId: appID, app: $0) }) else { return }
+            folders.assign(app, to: folder)
+        }
+    }
+
     @ViewBuilder
-    func appCollection(apps: [LCAppModel]) -> some View {
+    func appCollection(apps: [LCAppModel], editable: Bool = true) -> some View {
         if gridMode {
-            LCAppGridView(apps: apps, columns: effectiveGridColumns, iconSize: gridIconSize, darkModeIcon: darkModeIcon, actions: gridActions, onReorder: { dragged, target in sharedAppSortManager.moveApp(draggedId: dragged, before: target) })
+            LCAppGridView(apps: apps, columns: effectiveGridColumns, iconSize: gridIconSize, darkModeIcon: darkModeIcon, actions: gridActions, onReorder: { dragged, target in sharedAppSortManager.moveApp(draggedId: dragged, before: target) }, editState: editState, editable: editable && !isSearching)
         } else if effectiveListColumns > 1 {
             LazyVGrid(columns: listLayoutColumns, spacing: 12) {
                 ForEach(apps, id: \.self) { app in
                     appBannerWithClose(app)
-                        .modifier(ReorderDragModifier(payload: sharedAppSortManager.getUniqueIdentifier(for: app) ?? "") { dragged in sharedAppSortManager.moveApp(draggedId: dragged, before: app) })
+                        .modifier(LCEditOrLegacyModifier(state: (editable && !isSearching) ? editState : nil, payloadID: sharedAppSortManager.getUniqueIdentifier(for: app) ?? "", isFolder: false) { dragged in sharedAppSortManager.moveApp(draggedId: dragged, before: app) })
                 }
             }
         } else {
             LazyVStack {
                 ForEach(apps, id: \.self) { app in
                     appBannerWithClose(app)
-                        .modifier(ReorderDragModifier(payload: sharedAppSortManager.getUniqueIdentifier(for: app) ?? "") { dragged in sharedAppSortManager.moveApp(draggedId: dragged, before: app) })
+                        .modifier(LCEditOrLegacyModifier(state: (editable && !isSearching) ? editState : nil, payloadID: sharedAppSortManager.getUniqueIdentifier(for: app) ?? "", isFolder: false) { dragged in sharedAppSortManager.moveApp(draggedId: dragged, before: app) })
                 }
                 .transition(.scale)
             }
@@ -832,13 +879,15 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                                      appCount: apps.count,
                                      iconSize: folderCellIconSize,
                                      darkModeIcon: darkModeIcon)
+                        .scaleEffect(editState.hoverFolderID == folder.id ? 1.08 : 1)
+                        .animation(.spring(response: 0.3, dampingFraction: 0.7), value: editState.hoverFolderID)
                         .onTapGesture {
-                            openFolder(folder)
+                            if !editState.isEditing { openFolder(folder) }
                         }
-                        .contextMenu {
+                        .modifier(LCConditionalContextMenu(enabled: !editState.isEditing) {
                             folderContextMenu(folder)
-                        }
-                        .modifier(ReorderDragModifier(payload: "folder:\(folder.id.uuidString)") { dragged in
+                        })
+                        .modifier(LCEditOrLegacyModifier(state: editState, payloadID: "folder:\(folder.id.uuidString)", isFolder: true) { dragged in
                             if dragged.hasPrefix("folder:"), let id = UUID(uuidString: String(dragged.dropFirst(7))) {
                                 folderStore.moveFolder(id: id, before: folder)
                             } else if let app = sortedApps.first(where: { sharedAppSortManager.matches(uniqueId: dragged, app: $0) }) {
@@ -856,13 +905,15 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                                       appCount: apps.count,
                                       darkModeIcon: darkModeIcon,
                                       compact: effectiveListColumns >= 3)
+                        .scaleEffect(editState.hoverFolderID == folder.id ? 1.08 : 1)
+                        .animation(.spring(response: 0.3, dampingFraction: 0.7), value: editState.hoverFolderID)
                         .onTapGesture {
-                            openFolder(folder)
+                            if !editState.isEditing { openFolder(folder) }
                         }
-                        .contextMenu {
+                        .modifier(LCConditionalContextMenu(enabled: !editState.isEditing) {
                             folderContextMenu(folder)
-                        }
-                        .modifier(ReorderDragModifier(payload: "folder:\(folder.id.uuidString)") { dragged in
+                        })
+                        .modifier(LCEditOrLegacyModifier(state: editState, payloadID: "folder:\(folder.id.uuidString)", isFolder: true) { dragged in
                             if dragged.hasPrefix("folder:"), let id = UUID(uuidString: String(dragged.dropFirst(7))) {
                                 folderStore.moveFolder(id: id, before: folder)
                             } else if let app = sortedApps.first(where: { sharedAppSortManager.matches(uniqueId: dragged, app: $0) }) {
@@ -880,13 +931,15 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                                       appCount: apps.count,
                                       darkModeIcon: darkModeIcon,
                                       compact: effectiveListColumns >= 3)
+                        .scaleEffect(editState.hoverFolderID == folder.id ? 1.08 : 1)
+                        .animation(.spring(response: 0.3, dampingFraction: 0.7), value: editState.hoverFolderID)
                         .onTapGesture {
-                            openFolder(folder)
+                            if !editState.isEditing { openFolder(folder) }
                         }
-                        .contextMenu {
+                        .modifier(LCConditionalContextMenu(enabled: !editState.isEditing) {
                             folderContextMenu(folder)
-                        }
-                        .modifier(ReorderDragModifier(payload: "folder:\(folder.id.uuidString)") { dragged in
+                        })
+                        .modifier(LCEditOrLegacyModifier(state: editState, payloadID: "folder:\(folder.id.uuidString)", isFolder: true) { dragged in
                             if dragged.hasPrefix("folder:"), let id = UUID(uuidString: String(dragged.dropFirst(7))) {
                                 folderStore.moveFolder(id: id, before: folder)
                             } else if let app = sortedApps.first(where: { sharedAppSortManager.matches(uniqueId: dragged, app: $0) }) {
@@ -934,13 +987,15 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                              apps: { folderApps(folder) },
                              content: { apps in
                                  appCollection(apps: apps)
-                             })
+                             },
+                             editState: editState)
         ))
     }
 
     @ViewBuilder
     func appBannerWithClose(_ app: LCAppModel) -> some View {
         LCAppBanner(appModel: app, delegate: self)
+            .editSuppressed(editState.isEditing || editState.draggingID != nil)
             .overlay(alignment: .topLeading) {
                 if isAppRunning(app) {
                     // The banner icon is a 60pt square at x 14, y 14 inside

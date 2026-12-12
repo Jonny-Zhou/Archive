@@ -39,6 +39,9 @@ struct LCAppGridView: View {
     let darkModeIcon: Bool
     let actions: LCAppGridActions
     var onReorder: ((String, LCAppModel) -> Void)? = nil
+    /// Jiggle edit mode (nil/false = legacy system drag).
+    var editState: LCEditState? = nil
+    var editable = false
 
 
 
@@ -71,10 +74,19 @@ struct LCAppGridView: View {
                     iconSize: cellIconSize,
                     darkModeIcon: darkModeIcon,
                     actions: actions,
-                    onUninstall: { runUninstallFlow(app) }
+                    onUninstall: { runUninstallFlow(app) },
+                    editSuppressed: editable && (editState?.isEditing == true || editState?.draggingID != nil)
                 )
-                .modifier(ReorderDragModifier(payload: LCAppSortManager.shared.getUniqueIdentifier(for: app) ?? "") { dragged in onReorder?(dragged, app) })
+                .modifier(editItemModifier(for: app))
             }
+        }
+    }
+
+    private func editItemModifier(for app: LCAppModel) -> LCEditOrLegacyModifier {
+        LCEditOrLegacyModifier(state: editable ? editState : nil,
+                               payloadID: LCAppSortManager.shared.getUniqueIdentifier(for: app) ?? "",
+                               isFolder: false) { dragged in
+            onReorder?(dragged, app)
         }
     }
 
@@ -184,6 +196,12 @@ private final class LCGridIconHostView: UIView, UIContextMenuInteractionDelegate
     private var onLaunch: ((CGRect?) -> Void)?
     private var onClose: (() -> Void)?
     private var menuProvider: (() -> UIMenu)?
+
+    /// Jiggle edit mode (or an active edit drag): taps don't
+    /// launch, the badge doesn't close, no long-press menu.
+    var interactionSuppressed = false {
+        didSet { badgeButton.isEnabled = !interactionSuppressed }
+    }
 
     private var badgeSize: CGFloat { min(max(iconSize * 0.4, 18), 34) }
     private var overhang: CGFloat { badgeSize * 0.25 }
@@ -475,6 +493,7 @@ private final class LCGridIconHostView: UIView, UIContextMenuInteractionDelegate
     }
 
     @objc private func handleSingleTap() {
+        guard !interactionSuppressed else { return }
         latchLaunchDim()
         // The tapped icon's frame in window coordinates: a running
         // app's window grows out of it (iOS-style entrance).
@@ -490,7 +509,8 @@ private final class LCGridIconHostView: UIView, UIContextMenuInteractionDelegate
 
     func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
                                 configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
-        UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+        guard !interactionSuppressed else { return nil }
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
             self?.menuProvider?()
         }
     }
@@ -541,6 +561,7 @@ private struct LCGridIconHost: UIViewRepresentable {
     let isRunning: Bool
     let actions: LCAppGridActions
     let onUninstall: () -> Void
+    var editSuppressed = false
 
     func makeUIView(context: Context) -> LCGridIconHostView {
         let view = LCGridIconHostView()
@@ -553,6 +574,7 @@ private struct LCGridIconHost: UIViewRepresentable {
     }
 
     private func configure(_ view: LCGridIconHostView) {
+        view.interactionSuppressed = editSuppressed
         view.configure(
             icon: app.displayIcon(darkModeIcon: darkModeIcon),
             iconSize: iconSize,
@@ -646,6 +668,7 @@ private struct LCAppGridCell: View {
     let darkModeIcon: Bool
     let actions: LCAppGridActions
     let onUninstall: () -> Void
+    var editSuppressed = false
 
     // Close-badge diameter, scaled with the icon (0.4x, clamped).
     private var badgeSize: CGFloat {
@@ -665,7 +688,8 @@ private struct LCAppGridCell: View {
                            darkModeIcon: darkModeIcon,
                            isRunning: actions.isRunning(app),
                            actions: actions,
-                           onUninstall: onUninstall)
+                           onUninstall: onUninstall,
+                           editSuppressed: editSuppressed)
                 .frame(width: hostSize, height: hostSize)
                 .offset(x: badgeSize * 0.125, y: -badgeSize * 0.125)
 
