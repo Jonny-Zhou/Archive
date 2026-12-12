@@ -272,6 +272,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 // is open, so they don't show through its transparent
                 // background offset by the push parallax.
                 .opacity(isNavigationActive ? 0 : 1)
+                .animation(.easeInOut(duration: 0.35), value: isNavigationActive)
                 .animation(searchContext.isTyping ? nil : .easeInOut, value: filteredApps)
                 .animation(searchContext.isTyping ? nil : .easeInOut, value: folderStore.folders)
                 .animation(searchContext.isTyping ? nil : .easeInOut, value: folderStore.membership)
