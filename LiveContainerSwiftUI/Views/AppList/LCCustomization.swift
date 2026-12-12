@@ -325,11 +325,11 @@ struct ReorderDragModifier<Preview: View>: ViewModifier {
                             }
                         }
                 }
-                .dropDestination(for: String.self, isTargeted: $targeted) { items, _ in
+                .dropDestination(for: String.self, action: { items, _ in
                     guard let dragged = items.first, !dragged.isEmpty else { return false }
                     onDrop(dragged)
                     return true
-                }
+                }, isTargeted: { targeted = $0 })
                 .onChange(of: targeted) { isTargeted in
                     guard isTargeted,
                           let dragging = LCDragState.shared.draggingID,
