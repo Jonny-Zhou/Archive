@@ -314,10 +314,11 @@ struct LCFolderBannerRow: View {
     let previewApps: [LCAppModel]
     let appCount: Int
     let darkModeIcon: Bool
+    var compact: Bool = false
 
     var body: some View {
-        HStack(spacing: 14) {
-            LCFolderIconView(previewApps: previewApps, size: 60, darkModeIcon: darkModeIcon)
+        HStack(spacing: compact ? 8 : 14) {
+            LCFolderIconView(previewApps: previewApps, size: compact ? 40 : 52, darkModeIcon: darkModeIcon)
             VStack(alignment: .leading, spacing: 4) {
                 Text(folder.name)
                     .font(.headline)
@@ -328,12 +329,10 @@ struct LCFolderBannerRow: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
-            Spacer()
-            Image(systemName: "chevron.right")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(.tertiary)
+            Spacer(minLength: 0)
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, compact ? 10 : 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .frame(height: 88)
         .background { folderGlassBackground(cornerRadius: 22) }
         .contentShape(Rectangle())

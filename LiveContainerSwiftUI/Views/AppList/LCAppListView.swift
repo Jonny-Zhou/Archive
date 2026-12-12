@@ -780,7 +780,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     // The 6-column option was removed from the grid settings
     // (Ann 2026-11-24); a stored 6 from before clamps to 5.
     var effectiveGridColumns: Int {
-        min(max(gridColumns, 2), 5)
+        min(max(gridColumns, 1), 5)
     }
 
     var gridLayoutColumns: [GridItem] {
@@ -788,7 +788,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     }
 
     var effectiveListColumns: Int {
-        min(max(listColumns, 1), 5)
+        min(max(listColumns, 1), 2)
     }
 
     var listLayoutColumns: [GridItem] {
@@ -844,7 +844,8 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                     LCFolderBannerRow(folder: folder,
                                       previewApps: Array(apps.prefix(4)),
                                       appCount: apps.count,
-                                      darkModeIcon: darkModeIcon)
+                                      darkModeIcon: darkModeIcon,
+                                      compact: effectiveListColumns >= 3)
                         .onTapGesture {
                             openFolder(folder)
                         }
@@ -860,7 +861,8 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                     LCFolderBannerRow(folder: folder,
                                       previewApps: Array(apps.prefix(4)),
                                       appCount: apps.count,
-                                      darkModeIcon: darkModeIcon)
+                                      darkModeIcon: darkModeIcon,
+                                      compact: effectiveListColumns >= 3)
                         .onTapGesture {
                             openFolder(folder)
                         }
