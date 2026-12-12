@@ -189,6 +189,18 @@ class LCAppSortManager: ObservableObject {
         if appSortType != .custom { appSortType = .custom }
     }
 
+    /// Edit-mode live reorder: move dragged app after target.
+    func moveApp(draggedId: String, after target: LCAppModel) {
+        guard let targetId = getUniqueIdentifier(for: target), draggedId != targetId else { return }
+        var ids = sortedApps.compactMap { getUniqueIdentifier(for: $0) }
+        guard let from = ids.firstIndex(of: draggedId) else { return }
+        ids.remove(at: from)
+        guard let to = ids.firstIndex(of: targetId) else { return }
+        ids.insert(draggedId, at: to + 1)
+        customSortOrder = ids
+        if appSortType != .custom { appSortType = .custom }
+    }
+
     private func sortByCustomOrder(_ appList: [LCAppModel], customSortOrder: [String]) -> [LCAppModel] {
         if customSortOrder.isEmpty {
             return appList.sorted { $0.appInfo.displayName().localizedStandardCompare($1.appInfo.displayName()) == .orderedAscending }
