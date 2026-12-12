@@ -482,24 +482,26 @@ func lcGlassRoundedBackground(cornerRadius: CGFloat, tint: Color? = nil) -> some
     }
 }
 
-/// One Form/List row's glass background. Square
-/// corners on purpose: the rows of a grouped
-/// section stack edge to edge, so square glass
-/// reads as one continuous slab per section (the
-/// grouped container, now glass instead of black)
-/// while rounded rows would notch wallpaper
-/// between every pair. The section's outer corners
-/// come out square too — the system only rounds
-/// its own cell backgrounds, not custom ones.
+/// One Form/List row's share of its section's
+/// glass block (Jonny 2026-12-13, #58 follow-up).
+/// The section is ONE slab: every row paints the
+/// same edgeless frosted material, so adjacent
+/// rows tile invisibly — no per-row glass edge,
+/// no hairline where rows meet. (The previous
+/// per-row glassEffect drew a specular edge on
+/// every row, and the stacked edges read as
+/// bright lines across the section.) The grouped
+/// list clips row backgrounds to the section's
+/// rounded corners, which gives each block its
+/// rounded ends, and the section spacing leaves
+/// wallpaper showing between blocks. The frost
+/// overlay keeps the light-mode contrast floor
+/// the glass version had.
 struct LCGlassRowBackground: View {
     var body: some View {
-        if #available(iOS 26.0, *), SharedModel.isLiquidGlassEnabled {
-            Color.clear
-                .glassEffect(.regular, in: Rectangle())
-                .overlay { LCFrostOverlay(shape: Rectangle()) }
-        } else {
-            Rectangle().fill(.thinMaterial)
-        }
+        Rectangle()
+            .fill(.thinMaterial)
+            .overlay { LCFrostOverlay(shape: Rectangle()) }
     }
 }
 

@@ -270,6 +270,14 @@ struct LCSourceAppBanner: View {
     /// capsule behavior is unchanged.
     private var listCard: some View {
         HStack(alignment: .center, spacing: 10) {
+            // Fixed 64pt column (Jonny 2026-12-13,
+            // #58 follow-up): the capsule's width
+            // varies with the source name, and a
+            // content-sized column let the icon's
+            // centre wander card to card. At a fixed
+            // width the icon and the capsule share
+            // one centre line on every card; long
+            // names truncate inside the capsule.
             VStack(spacing: 0) {
                 SourceIconView(url: app.iconURL)
                     .frame(width: 52, height: 52)
@@ -280,6 +288,7 @@ struct LCSourceAppBanner: View {
                 sourceCapsule
                     .padding(.top, 8)
             }
+            .frame(width: 64)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 5) {
                     nameText
@@ -290,11 +299,19 @@ struct LCSourceAppBanner: View {
                 dateSizeLine
                 Spacer(minLength: 0)
                 // Copy and install share one baseline
-                // row, the version under both (Jonny
-                // 2026-12-13, #57: the copy button used
-                // to sink to the version line).
-                VStack(alignment: .trailing, spacing: 2) {
-                    HStack(alignment: .center, spacing: 6) {
+                // row (Jonny 2026-12-13, #57: the copy
+                // button used to sink to the version
+                // line), with a wider gap so the copy
+                // button sits clearly left of the
+                // capsule (#58 follow-up). The version
+                // centres on the two buttons' shared
+                // centre line — the zero-width frame
+                // lets a wider arrow version overflow
+                // symmetrically instead of pushing the
+                // buttons around, so every card's
+                // version lands on the same axis.
+                VStack(alignment: .center, spacing: 2) {
+                    HStack(alignment: .center, spacing: 12) {
                         if app.latestVersion?.downloadURL != nil {
                             copyLinkButton
                         }
@@ -305,6 +322,8 @@ struct LCSourceAppBanner: View {
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(Color.primary.opacity(0.85))
                             .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .frame(width: 0, alignment: .center)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)
@@ -393,7 +412,7 @@ struct LCSourceAppBanner: View {
             Image(systemName: copiedFlash ? "checkmark" : "doc.on.doc")
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(Color.primary.opacity(0.75))
-                .frame(width: 26, height: 26)
+                .frame(width: 28, height: 30)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

@@ -48,16 +48,20 @@ struct LCSourceInstallButton: View {
     let buttonState: LCSourceAppButtonState
     let tint: Color
     var wide: Bool = false
-    /// Compact pill for the 88pt list card (Jonny
-    /// 2026-12-13): 28pt tall instead of 32, tighter
-    /// padding and type, so the button shares the
-    /// card's bottom row with the version text.
-    /// Ignored when wide is true.
+    /// Compact pill for the list card (Jonny
+    /// 2026-12-13): sized for the longest title —
+    /// three characters （已跳过） — at a fixed
+    /// 66×30 so every state （获取/打开/更新/已跳过/
+    /// 锁定， plus cloud and ring) occupies the
+    /// same footprint on every card and nothing
+    /// truncates (#58 follow-up). Ignored when
+    /// wide is true.
     var compact: Bool = false
     let action: () -> Void
 
-    private var pillHeight: CGFloat { wide ? 36 : (compact ? 26 : 32) }
-    private var pillHPadding: CGFloat { wide ? 0 : (compact ? 10 : 18) }
+    private var pillHeight: CGFloat { wide ? 36 : (compact ? 30 : 32) }
+    private var pillWidth: CGFloat? { compact && !wide ? 66 : nil }
+    private var pillHPadding: CGFloat { wide ? 0 : (compact ? 6 : 18) }
     private var pillFont: Font { compact ? .system(size: 12, weight: .bold) : .body.weight(.bold) }
 
     @EnvironmentObject private var downloadHelper: DownloadHelper
@@ -93,7 +97,10 @@ struct LCSourceInstallButton: View {
                 }
                 .frame(height: 36)
             } else {
+                // Same 66×30 footprint as the capsule
+                // states, ring centred inside it.
                 ring(phase: phase, size: compact ? 26 : 30)
+                    .frame(width: pillWidth, height: pillHeight)
             }
         } else if let storedPackage {
             cloudButton(package: storedPackage)
@@ -162,7 +169,7 @@ struct LCSourceInstallButton: View {
                     Image(systemName: "icloud.and.arrow.down")
                         .font(.system(size: compact ? 14 : 16, weight: .semibold))
                         .foregroundStyle(Color.primary.opacity(0.8))
-                        .frame(width: compact ? 52 : 64, height: pillHeight)
+                        .frame(width: pillWidth ?? 64, height: pillHeight)
                 }
             }
             .background(Capsule().fill(Color(UIColor.tertiarySystemFill)))
@@ -185,7 +192,7 @@ struct LCSourceInstallButton: View {
         .foregroundColor(.secondary)
         .padding(.horizontal, pillHPadding)
         .frame(maxWidth: wide ? .infinity : nil)
-        .frame(height: pillHeight)
+        .frame(width: pillWidth, height: pillHeight)
         .background(Capsule().fill(Color(UIColor.tertiarySystemFill)))
         .clipShape(Capsule())
     }
@@ -208,7 +215,7 @@ struct LCSourceInstallButton: View {
                 .lineLimit(1)
                 .padding(.horizontal, pillHPadding)
                 .frame(maxWidth: wide ? .infinity : nil)
-                .frame(height: pillHeight)
+                .frame(width: pillWidth, height: pillHeight)
                 .background(Capsule().fill(buttonState == .ignored ? Color(UIColor.tertiarySystemFill) : tint))
                 .clipShape(Capsule())
         }
