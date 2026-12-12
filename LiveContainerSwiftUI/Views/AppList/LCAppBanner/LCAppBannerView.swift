@@ -12,6 +12,7 @@ final class LCAppBannerRootView: UIView {
     let runControl = LCAppBannerRunControl()
 
     let visualBackgroundView = UIView()
+    private let glassBackgroundView = UIVisualEffectView(effect: nil)
     private let iconImageView = UIImageView()
     private let nameLabel = UILabel()
     private let versionLabel = UILabel()
@@ -56,6 +57,8 @@ final class LCAppBannerRootView: UIView {
         visualBackgroundView.translatesAutoresizingMaskIntoConstraints = false
         visualBackgroundView.isOpaque = false
         visualBackgroundView.isUserInteractionEnabled = false
+        glassBackgroundView.translatesAutoresizingMaskIntoConstraints = false
+        glassBackgroundView.isUserInteractionEnabled = false
 
         iconImageView.translatesAutoresizingMaskIntoConstraints = false
         iconImageView.contentMode = .scaleAspectFit
@@ -98,6 +101,7 @@ final class LCAppBannerRootView: UIView {
 
         runControl.translatesAutoresizingMaskIntoConstraints = false
         addSubview(visualBackgroundView)
+        addSubview(glassBackgroundView)
         addSubview(iconImageView)
         addSubview(detailStack)
         addSubview(runControl)
@@ -107,6 +111,10 @@ final class LCAppBannerRootView: UIView {
             visualBackgroundView.trailingAnchor.constraint(equalTo: trailingAnchor),
             visualBackgroundView.topAnchor.constraint(equalTo: topAnchor),
             visualBackgroundView.bottomAnchor.constraint(equalTo: bottomAnchor),
+            glassBackgroundView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            glassBackgroundView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            glassBackgroundView.topAnchor.constraint(equalTo: topAnchor),
+            glassBackgroundView.bottomAnchor.constraint(equalTo: bottomAnchor),
 
             iconImageView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
             iconImageView.centerYAnchor.constraint(equalTo: centerYAnchor),
@@ -163,9 +171,18 @@ final class LCAppBannerRootView: UIView {
         bit32Badge.isHidden = !model.uiIs32bit
         bit32Badge.backgroundColor = UIColor(named: "32BitBadgeColor") ?? .systemBlue
 
-        visualBackgroundView.backgroundColor = dynamicColors
-            ? mainColor.withAlphaComponent(0.5)
-            : (UIColor(named: "AppBannerBG") ?? .secondarySystemBackground)
+        if #available(iOS 26.0, *), SharedModel.isLiquidGlassEnabled {
+            // Liquid Glass tinted by the icon's main color.
+            let glass = UIGlassEffect(style: .regular)
+            glass.tintColor = mainColor.withAlphaComponent(0.35)
+            glassBackgroundView.effect = glass
+            visualBackgroundView.backgroundColor = .clear
+        } else {
+            glassBackgroundView.effect = nil
+            visualBackgroundView.backgroundColor = dynamicColors
+                ? mainColor.withAlphaComponent(0.5)
+                : (UIColor(named: "AppBannerBG") ?? .secondarySystemBackground)
+        }
         runControl.update(
             color: accentColor,
             isSigning: model.isSigningInProgress,
