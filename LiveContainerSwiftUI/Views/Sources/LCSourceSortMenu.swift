@@ -29,11 +29,14 @@ struct LCSourceSortMenuButton: View {
     let sortMode: LCSourceAppSort
     let onSortModeChange: (LCSourceAppSort) -> Void
 
-    /// List mode (Jonny 2026-12-12): the same keys the
-    /// LCHome module writes, read here so the menu and
-    /// the module always agree.
-    @AppStorage("LCSourceListMode") private var listMode = false
-    @AppStorage("LCSourceListColumns") private var listColumns = 2
+    /// List mode (Jonny 2026-12-13, revised): on shows
+    /// the 2-column list cards, off shows the native
+    /// large banner cards. Fixed at 2 columns — the
+    /// old 1/2-column picker is gone. Defaults on (the
+    /// list is the everyday form; native is one tap
+    /// away for a look). LCSourcesView reads the same
+    /// key.
+    @AppStorage("LCSourceListMode") private var listMode = true
 
     var body: some View {
         Menu {
@@ -44,18 +47,8 @@ struct LCSourceSortMenuButton: View {
                 }
             }
             Divider()
-            Button {
-                listMode.toggle()
-            } label: {
-                Label("lc.sources.listMode.title".loc, systemImage: listMode ? "checkmark" : "list.bullet")
-            }
-            if listMode {
-                Picker("lc.sources.listMode.columns".loc, selection: $listColumns) {
-                    Label("lc.sources.listMode.columns1".loc, systemImage: "rectangle")
-                        .tag(1)
-                    Label("lc.sources.listMode.columns2".loc, systemImage: "rectangle.split.2x1")
-                        .tag(2)
-                }
+            Toggle(isOn: $listMode) {
+                Label("lc.sources.listMode.title".loc, systemImage: "list.bullet")
             }
         } label: {
             // The App page's sort-menu label verbatim

@@ -50,13 +50,14 @@ struct LCSourcesView: View {
     /// button edits this while the all chip is active;
     /// a single source's list uses its per-source mode).
     @AppStorage("LCSourceAppSortAll") private var allSourcesSortRaw: String = LCSourceAppSort.sourceOrder.rawValue
-    /// List mode (Jonny 2026-12-12): replaces the big
-    /// banner cards with compact icon + name + version
-    /// cards in 1 or 2 columns, mirroring the App page's
-    /// list mode. The sort menu and the LCHome module
-    /// both write these keys.
-    @AppStorage("LCSourceListMode") private var sourceListMode = false
-    @AppStorage("LCSourceListColumns") private var sourceListColumns = 2
+    // List mode (Jonny 2026-12-13, revised): on shows
+    // the 2-column list cards, off the native large
+    // banner cards. Toggled from the sort menu; fixed
+    // at 2 columns. Defaults on — the list is the
+    // everyday form, native is kept for the occasional
+    // look. The old LCSourceListColumns key is no
+    // longer read.
+    @AppStorage("LCSourceListMode") private var sourceListMode = true
     // The downloads segment can be switched off in
     // Settings (Ann 2026-11-27).
     @AppStorage("LCDownloadsPageEnabled") private var downloadsPageEnabled = true
@@ -709,22 +710,17 @@ struct LCSourcesView: View {
     /// button to Open instead of leaving the snapshot
     /// taken when the page was opened (Ann 2026-11-26
     /// audit).
-    /// The card form the list-mode settings ask for:
-    /// banner cards while list mode is off, compact
-    /// rows at 1 column, grid cells at 2.
-    private var sourceListStyle: LCSourceListStyle {
-        guard sourceListMode else { return .banner }
-        return sourceListColumns == 2 ? .gridCell : .listRow
-    }
-
-    /// One run of app cards in the current list form:
-    /// a lazy 2-column grid in 2-column list mode, the
-    /// plain row stack otherwise. Both containers are
+    /// One run of app cards in the current form
+    /// (Jonny 2026-12-13, revised): list mode is the
+    /// 2-column grid with spacing and page padding
+    /// matching the App page's list mode; native mode
+    /// is the plain full-width row stack of large
+    /// banner cards, as upstream. Both containers are
     /// lazy, so a source with tens of thousands of apps
     /// only builds the cards on screen.
     @ViewBuilder
     private func sourceAppRows(_ pairs: [(source: AltStoreSource, app: AltStoreSourceApp)], inUpdatesTab: Bool) -> some View {
-        if sourceListStyle == .gridCell {
+        if sourceListMode {
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
                 ForEach(pairs, id: \.app.id) { pair in
                     sourceAppBanner(app: pair.app, source: pair.source, inUpdatesTab: inUpdatesTab)
@@ -768,9 +764,9 @@ struct LCSourcesView: View {
         LCSourceAppBanner(
             app: app,
             source: source,
+            listMode: sourceListMode,
             buttonState: currentButtonState(for: app, inUpdatesTab: inUpdatesTab),
             liveState: { currentButtonState(for: app, inUpdatesTab: inUpdatesTab) },
-            listStyle: sourceListStyle,
             installedVersion: installedModel(for: app.bundleIdentifier)?.version,
             action: {
                 switch currentButtonState(for: app, inUpdatesTab: inUpdatesTab) {

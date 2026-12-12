@@ -23,19 +23,16 @@ import Foundation
 import SwiftUI
 import UIKit
 
-/// The card form a source row takes: the original
-/// banner card, or one of the two list-mode forms
-/// (Jonny 2026-12-12) — a compact full-width row at
-/// 1 column, a grid cell at 2.
-enum LCSourceListStyle {
-    case banner
-    case listRow
-    case gridCell
-}
-
 struct LCSourceAppBanner: View {
     let app: AltStoreSourceApp
     let source: AltStoreSource
+    /// List mode (Jonny 2026-12-13, revised): true
+    /// shows the 2-column list card below; false shows
+    /// the native UIKit banner card, upstream's form
+    /// unchanged (its own source badge included — the
+    /// list card's source capsule is a list-mode
+    /// element).
+    var listMode: Bool = true
     /// The source's name rides on its own badge line
     /// under the app name — in EVERY list, single-source
     /// browsing included (Ann 2026-11-27: the badge used
@@ -51,11 +48,8 @@ struct LCSourceAppBanner: View {
     /// pushed detail page would otherwise keep the state
     /// from the moment it was opened.
     let liveState: () -> LCSourceAppButtonState
-    /// List-mode card form; .banner keeps the original
-    /// UIKit card.
-    var listStyle: LCSourceListStyle = .banner
-    /// The installed copy's version, for the list
-    /// cards' "installed→latest" version line.
+    /// The installed copy's version, for the card's
+    /// "installed→latest" version line.
     var installedVersion: String? = nil
     let action: () -> Void
     let copyAction: () -> Void
@@ -124,11 +118,15 @@ struct LCSourceAppBanner: View {
     }
 
     var body: some View {
+        // List mode shows the 2-column grid card;
+        // native mode shows the original UIKit banner
+        // card below, upstream's form (Jonny
+        // 2026-12-13, revised).
         Group {
-            if listStyle == .banner {
-                LCSourceAppBannerRepresentable(configuration: configuration)
-            } else {
+            if listMode {
                 listCard
+            } else {
+                LCSourceAppBannerRepresentable(configuration: configuration)
             }
         }
         .background {
@@ -150,50 +148,54 @@ struct LCSourceAppBanner: View {
 
     // MARK: - List-mode card
 
-    /// The list-mode card (Jonny 2026-12-12), mirroring
-    /// the App page's list mode: icon + name + the
-    /// version under the name, on Liquid Glass where
-    /// available. The install control is the same
-    /// LCSourceInstallButton the detail page uses, so
-    /// ring / cloud / capsule behavior is unchanged.
-    @ViewBuilder
+    /// The 2-column grid card (Jonny 2026-12-13),
+    /// sized after the App page's 2-column list cards:
+    /// 52pt icon, 14pt padding, 22pt corner, 14pt
+    /// semibold name over a 12pt version. Between the
+    /// name and the version sits the source capsule —
+    /// which source this app (or its update) comes
+    /// from — sized to its text. The install control
+    /// is the same LCSourceInstallButton the detail
+    /// page uses, so ring / cloud / capsule behavior
+    /// is unchanged.
     private var listCard: some View {
-        Group {
-            if listStyle == .gridCell {
-                VStack(alignment: .leading, spacing: 8) {
-                    SourceIconView(url: app.iconURL)
-                        .frame(width: 44, height: 44)
-                        .clipShape(RoundedRectangle(cornerRadius: 10))
-                    VStack(alignment: .leading, spacing: 3) {
-                        nameText
-                            .lineLimit(2)
-                            .frame(height: 34, alignment: .topLeading)
-                        versionText
-                    }
-                    Spacer(minLength: 0)
-                    LCSourceInstallButton(app: app, buttonState: buttonState, tint: primaryColor, wide: true, action: action)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            } else {
-                HStack(spacing: 12) {
-                    SourceIconView(url: app.iconURL)
-                        .frame(width: 48, height: 48)
-                        .clipShape(RoundedRectangle(cornerRadius: 11))
-                    VStack(alignment: .leading, spacing: 3) {
-                        nameText
-                            .lineLimit(1)
-                        versionText
-                    }
-                    Spacer(minLength: 8)
-                    LCSourceInstallButton(app: app, buttonState: buttonState, tint: primaryColor, action: action)
-                }
+        VStack(alignment: .leading, spacing: 8) {
+            SourceIconView(url: app.iconURL)
+                .frame(width: 52, height: 52)
+                .clipShape(RoundedRectangle(cornerRadius: 16))
+            VStack(alignment: .leading, spacing: 4) {
+                nameText
+                    .lineLimit(2)
+                    .frame(height: 34, alignment: .topLeading)
+                sourceCapsule
+                versionText
             }
+            Spacer(minLength: 0)
+            LCSourceInstallButton(app: app, buttonState: buttonState, tint: primaryColor, wide: true, action: action)
         }
-        .padding(12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .padding(14)
         .background { listCardBackground }
-        .contentShape(RoundedRectangle(cornerRadius: 18))
+        .contentShape(RoundedRectangle(cornerRadius: 22))
         .onTapGesture { showDetail = true }
         .contextMenu { listCardMenuItems }
+    }
+
+    /// The source capsule: the source's own badge
+    /// color as a solid fill (the UIKit banner badge's
+    /// treatment), text in the fill's readable color,
+    /// width following the text. The name is the
+    /// cleaned display name, so promotional tails
+    /// never stretch the capsule.
+    private var sourceCapsule: some View {
+        let fill = source.badgeColor ?? Color.primary
+        return Text(source.lcDisplayName)
+            .font(.system(size: 10, weight: .semibold))
+            .foregroundStyle(fill.readableTextColor())
+            .lineLimit(1)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(Capsule().fill(fill))
     }
 
     private var nameText: some View {
@@ -246,9 +248,9 @@ struct LCSourceAppBanner: View {
     private var listCardBackground: some View {
         if #available(iOS 26.0, *), SharedModel.isLiquidGlassEnabled {
             Color.clear
-                .glassEffect(.regular.tint(primaryColor.opacity(0.18)), in: RoundedRectangle(cornerRadius: 18))
+                .glassEffect(.regular.tint(primaryColor.opacity(0.18)), in: RoundedRectangle(cornerRadius: 22))
         } else {
-            RoundedRectangle(cornerRadius: 18)
+            RoundedRectangle(cornerRadius: 22)
                 .fill(dynamicColors ? primaryColor.opacity(0.5) : Color("AppBannerBG"))
         }
     }
@@ -828,7 +830,7 @@ final class LCSourceBannerRootView: UIView {
         // by the fill's own luminance — so it reads the
         // same on every card color.
         let badgeFill = configuration.source.badgeColor.map { UIColor($0) } ?? .label
-        sourceBadge.text = configuration.source.name
+        sourceBadge.text = configuration.source.lcDisplayName
         sourceBadge.backgroundColor = badgeFill
         sourceBadge.textColor = Self.badgeTextColor(for: badgeFill)
 
