@@ -107,6 +107,7 @@ enum InstallJob {
 }
 
 struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
+    @ObservedObject var customization = LCCustomizationStore.shared
     @State var didAppear = false
     // ipa choosing stuff
     @State var choosingIPA = false

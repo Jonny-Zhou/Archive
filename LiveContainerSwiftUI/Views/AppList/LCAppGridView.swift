@@ -552,7 +552,7 @@ private struct LCGridIconHost: UIViewRepresentable {
 
     private func configure(_ view: LCGridIconHostView) {
         view.configure(
-            icon: app.appInfo.iconIsDarkIcon(darkModeIcon),
+            icon: app.displayIcon(darkModeIcon: darkModeIcon),
             iconSize: iconSize,
             showBadge: isRunning,
             ribbon: .init(shared: app.uiIsShared,
@@ -621,6 +621,7 @@ private struct LCGridIconHost: UIViewRepresentable {
                 onUninstall()
             })
         }
+        rest.append(contentsOf: LCCustomizationUI.menuActions(for: app))
         if app.uiContainers.count > 1 {
             let containers = UIMenu(title: "Containers", children: app.uiContainers.map { container in
                 UIAction(title: container.name,

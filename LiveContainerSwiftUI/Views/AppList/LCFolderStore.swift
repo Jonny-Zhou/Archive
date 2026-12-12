@@ -260,7 +260,7 @@ struct LCFolderIconView: View {
                             ForEach(0..<2, id: \.self) { column in
                                 let index = row * 2 + column
                                 if index < previewApps.count {
-                                    Image(uiImage: previewApps[index].appInfo.iconIsDarkIcon(darkModeIcon))
+                                    Image(uiImage: previewApps[index].displayIcon(darkModeIcon: darkModeIcon))
                                         .resizable()
                                         .aspectRatio(contentMode: .fit)
                                         .frame(width: mini, height: mini)
