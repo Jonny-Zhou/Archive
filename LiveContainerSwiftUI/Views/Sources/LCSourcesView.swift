@@ -12,6 +12,57 @@ import SwiftUI
 import UIKit
 import CryptoKit
 
+/// One app row's data: the app plus the source it came
+/// from. The identity pairs the source URL with the
+/// app's content-derived id, so the same listing
+/// mirrored by two sources still gets two distinct
+/// rows in the flat lists.
+private struct SourceAppPair: Identifiable {
+    let id: String
+    let sourceURL: URL
+    let source: AltStoreSource
+    let app: AltStoreSourceApp
+
+    init(sourceURL: URL, source: AltStoreSource, app: AltStoreSourceApp) {
+        self.id = "\(sourceURL.absoluteString)#\(app.id.uuidString)"
+        self.sourceURL = sourceURL
+        self.source = source
+        self.app = app
+    }
+}
+
+/// Memoized row lists for the sources page (Jonny
+/// 2026-12-13 perf pass). The page used to rebuild its
+/// 28k-row pair arrays, re-sort them, and rescan every
+/// app for updates on every render pass — body
+/// re-evaluates on any publish, so a chip switch paid
+/// the full rebuild several times over and froze for
+/// seconds. Each list here is rebuilt only when its
+/// own inputs change: per-source pairs and the
+/// date-sorted flat list on content revision, the
+/// chip list on chip/sort, search on query, updates
+/// on revision/installed-set/ignore changes. Touched
+/// only from the view's body (main actor); it is a
+/// plain class so refreshing it during body does not
+/// invalidate the view.
+private final class LCSourcesListMemo {
+    var revision = -1
+    var perSourcePairs: [URL: [SourceAppPair]] = [:]
+    var flatDatePairs: [SourceAppPair] = []
+
+    var chipKey = ""
+    var chipPairs: [SourceAppPair] = []
+
+    var searchKey = ""
+    var searchResults: [SourceAppPair] = []
+
+    var updateKey = ""
+    var updatable: [SourceAppPair] = []
+    var badgeCount = 0
+
+    var installedByBundle: [String: LCAppModel] = [:]
+}
+
 struct LCSourcesView: View {
     // Owned by LCTabView and shared with the settings
     // page's source-management entry (Ann 2026-11-27), so
@@ -64,6 +115,7 @@ struct LCSourcesView: View {
     @State private var isManagingSources = false
     @State private var selectedSegment = 0
     @State private var ignoreTick = 0
+    @State private var listMemo = LCSourcesListMemo()
 
     @EnvironmentObject private var sharedModel : SharedModel
     @EnvironmentObject private var downloadHelper: DownloadHelper
@@ -97,7 +149,10 @@ struct LCSourcesView: View {
     @State private var isViewAppeared = false
 
     var body: some View {
-        NavigationView {
+        // Refresh the memoized row lists before anything
+        // reads them (see LCSourcesListMemo).
+        refreshListMemoIfNeeded()
+        return NavigationView {
             // Instant switching, no paging (Ann
             // 2026-11-29, on device): a paging tab view
             // was tried for a day — each page carries its
@@ -414,13 +469,12 @@ struct LCSourcesView: View {
                 sourcesChipsRow
                 if let item = selectedChipItem {
                     sourceErrorCard(item: item)
-                    if let source = item.source {
-                        let apps = displayedApps(source.apps, for: item)
-                        if apps.isEmpty, item.error == nil {
+                    if item.source != nil {
+                        if listMemo.chipPairs.isEmpty, item.error == nil {
                             emptyStateView(systemImage: "tray", textKey: "lc.sources.section.noApps")
                                 .padding(.top, 48)
                         } else {
-                            sourceAppRows(apps.map { (source: source, app: $0) }, inUpdatesTab: false)
+                            sourceAppRows(listMemo.chipPairs, inUpdatesTab: false)
                         }
                     }
                     // 加载中不显示任何指示器（Ann 2026-11-22 晚定：
@@ -433,7 +487,7 @@ struct LCSourcesView: View {
                     ForEach(viewModel.enabledSources, id: \.id) { item in
                         sourceErrorCard(item: item)
                     }
-                    sourceAppRows(allSourcesApps, inUpdatesTab: false)
+                    sourceAppRows(listMemo.flatDatePairs, inUpdatesTab: false)
                     if totalSourceAppsCount == 0, !anyEnabledSourceHasError {
                         emptyStateView(systemImage: "tray", textKey: "lc.sources.section.noApps")
                             .padding(.top, 48)
@@ -445,8 +499,8 @@ struct LCSourcesView: View {
                     // list (Ann 2026-11-27 audit).
                     ForEach(viewModel.enabledSources, id: \.id) { item in
                         sourceErrorCard(item: item)
-                        if let source = item.source {
-                            sourceAppRows(source.apps.map { (source: source, app: $0) }, inUpdatesTab: false)
+                        if item.source != nil {
+                            sourceAppRows(listMemo.perSourcePairs[item.url] ?? [], inUpdatesTab: false)
                         }
                     }
                     if totalSourceAppsCount == 0, !anyEnabledSourceHasError {
@@ -596,27 +650,6 @@ struct LCSourcesView: View {
         }
     }
 
-    /// Every loaded source's apps as one flat list, in
-    /// source order — or, when the flat list's sort says
-    /// so, everything interleaved by latest release date
-    /// (the sort is stable, so same-date apps keep source
-    /// order).
-    private var allSourcesApps: [(source: AltStoreSource, app: AltStoreSourceApp)] {
-        var pairs: [(source: AltStoreSource, app: AltStoreSourceApp)] = []
-        for item in viewModel.enabledSources {
-            guard let source = item.source else { continue }
-            for app in source.apps {
-                pairs.append((source: source, app: app))
-            }
-        }
-        if allSourcesSortMode == .recentlyUpdated {
-            pairs.sort { a, b in
-                (a.app.latestVersion?.releaseDate ?? .distantPast) > (b.app.latestVersion?.releaseDate ?? .distantPast)
-            }
-        }
-        return pairs
-    }
-
     private var allSourcesSortMode: LCSourceAppSort {
         LCSourceAppSort(rawValue: allSourcesSortRaw) ?? .sourceOrder
     }
@@ -626,12 +659,11 @@ struct LCSourcesView: View {
     /// is filtering; each row is tagged with its source.
     @ViewBuilder
     private var sourcesSearchResultsRows: some View {
-        let results = sourcesSearchResults
-        if results.isEmpty {
+        if listMemo.searchResults.isEmpty {
             emptyStateView(systemImage: "magnifyingglass", textKey: "lc.sources.search.noResults")
                 .padding(.top, 48)
         } else {
-            sourceAppRows(results, inUpdatesTab: false)
+            sourceAppRows(listMemo.searchResults, inUpdatesTab: false)
         }
     }
 
@@ -648,7 +680,7 @@ struct LCSourcesView: View {
             if viewModel.sources.isEmpty {
                 emptyStateView(systemImage: "link.badge.plus", textKey: "lc.sources.empty")
                     .padding(.top, 48)
-            } else if updatableApps.isEmpty {
+            } else if listMemo.updatable.isEmpty {
                 // The downloads segment's empty-state
                 // template (Ann 2026-11-27): a 48pt
                 // secondary icon over centered secondary
@@ -696,7 +728,7 @@ struct LCSourcesView: View {
                 .disabled(updateBadgeCount == 0)
                 .opacity(updateBadgeCount == 0 ? 0.5 : 1)
 
-                sourceAppRows(updatableApps, inUpdatesTab: true)
+                sourceAppRows(listMemo.updatable, inUpdatesTab: true)
             }
         }
     }
@@ -719,16 +751,16 @@ struct LCSourcesView: View {
     /// lazy, so a source with tens of thousands of apps
     /// only builds the cards on screen.
     @ViewBuilder
-    private func sourceAppRows(_ pairs: [(source: AltStoreSource, app: AltStoreSourceApp)], inUpdatesTab: Bool) -> some View {
+    private func sourceAppRows(_ pairs: [SourceAppPair], inUpdatesTab: Bool) -> some View {
         if sourceListMode {
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-                ForEach(pairs, id: \.app.id) { pair in
+                ForEach(pairs) { pair in
                     sourceAppBanner(app: pair.app, source: pair.source, inUpdatesTab: inUpdatesTab)
                 }
             }
             .padding(.horizontal)
         } else {
-            ForEach(pairs, id: \.app.id) { pair in
+            ForEach(pairs) { pair in
                 sourceAppBanner(app: pair.app, source: pair.source, inUpdatesTab: inUpdatesTab)
                     .padding(.horizontal)
             }
@@ -736,8 +768,12 @@ struct LCSourcesView: View {
     }
 
     private func currentButtonState(for app: AltStoreSourceApp, inUpdatesTab: Bool) -> LCSourceAppButtonState {
-        let installed = installedModel(for: app.bundleIdentifier)
-        let update = hasUpdate(for: app)
+        currentButtonState(for: app, inUpdatesTab: inUpdatesTab, installedByBundle: listMemo.installedByBundle)
+    }
+
+    private func currentButtonState(for app: AltStoreSourceApp, inUpdatesTab: Bool, installedByBundle: [String: LCAppModel]) -> LCSourceAppButtonState {
+        let installed = installedByBundle[app.bundleIdentifier]
+        let update = hasUpdate(for: app, installedByBundle: installedByBundle)
         let ignored = LCSourceUpdateIgnore.isIgnored(app: app)
         guard installed != nil else {
             // Nothing installable (locked entry in a
@@ -759,15 +795,21 @@ struct LCSourcesView: View {
 
     @ViewBuilder
     private func sourceAppBanner(app: AltStoreSourceApp, source: AltStoreSource, inUpdatesTab: Bool) -> some View {
-        let update = hasUpdate(for: app)
+        let update = hasUpdate(for: app, installedByBundle: listMemo.installedByBundle)
         let ignored = LCSourceUpdateIgnore.isIgnored(app: app)
         LCSourceAppBanner(
             app: app,
             source: source,
             listMode: sourceListMode,
             buttonState: currentButtonState(for: app, inUpdatesTab: inUpdatesTab),
-            liveState: { currentButtonState(for: app, inUpdatesTab: inUpdatesTab) },
-            installedVersion: installedModel(for: app.bundleIdentifier)?.version,
+            // The detail page re-asks with a fresh
+            // installed table, so its button flips the
+            // moment an install lands (the memo table is
+            // rebuilt on the next body pass either way;
+            // this keeps the detail page honest even
+            // between passes).
+            liveState: { currentButtonState(for: app, inUpdatesTab: inUpdatesTab, installedByBundle: installedByBundleTable()) },
+            installedVersion: listMemo.installedByBundle[app.bundleIdentifier]?.version,
             action: {
                 switch currentButtonState(for: app, inUpdatesTab: inUpdatesTab) {
                 case .open:
@@ -791,17 +833,116 @@ struct LCSourcesView: View {
     // MARK: - Update detection
 
     func installedModel(for bundleIdentifier: String) -> LCAppModel? {
-        (sharedModel.apps + sharedModel.hiddenApps).first {
-            $0.appInfo.bundleIdentifier() == bundleIdentifier
-        }
+        sharedModel.apps.first { $0.appInfo.bundleIdentifier() == bundleIdentifier }
+            ?? sharedModel.hiddenApps.first { $0.appInfo.bundleIdentifier() == bundleIdentifier }
     }
 
-    func hasUpdate(for app: AltStoreSourceApp) -> Bool {
+    /// Bundle-id → installed app, built once per memo
+    /// refresh (and on demand for the detail page's
+    /// live state). The old per-card path concatenated
+    /// the installed arrays and linear-scanned them
+    /// three times per card per render.
+    private func installedByBundleTable() -> [String: LCAppModel] {
+        Dictionary(
+            (sharedModel.apps + sharedModel.hiddenApps).map { ($0.appInfo.bundleIdentifier(), $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+    }
+
+    func hasUpdate(for app: AltStoreSourceApp, installedByBundle: [String: LCAppModel]) -> Bool {
         guard let latest = app.latestVersion,
-              let installed = installedModel(for: app.bundleIdentifier) else {
+              let installed = installedByBundle[app.bundleIdentifier] else {
             return false
         }
         return lcIsVersion(latest.version, newerThan: installed.version)
+    }
+
+    /// The red badge number: updatable apps the user has not ignored.
+    var updateBadgeCount: Int {
+        listMemo.badgeCount
+    }
+
+    // MARK: - Memoized row lists
+
+    /// Rebuilds whichever memoized lists' inputs moved
+    /// (see LCSourcesListMemo). Runs at the top of
+    /// body; with nothing changed it costs one small
+    /// installed-table build and a few key compares.
+    private func refreshListMemoIfNeeded() {
+        let installed = installedByBundleTable()
+        listMemo.installedByBundle = installed
+        // Order-independent signature of the installed
+        // set (bundle id + version per app): the
+        // updates list depends on exactly this.
+        var installedSignature = 0
+        for (bundleID, model) in installed {
+            var hasher = Hasher()
+            hasher.combine(bundleID)
+            hasher.combine(model.version)
+            installedSignature ^= hasher.finalize()
+        }
+
+        let revision = viewModel.contentRevision
+        if listMemo.revision != revision {
+            listMemo.revision = revision
+            var perSource: [URL: [SourceAppPair]] = [:]
+            var flat: [SourceAppPair] = []
+            for item in viewModel.enabledSources {
+                guard let source = item.source else { continue }
+                let pairs = source.apps.map { SourceAppPair(sourceURL: item.url, source: source, app: $0) }
+                perSource[item.url] = pairs
+                flat.append(contentsOf: pairs)
+            }
+            listMemo.perSourcePairs = perSource
+            // The sort is stable, so same-date apps keep
+            // source order.
+            listMemo.flatDatePairs = flat.sorted { a, b in
+                (a.app.latestVersion?.releaseDate ?? .distantPast) > (b.app.latestVersion?.releaseDate ?? .distantPast)
+            }
+            listMemo.chipKey = ""
+            listMemo.searchKey = ""
+            listMemo.updateKey = ""
+        }
+
+        let chipSortRaw = selectedChipItem.map { sortMode(for: $0).rawValue } ?? ""
+        let chipKey = "\(revision)|\(selectedSourceChip?.absoluteString ?? "")|\(chipSortRaw)"
+        if listMemo.chipKey != chipKey {
+            listMemo.chipKey = chipKey
+            if let item = selectedChipItem, let pairs = listMemo.perSourcePairs[item.url] {
+                listMemo.chipPairs = sortMode(for: item) == .recentlyUpdated
+                    ? pairs.sorted { a, b in
+                        (a.app.latestVersion?.releaseDate ?? .distantPast) > (b.app.latestVersion?.releaseDate ?? .distantPast)
+                    }
+                    : pairs
+            } else {
+                listMemo.chipPairs = []
+            }
+        }
+
+        let searchKey = "\(revision)|\(sourcesSearchContext.debouncedQuery)"
+        if listMemo.searchKey != searchKey {
+            listMemo.searchKey = searchKey
+            let query = sourcesSearchContext.debouncedQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if query.isEmpty {
+                listMemo.searchResults = []
+            } else {
+                var results: [SourceAppPair] = []
+                for item in viewModel.enabledSources {
+                    guard let pairs = listMemo.perSourcePairs[item.url] else { continue }
+                    for pair in pairs where appMatches(pair.app, lowercasedQuery: query) {
+                        results.append(pair)
+                    }
+                }
+                listMemo.searchResults = results
+            }
+        }
+
+        let updateKey = "\(revision)|\(installedSignature)|\(ignoreTick)"
+        if listMemo.updateKey != updateKey {
+            listMemo.updateKey = updateKey
+            listMemo.updatable = computeUpdatableApps(installedByBundle: installed)
+            listMemo.badgeCount = listMemo.updatable.filter { !LCSourceUpdateIgnore.isIgnored(app: $0.app) }.count
+        }
     }
 
     /// Installed apps whose source offers a newer version, across all
@@ -809,43 +950,28 @@ struct LCSourcesView: View {
     /// first-appearance order. Ignored versions stay in this list —
     /// the updates segment shows them with an Ignored button — but
     /// the badge count and Update All skip them (Ann 2026-11-27).
-    var updatableApps: [(source: AltStoreSource, app: AltStoreSourceApp)] {
-        _ = ignoreTick
-        // One lookup table per evaluation instead of a
-        // linear scan of the installed list for every app
-        // in every source (Ann 2026-11-26 audit): this is
-        // re-evaluated on every render pass — the segment
-        // picker, the updates list and the badge count all
-        // ask — and sources now hold hundreds of apps.
-        let installedByBundle = Dictionary(
-            (sharedModel.apps + sharedModel.hiddenApps).map { ($0.appInfo.bundleIdentifier(), $0) },
-            uniquingKeysWith: { first, _ in first }
-        )
-        var bestByBundle: [String: (source: AltStoreSource, app: AltStoreSourceApp)] = [:]
+    private func computeUpdatableApps(installedByBundle: [String: LCAppModel]) -> [SourceAppPair] {
+        var bestByBundle: [String: SourceAppPair] = [:]
         var order: [String] = []
         for item in viewModel.enabledSources {
-            guard let source = item.source else { continue }
-            for app in source.apps {
+            guard let pairs = listMemo.perSourcePairs[item.url] else { continue }
+            for pair in pairs {
+                let app = pair.app
                 guard let latest = app.latestVersion,
                       let installed = installedByBundle[app.bundleIdentifier],
                       lcIsVersion(latest.version, newerThan: installed.version) else { continue }
                 if let existing = bestByBundle[app.bundleIdentifier],
                    let existingLatest = existing.app.latestVersion {
                     if lcIsVersion(latest.version, newerThan: existingLatest.version) {
-                        bestByBundle[app.bundleIdentifier] = (source, app)
+                        bestByBundle[app.bundleIdentifier] = pair
                     }
                 } else {
-                    bestByBundle[app.bundleIdentifier] = (source, app)
+                    bestByBundle[app.bundleIdentifier] = pair
                     order.append(app.bundleIdentifier)
                 }
             }
         }
         return order.compactMap { bestByBundle[$0] }
-    }
-
-    /// The red badge number: updatable apps the user has not ignored.
-    var updateBadgeCount: Int {
-        updatableApps.filter { !LCSourceUpdateIgnore.isIgnored(app: $0.app) }.count
     }
 
     func ignoreUpdate(for app: AltStoreSourceApp, announce: Bool = true) {
@@ -934,7 +1060,7 @@ struct LCSourcesView: View {
         // Ignored versions are skipped (Ann 2026-11-27):
         // ignoring means "not this one", and Update All
         // used to steamroll straight over it.
-        let items: [[String: Any]] = updatableApps.filter { !LCSourceUpdateIgnore.isIgnored(app: $0.app) }.compactMap { entry in
+        let items: [[String: Any]] = listMemo.updatable.filter { !LCSourceUpdateIgnore.isIgnored(app: $0.app) }.compactMap { entry in
             guard let downloadURL = entry.app.latestVersion?.downloadURL else { return nil }
             var item: [String: Any] = ["url": downloadURL, "name": entry.app.name, "bundleID": entry.app.bundleIdentifier]
             if let iconURL = entry.app.iconURL {
@@ -988,21 +1114,6 @@ struct LCSourcesView: View {
         LCSourceAppSort.storeMode(mode, for: item.url)
     }
 
-    /// A source's apps in the order its header menu
-    /// currently asks for. The sort is stable, so apps
-    /// sharing a date keep source order.
-    private func displayedApps(_ apps: [AltStoreSourceApp], for item: AltStoreSourcesViewModel.SourceItem) -> [AltStoreSourceApp] {
-        let result = apps
-        switch sortMode(for: item) {
-        case .sourceOrder:
-            return result
-        case .recentlyUpdated:
-            return result.sorted { a, b in
-                (a.latestVersion?.releaseDate ?? .distantPast) > (b.latestVersion?.releaseDate ?? .distantPast)
-            }
-        }
-    }
-
     // MARK: - Search filtering
 
     /// Whether the given segment's search is active (its own
@@ -1026,28 +1137,6 @@ struct LCSourcesView: View {
             return true
         }
         return false
-    }
-
-    private func appsMatching(_ apps: [AltStoreSourceApp], context: SearchContext) -> [AltStoreSourceApp] {
-        let query = context.debouncedQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else {
-            return apps
-        }
-        let lower = query.lowercased()
-        return apps.filter { appMatches($0, lowercasedQuery: lower) }
-    }
-
-    /// Flat cross-source results for the sources segment's
-    /// search, in source order.
-    private var sourcesSearchResults: [(source: AltStoreSource, app: AltStoreSourceApp)] {
-        var results: [(source: AltStoreSource, app: AltStoreSourceApp)] = []
-        for item in viewModel.enabledSources {
-            guard let source = item.source else { continue }
-            for app in appsMatching(source.apps, context: sourcesSearchContext) {
-                results.append((source: source, app: app))
-            }
-        }
-        return results
     }
 
     /// Adds a source and hands back the failure text, if

@@ -23,6 +23,39 @@ import Foundation
 import SwiftUI
 import UIKit
 
+/// WCAG relative luminance of a color, from its
+/// sRGB components linearized per the WCAG 2.x
+/// formula. Grayscale colors report through
+/// getWhite when getRed declines.
+private func lcRelativeLuminance(of color: UIColor) -> CGFloat {
+    var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+    if !color.getRed(&r, green: &g, blue: &b, alpha: &a) {
+        var white: CGFloat = 0
+        color.getWhite(&white, alpha: &a)
+        r = white; g = white; b = white
+    }
+    func linearize(_ component: CGFloat) -> CGFloat {
+        component <= 0.03928 ? component / 12.92 : pow((component + 0.055) / 1.055, 2.4)
+    }
+    return 0.2126 * linearize(r) + 0.7152 * linearize(g) + 0.0722 * linearize(b)
+}
+
+/// Black or white text for a solid fill, whichever
+/// yields the higher WCAG contrast ratio. The
+/// weaker of the two ratios is minimized at
+/// luminance ≈ 0.183, where both are ≈ 4.6:1 — so
+/// the pick always clears the 4.5:1 bar.
+func lcContrastingUIColor(on fill: UIColor) -> UIColor {
+    let luminance = lcRelativeLuminance(of: fill)
+    let contrastWithWhite = 1.05 / (luminance + 0.05)
+    let contrastWithBlack = (luminance + 0.05) / 0.05
+    return contrastWithWhite >= contrastWithBlack ? .white : .black
+}
+
+func lcContrastingTextColor(on fill: Color) -> Color {
+    Color(lcContrastingUIColor(on: UIColor(fill)))
+}
+
 struct LCSourceAppBanner: View {
     let app: AltStoreSourceApp
     let source: AltStoreSource
@@ -149,32 +182,55 @@ struct LCSourceAppBanner: View {
     // MARK: - List-mode card
 
     /// The 2-column grid card (Jonny 2026-12-13),
-    /// sized after the App page's 2-column list cards:
-    /// 52pt icon, 14pt padding, 22pt corner, 14pt
-    /// semibold name over a 12pt version. Between the
-    /// name and the version sits the source capsule —
-    /// which source this app (or its update) comes
-    /// from — sized to its text. The install control
-    /// is the same LCSourceInstallButton the detail
-    /// page uses, so ring / cloud / capsule behavior
-    /// is unchanged.
+    /// sized to match the App page's 2-column list
+    /// cards exactly: the App banner card is a fixed
+    /// 88pt tall (LCAppBannerRootView.bannerHeight),
+    /// so this card is 88pt too, with the same 22pt
+    /// corner and the same grid spacing outside. The
+    /// first cut of this card stacked icon / name /
+    /// capsule / version / full-width button
+    /// vertically and came out 208pt tall — Jonny
+    /// flagged the mismatch on device. The compact
+    /// layout packs the same pieces into 88pt: a top
+    /// row of 44pt icon beside name-over-capsule
+    /// (the icon gives up 8pt to the App card's 52
+    /// so the button row fits), then a bottom row of
+    /// version text beside the compact install pill.
+    /// The install control is the same
+    /// LCSourceInstallButton the detail page uses, so
+    /// ring / cloud / capsule behavior is unchanged.
     private var listCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            SourceIconView(url: app.iconURL)
-                .frame(width: 52, height: 52)
-                .clipShape(RoundedRectangle(cornerRadius: 16))
-            VStack(alignment: .leading, spacing: 4) {
-                nameText
-                    .lineLimit(2)
-                    .frame(height: 34, alignment: .topLeading)
-                sourceCapsule
-                versionText
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .center, spacing: 10) {
+                SourceIconView(url: app.iconURL)
+                    .frame(width: 44, height: 44)
+                    .clipShape(RoundedRectangle(cornerRadius: 13))
+                VStack(alignment: .leading, spacing: 3) {
+                    nameText
+                        .lineLimit(1)
+                    sourceCapsule
+                }
+                Spacer(minLength: 0)
             }
-            Spacer(minLength: 0)
-            LCSourceInstallButton(app: app, buttonState: buttonState, tint: primaryColor, wide: true, action: action)
+            HStack(alignment: .center, spacing: 6) {
+                versionText
+                Spacer(minLength: 0)
+                LCSourceInstallButton(app: app, buttonState: buttonState, tint: primaryColor, compact: true, action: action)
+            }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .padding(14)
+        // Fixed height (Jonny 2026-12-13 perf pass):
+        // every element above is fixed-size (44 top
+        // row, 28 button row, 4 spacing, 12 vertical
+        // padding = 88), so the card's height is a
+        // constant — stating it lets the lazy grid
+        // compute row offsets arithmetically instead
+        // of measuring cards to learn their heights,
+        // which is what made a 23k-card grid swap
+        // take seconds.
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .frame(height: 88)
         .background { listCardBackground }
         .contentShape(RoundedRectangle(cornerRadius: 22))
         .onTapGesture { showDetail = true }
@@ -183,19 +239,34 @@ struct LCSourceAppBanner: View {
 
     /// The source capsule: the source's own badge
     /// color as a solid fill (the UIKit banner badge's
-    /// treatment), text in the fill's readable color,
-    /// width following the text. The name is the
-    /// cleaned display name, so promotional tails
-    /// never stretch the capsule.
+    /// treatment), width following the text. The name
+    /// is the cleaned display name, so promotional
+    /// tails never stretch the capsule.
+    ///
+    /// Text color (Jonny 2026-12-13, device feedback:
+    /// unreadable): black or white, whichever gives
+    /// the higher WCAG contrast ratio against the
+    /// fill. The first cut used Shared's
+    /// readableTextColor(), which does not return
+    /// black or white at all — it mixes the fill 50%
+    /// toward the system background and shifts its
+    /// brightness by 0.4, so saturated badge colors
+    /// produced washed-out same-hue text at roughly
+    /// 2:1 contrast. The WCAG pick guarantees at
+    /// least ~4.6:1 on any fill. A hairline stroke
+    /// in the text color at low alpha keeps the
+    /// capsule's edge defined over busy wallpaper.
     private var sourceCapsule: some View {
         let fill = source.badgeColor ?? Color.primary
+        let textColor = lcContrastingTextColor(on: fill)
         return Text(source.lcDisplayName)
             .font(.system(size: 10, weight: .semibold))
-            .foregroundStyle(fill.readableTextColor())
+            .foregroundStyle(textColor)
             .lineLimit(1)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2.5)
             .background(Capsule().fill(fill))
+            .overlay(Capsule().stroke(textColor.opacity(0.25), lineWidth: 0.5))
     }
 
     private var nameText: some View {
@@ -213,7 +284,7 @@ struct LCSourceAppBanner: View {
     private var versionText: some View {
         if let text = versionLineText {
             Text(text)
-                .font(.system(size: 12))
+                .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(versionTextColor)
                 .lineLimit(1)
         }
@@ -230,14 +301,18 @@ struct LCSourceAppBanner: View {
         return app.displayVersion
     }
 
-    /// On glass the secondary label reads as-is; on the
-    /// tinted fallback fill it takes the banner card's
-    /// readable-text treatment.
+    /// Darkened on Jonny's device feedback
+    /// (2026-12-13): the secondary label washed out
+    /// over glass and wallpaper, and the fallback's
+    /// readableTextColor() shift was too weak. The
+    /// version now rides at 85% primary — clearly
+    /// darker than the old secondary in both modes
+    /// while still sitting below the name's weight.
+    /// The tinted fallback fill is half-alpha over
+    /// the page background, so primary stays legible
+    /// there too.
     private var versionTextColor: Color {
-        if #available(iOS 26.0, *), SharedModel.isLiquidGlassEnabled {
-            return .secondary
-        }
-        return dynamicColors ? primaryColor.readableTextColor() : .secondary
+        Color.primary.opacity(0.85)
     }
 
     /// Icon-tinted Liquid Glass, the App page list
@@ -439,7 +514,7 @@ final class LCSourceBannerViewController: UIViewController, UIContextMenuInterac
         }
         guard let url else { return }
         iconTask = Task { [weak self] in
-            let image = await SourceIconCache.shared.image(for: url)
+            let image = await SourceIconCache.shared.image(for: url, maxPixelSize: 192)
             guard !Task.isCancelled, let self, self.loadedIconURL == url else { return }
             await MainActor.run {
                 self.bannerView.iconImageView.image = image ?? UIImage(named: "DefaultIcon")
@@ -749,7 +824,7 @@ final class LCSourceBannerRootView: UIView {
         copyButton.setContentHuggingPriority(.required, for: .horizontal)
         addSubview(copyButton)
 
-        versionLabel.font = .systemFont(ofSize: 10)
+        versionLabel.font = .systemFont(ofSize: 11, weight: .semibold)
         versionLabel.textAlignment = .center
         versionLabel.lineBreakMode = .byTruncatingTail
 
@@ -858,20 +933,25 @@ final class LCSourceBannerRootView: UIView {
         columnWidthConstraint?.constant = max(70, installControl.intrinsicContentSize.width)
 
         versionLabel.text = app.displayVersion
-        versionLabel.textColor = textColor
+        // Darkened (Jonny 2026-12-13): the shifted
+        // readable color washed out at 10pt. The
+        // version now rides at 85% label color,
+        // semibold — readable on the half-alpha tint
+        // and on glass in both modes.
+        versionLabel.textColor = UIColor.label.withAlphaComponent(0.85)
         versionLabel.isHidden = app.displayVersion == nil
     }
 
-    /// Black on luminous fills, white on the rest — the
-    /// badge palette (twelve hues at saturation 0.62,
-    /// lightness 0.42) splits cleanly at this line: the
-    /// golds and greens take black, the blues, purples
-    /// and reds take white.
+    /// Black or white on a solid fill, by WCAG
+    /// contrast ratio (Jonny 2026-12-13). The old
+    /// cut used non-linearized luminance with a 0.45
+    /// threshold, which misjudges mid hues (greens
+    /// and oranges land near the line and can take
+    /// the weaker side). Linearized relative
+    /// luminance with a contrast-ratio pick
+    /// guarantees at least ~4.6:1 either way.
     private static func badgeTextColor(for color: UIColor) -> UIColor {
-        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-        color.getRed(&r, green: &g, blue: &b, alpha: &a)
-        let luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
-        return luminance > 0.45 ? .black : .white
+        lcContrastingUIColor(on: color)
     }
 }
 

@@ -48,7 +48,17 @@ struct LCSourceInstallButton: View {
     let buttonState: LCSourceAppButtonState
     let tint: Color
     var wide: Bool = false
+    /// Compact pill for the 88pt list card (Jonny
+    /// 2026-12-13): 28pt tall instead of 32, tighter
+    /// padding and type, so the button shares the
+    /// card's bottom row with the version text.
+    /// Ignored when wide is true.
+    var compact: Bool = false
     let action: () -> Void
+
+    private var pillHeight: CGFloat { wide ? 36 : (compact ? 28 : 32) }
+    private var pillHPadding: CGFloat { wide ? 0 : (compact ? 12 : 18) }
+    private var pillFont: Font { compact ? .system(size: 13, weight: .bold) : .body.weight(.bold) }
 
     @EnvironmentObject private var downloadHelper: DownloadHelper
     @ObservedObject private var store = LCDownloadStore.shared
@@ -83,7 +93,7 @@ struct LCSourceInstallButton: View {
                 }
                 .frame(height: 36)
             } else {
-                ring(phase: phase, size: 30)
+                ring(phase: phase, size: compact ? 26 : 30)
             }
         } else if let storedPackage {
             cloudButton(package: storedPackage)
@@ -150,9 +160,9 @@ struct LCSourceInstallButton: View {
                         .frame(height: 36)
                 } else {
                     Image(systemName: "icloud.and.arrow.down")
-                        .font(.system(size: 16, weight: .semibold))
+                        .font(.system(size: compact ? 14 : 16, weight: .semibold))
                         .foregroundStyle(tint)
-                        .frame(width: 64, height: 32)
+                        .frame(width: compact ? 52 : 64, height: pillHeight)
                 }
             }
             .background(Capsule().fill(Color(UIColor.tertiarySystemFill)))
@@ -167,16 +177,16 @@ struct LCSourceInstallButton: View {
     private var unavailableCapsule: some View {
         HStack(spacing: 4) {
             Image(systemName: "lock.fill")
-                .font(.system(size: 12, weight: .semibold))
+                .font(.system(size: compact ? 11 : 12, weight: .semibold))
             Text(buttonState.title)
-                .bold()
+                .font(pillFont)
                 .lineLimit(1)
                 .minimumScaleFactor(0.1)
         }
         .foregroundColor(.secondary)
-        .padding(.horizontal, wide ? 0 : 18)
+        .padding(.horizontal, pillHPadding)
         .frame(maxWidth: wide ? .infinity : nil)
-        .frame(height: wide ? 36 : 32)
+        .frame(height: pillHeight)
         .background(Capsule().fill(Color(UIColor.tertiarySystemFill)))
         .clipShape(Capsule())
     }
@@ -189,13 +199,13 @@ struct LCSourceInstallButton: View {
             // it is a toggle waiting to be lifted, not a
             // call to action, so it does not wear the tint.
             Text(buttonState.title)
-                .bold()
+                .font(pillFont)
                 .foregroundColor(buttonState == .ignored ? .secondary : .white)
                 .lineLimit(1)
                 .minimumScaleFactor(0.1)
-                .padding(.horizontal, wide ? 0 : 18)
+                .padding(.horizontal, pillHPadding)
                 .frame(maxWidth: wide ? .infinity : nil)
-                .frame(height: wide ? 36 : 32)
+                .frame(height: pillHeight)
                 .background(Capsule().fill(buttonState == .ignored ? Color(UIColor.tertiarySystemFill) : tint))
                 .clipShape(Capsule())
         }

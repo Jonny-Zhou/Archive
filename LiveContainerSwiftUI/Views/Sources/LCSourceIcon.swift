@@ -45,15 +45,26 @@ final class SourceIconCache: ObservableObject {
         return cacheDirectory.appendingPathComponent(name)
     }
 
-    func image(for url: URL) async -> UIImage? {
-        let key = url.absoluteString as NSString
+    /// `maxPixelSize` bounds the decoded image (icons
+    /// render at 52–56pt, so 192px covers @3x): source
+    /// icons are often full-size PNGs, and decoding
+    /// them at draw time on the main thread was a
+    /// visible slice of the switch/scroll jank. The
+    /// image is downscaled and force-decoded here, off
+    /// the main actor; the disk cache keeps the
+    /// original bytes, and each size bucket gets its
+    /// own memory entry (screenshots pass nil and stay
+    /// full-size).
+    func image(for url: URL, maxPixelSize: CGFloat? = nil) async -> UIImage? {
+        let key = memoryKey(for: url, maxPixelSize: maxPixelSize)
         if let image = memoryCache.object(forKey: key) {
             return image
         }
         let file = fileURL(for: url)
         if let data = try? Data(contentsOf: file), let image = UIImage(data: data) {
-            memoryCache.setObject(image, forKey: key)
-            return image
+            let prepared = Self.prepared(image, maxPixelSize: maxPixelSize)
+            memoryCache.setObject(prepared, forKey: key)
+            return prepared
         }
         lock.lock()
         let recentlyFailed = failedAt[url.absoluteString].map { Date().timeIntervalSince($0) < 3600 } ?? false
@@ -62,9 +73,10 @@ final class SourceIconCache: ObservableObject {
             return nil
         }
         // Share one download between rows asking for the same icon.
+        let flightKey = key as String
         let task: Task<UIImage?, Never>
         lock.lock()
-        if let existing = inFlight[url.absoluteString] {
+        if let existing = inFlight[flightKey] {
             task = existing
         } else {
             let created = Task<UIImage?, Never> { [self] in
@@ -88,17 +100,17 @@ final class SourceIconCache: ObservableObject {
                     }
                     try? FileManager.default.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
                     try? data.write(to: file, options: .atomic)
-                    return image
+                    return Self.prepared(image, maxPixelSize: maxPixelSize)
                 }
                 return nil
             }
-            inFlight[url.absoluteString] = created
+            inFlight[flightKey] = created
             task = created
         }
         lock.unlock()
         let image = await task.value
         lock.lock()
-        inFlight[url.absoluteString] = nil
+        inFlight[flightKey] = nil
         if image == nil {
             failedAt[url.absoluteString] = Date()
         } else {
@@ -111,12 +123,40 @@ final class SourceIconCache: ObservableObject {
         return image
     }
 
+    private func memoryKey(for url: URL, maxPixelSize: CGFloat?) -> NSString {
+        guard let maxPixelSize else { return url.absoluteString as NSString }
+        return "\(url.absoluteString)#\(Int(maxPixelSize))" as NSString
+    }
+
+    /// Downscales to the size bucket and forces the
+    /// pixel decode now (on whatever executor the
+    /// caller runs — the load path is off-main), so
+    /// the first draw on the main thread is a blit,
+    /// not a PNG decode.
+    private static func prepared(_ image: UIImage, maxPixelSize: CGFloat?) -> UIImage {
+        var result = image
+        if let maxPixelSize {
+            let pixelSize = CGSize(width: image.size.width * image.scale,
+                                   height: image.size.height * image.scale)
+            if max(pixelSize.width, pixelSize.height) > maxPixelSize,
+               let thumbnail = image.preparingThumbnail(of: CGSize(width: maxPixelSize, height: maxPixelSize)) {
+                result = thumbnail
+            }
+        }
+        return result.preparingForDisplay() ?? result
+    }
+
     /// Synchronous memory/disk lookup for the long-press
     /// snapshot (Ann 2026-12-11): ImageRenderer cannot
     /// await image(for:), and the icon on screen has by
     /// definition already been cached. No network, no
     /// failure bookkeeping — a miss is just nil.
     func cachedImage(for url: URL) -> UIImage? {
+        // The icon bucket first: it is what the card on
+        // screen is showing, already decoded.
+        if let image = memoryCache.object(forKey: memoryKey(for: url, maxPixelSize: 192)) {
+            return image
+        }
         let key = url.absoluteString as NSString
         if let image = memoryCache.object(forKey: key) {
             return image
@@ -203,7 +243,7 @@ struct SourceIconView: View {
                 loadedURL = nil
                 return
             }
-            image = await SourceIconCache.shared.image(for: url)
+            image = await SourceIconCache.shared.image(for: url, maxPixelSize: 192)
             loadedURL = url
         }
     }
