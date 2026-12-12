@@ -838,7 +838,13 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                         .contextMenu {
                             folderContextMenu(folder)
                         }
-                        .modifier(ReorderDragModifier(payload: "folder:\(folder.id.uuidString)") { dragged in if dragged.hasPrefix("folder:"), let id = UUID(uuidString: String(dragged.dropFirst(7))) { folderStore.moveFolder(id: id, before: folder) } })
+                        .modifier(ReorderDragModifier(payload: "folder:\(folder.id.uuidString)") { dragged in
+                            if dragged.hasPrefix("folder:"), let id = UUID(uuidString: String(dragged.dropFirst(7))) {
+                                folderStore.moveFolder(id: id, before: folder)
+                            } else if let app = sortedApps.first(where: { sharedAppSortManager.matches(uniqueId: dragged, app: $0) }) {
+                                folderStore.assign(app, to: folder)
+                            }
+                        })
                 }
             }
         } else if effectiveListColumns > 1 {
@@ -856,7 +862,13 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                         .contextMenu {
                             folderContextMenu(folder)
                         }
-                        .modifier(ReorderDragModifier(payload: "folder:\(folder.id.uuidString)") { dragged in if dragged.hasPrefix("folder:"), let id = UUID(uuidString: String(dragged.dropFirst(7))) { folderStore.moveFolder(id: id, before: folder) } })
+                        .modifier(ReorderDragModifier(payload: "folder:\(folder.id.uuidString)") { dragged in
+                            if dragged.hasPrefix("folder:"), let id = UUID(uuidString: String(dragged.dropFirst(7))) {
+                                folderStore.moveFolder(id: id, before: folder)
+                            } else if let app = sortedApps.first(where: { sharedAppSortManager.matches(uniqueId: dragged, app: $0) }) {
+                                folderStore.assign(app, to: folder)
+                            }
+                        })
                 }
             }
         } else {
@@ -874,7 +886,13 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                         .contextMenu {
                             folderContextMenu(folder)
                         }
-                        .modifier(ReorderDragModifier(payload: "folder:\(folder.id.uuidString)") { dragged in if dragged.hasPrefix("folder:"), let id = UUID(uuidString: String(dragged.dropFirst(7))) { folderStore.moveFolder(id: id, before: folder) } })
+                        .modifier(ReorderDragModifier(payload: "folder:\(folder.id.uuidString)") { dragged in
+                            if dragged.hasPrefix("folder:"), let id = UUID(uuidString: String(dragged.dropFirst(7))) {
+                                folderStore.moveFolder(id: id, before: folder)
+                            } else if let app = sortedApps.first(where: { sharedAppSortManager.matches(uniqueId: dragged, app: $0) }) {
+                                folderStore.assign(app, to: folder)
+                            }
+                        })
                 }
             }
         }
