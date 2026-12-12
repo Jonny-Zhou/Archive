@@ -13,6 +13,7 @@ final class LCAppBannerRootView: UIView {
 
     let visualBackgroundView = UIView()
     private let glassBackgroundView = UIVisualEffectView(effect: nil)
+    private var lastGlassTint: UIColor?
     private let iconImageView = UIImageView()
     private let nameLabel = UILabel()
     private let versionLabel = UILabel()
@@ -67,7 +68,7 @@ final class LCAppBannerRootView: UIView {
         iconImageView.clipsToBounds = true
         iconImageView.isAccessibilityElement = false
 
-        configureLabel(nameLabel, font: .systemFont(ofSize: 15, weight: .semibold))
+        configureLabel(nameLabel, font: .systemFont(ofSize: 14, weight: .semibold))
         nameLabel.adjustsFontSizeToFitWidth = true
         nameLabel.minimumScaleFactor = 0.75
         configureLabel(versionLabel, font: .systemFont(ofSize: 12))
@@ -175,10 +176,16 @@ final class LCAppBannerRootView: UIView {
         bit32Badge.backgroundColor = UIColor(named: "32BitBadgeColor") ?? .systemBlue
 
         if #available(iOS 26.0, *), SharedModel.isLiquidGlassEnabled {
-            // Flat icon-tinted fill: per-card UIGlassEffect made
-            // two-column list scrolling stutter.
-            glassBackgroundView.effect = nil
-            visualBackgroundView.backgroundColor = mainColor.withAlphaComponent(0.35)
+            // Icon-tinted Liquid Glass, but only rebuild the effect
+            // when the tint actually changes (cell reuse during
+            // scrolling was rebuilding it every update -> stutter).
+            if lastGlassTint != mainColor {
+                lastGlassTint = mainColor
+                let glass = UIGlassEffect(style: .regular)
+                glass.tintColor = mainColor.withAlphaComponent(0.35)
+                glassBackgroundView.effect = glass
+            }
+            visualBackgroundView.backgroundColor = .clear
         } else {
             glassBackgroundView.effect = nil
             visualBackgroundView.backgroundColor = dynamicColors
