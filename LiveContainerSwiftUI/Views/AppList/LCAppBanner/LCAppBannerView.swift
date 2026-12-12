@@ -12,7 +12,7 @@ final class LCAppBannerRootView: UIView {
     let runControl = LCAppBannerRunControl()
 
     let visualBackgroundView = UIView()
-    private let glassBackgroundView = UIVisualEffectView(effect: nil)
+    let glassBackgroundView = UIVisualEffectView(effect: nil)
     private var lastGlassTint: UIColor?
     private let iconImageView = UIImageView()
     private let nameLabel = UILabel()
@@ -187,8 +187,8 @@ final class LCAppBannerRootView: UIView {
             // scrolling was rebuilding it every update -> stutter).
             if lastGlassTint != mainColor {
                 lastGlassTint = mainColor
-                let glass = UIGlassEffect(style: .regular)
-                glass.tintColor = mainColor.withAlphaComponent(0.35)
+                let glass = UIGlassEffect(style: .clear)
+                glass.tintColor = mainColor.withAlphaComponent(0.18)
                 glassBackgroundView.effect = glass
             }
             visualBackgroundView.backgroundColor = .clear

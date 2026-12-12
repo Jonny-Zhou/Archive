@@ -297,12 +297,16 @@ final class LCAppBannerViewController: UIViewController, UIContextMenuInteractio
         let cardColor = (bannerView.visualBackgroundView.backgroundColor ?? .systemBackground).withAlphaComponent(1)
         parameters.backgroundColor = cardColor
         parameters.visiblePath = UIBezierPath(roundedRect: bannerView.bounds.insetBy(dx: -5, dy: 0), cornerRadius: 22)
+        // Glass effect renders black in snapshots; hide it for
+        // the preview and fill with the card color instead.
+        bannerView.glassBackgroundView.isHidden = true
         let renderer = UIGraphicsImageRenderer(bounds: bannerView.bounds)
         let snapshot = renderer.image { _ in
             cardColor.setFill()
             UIRectFill(bannerView.bounds)
             bannerView.drawHierarchy(in: bannerView.bounds, afterScreenUpdates: false)
         }
+        bannerView.glassBackgroundView.isHidden = false
         let snapshotView = UIImageView(image: snapshot)
         snapshotView.frame = bannerView.bounds.insetBy(dx: -5, dy: 0)
         let target = UIPreviewTarget(container: view.superview ?? view, center: view.center)
