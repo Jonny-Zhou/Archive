@@ -33,6 +33,11 @@ struct LCSourceAppDetailView: View {
     @EnvironmentObject private var downloadHelper: DownloadHelper
     @EnvironmentObject private var sharedModel: SharedModel
     @AppStorage("dynamicColors") private var dynamicColors = true
+    @ObservedObject private var iconCache = SourceIconCache.shared
+    /// The icon main-hue color once loaded, tagged
+    /// with its URL (see LCSourceAppBanner).
+    @State private var loadedIconColor: Color?
+    @State private var loadedIconColorURL: URL?
 
     private var liveButtonState: LCSourceAppButtonState {
         stateProvider()
@@ -40,9 +45,17 @@ struct LCSourceAppDetailView: View {
 
     /// 与列表行完全同款的按钮颜色（Ann 2026-11-26）：列表用 App 的
     /// 主题色，详情页之前写死 FontColor，同一个按钮两个颜色不协调。
-    /// 主题色现由客户端按 bundle id 定（lcCardColor），两边共用。
+    /// 主题色现取图标主色（Jonny 2026-12-13 与 App 页卡统一，
+    /// 见 LCSourceIconColor），图标未到时以旧的 MD5 卡色兜底，
+    /// 两边共用同一套取色。
     private var primaryColor: Color {
         guard dynamicColors else { return Color("FontColor") }
+        if loadedIconColorURL == app.iconURL, let loadedIconColor {
+            return loadedIconColor
+        }
+        if let cached = LCSourceIconColor.cachedColor(for: app.iconURL) {
+            return Color(cached)
+        }
         return app.lcCardColor
     }
 
@@ -282,6 +295,14 @@ struct LCSourceAppDetailView: View {
                 } header: {
                     Text("lc.sources.detail.versions".loc)
                 }
+            }
+        }
+        // 图标主色随图标一起到（与列表卡同一套取色）：
+        // 按钮先以兜底色显示，图标加载后换成图标色。
+        .task(id: SourceIconView.LoadID(url: app.iconURL, generation: iconCache.retryGeneration)) {
+            if let color = await LCSourceIconColor.color(for: app.iconURL) {
+                loadedIconColor = Color(color)
+                loadedIconColorURL = app.iconURL
             }
         }
         // 复制提醒条和源页同款（Ann 2026-12-12）：源页的

@@ -107,8 +107,35 @@ struct LCSourcesView: View {
     // at 2 columns. Defaults on — the list is the
     // everyday form, native is kept for the occasional
     // look. The old LCSourceListColumns key is no
-    // longer read.
+    // longer read. The default only applies while the
+    // key is absent, though: an earlier build stored
+    // false here, so the page opened in native mode
+    // despite the default (device report 2026-12-13).
+    // init runs the one-time migration below, which
+    // forces the mode on once and then leaves the
+    // user's own toggle alone.
     @AppStorage("LCSourceListMode") private var sourceListMode = true
+
+    init() {
+        Self.migrateListModeDefaultIfNeeded()
+    }
+
+    /// One-time default repair (Jonny 2026-12-13):
+    /// the first run after this build lands turns
+    /// list mode on and stamps the marker; every
+    /// later run — including one where the user has
+    /// since switched list mode off by hand — leaves
+    /// the stored choice untouched. Runs in init,
+    /// before the first body pass reads the
+    /// AppStorage value, so the page never flashes
+    /// the native cards on its way to the list.
+    private static func migrateListModeDefaultIfNeeded() {
+        let defaults = UserDefaults.standard
+        let markerKey = "LCSourceListModeDefaultMigratedV1"
+        guard !defaults.bool(forKey: markerKey) else { return }
+        defaults.set(true, forKey: "LCSourceListMode")
+        defaults.set(true, forKey: markerKey)
+    }
     // The downloads segment can be switched off in
     // Settings (Ann 2026-11-27).
     @AppStorage("LCDownloadsPageEnabled") private var downloadsPageEnabled = true

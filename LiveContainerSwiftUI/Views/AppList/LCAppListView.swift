@@ -280,12 +280,20 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 .modifier(LCEditBackgroundExitModifier(state: editState))
                 // Hide home icons while a pushed page (folder/settings)
                 // is open, so they don't show through its transparent
-                // background offset by the push parallax.
+                // background offset by the push parallax. The fade-out
+                // is quicker than the push so no half-transparent
+                // icons linger mid-transition; the fade-in waits a
+                // beat so the pop has mostly settled before icons
+                // reappear (Jonny 2026-12-13: folder open/close
+                // flashed). Layout animations are also suspended
+                // while covered, so a membership change made inside
+                // a folder doesn't animate the covered home page
+                // underneath the returning transition.
                 .opacity(isNavigationActive ? 0 : 1)
-                .animation(.easeInOut(duration: 0.35), value: isNavigationActive)
-                .animation(searchContext.isTyping ? nil : .easeInOut, value: filteredApps)
-                .animation(searchContext.isTyping ? nil : .easeInOut, value: folderStore.folders)
-                .animation(searchContext.isTyping ? nil : .easeInOut, value: folderStore.membership)
+                .animation(isNavigationActive ? .easeInOut(duration: 0.2) : .easeInOut(duration: 0.3).delay(0.06), value: isNavigationActive)
+                .animation(searchContext.isTyping || isNavigationActive ? nil : .easeInOut, value: filteredApps)
+                .animation(searchContext.isTyping || isNavigationActive ? nil : .easeInOut, value: folderStore.folders)
+                .animation(searchContext.isTyping || isNavigationActive ? nil : .easeInOut, value: folderStore.membership)
 
                 VStack {
                     if LCUtils.appGroupUserDefault.bool(forKey: "LCStrictHiding") {
@@ -367,6 +375,17 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
             }
             .onChange(of: isSearching) { searching in
                 if searching { editState.endEditing() }
+            }
+            // Edit state must never outlive the page: a stale
+            // draggingID would keep scrollDisabled latched on
+            // and the page would stop scrolling (Jonny
+            // 2026-12-13). Leaving the tab, or the page
+            // disappearing for any reason, ends editing.
+            .onChange(of: sharedModel.selectedTab) { tab in
+                if tab != .apps { editState.endEditing() }
+            }
+            .onDisappear {
+                editState.endEditing()
             }
             .onAppear {
                 wireEditHandlers()
@@ -2203,6 +2222,13 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     }
     
     func openNavigationView(view: AnyView) {
+        // End editing before pushing: the folder page shares
+        // this edit state, and ending it later (in the
+        // folder page's onDisappear, mid-pop) rebuilt every
+        // home card — jiggle stopping, catchers lifting —
+        // underneath the return transition, which read as a
+        // flash (Jonny 2026-12-13).
+        editState.endEditing()
         navigateTo = view
         isNavigationActive = true
     }

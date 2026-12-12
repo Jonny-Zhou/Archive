@@ -29,7 +29,20 @@ final class LCAppBannerViewController: UIViewController, UIContextMenuInteractio
     private var pressFeedbackAlpha: CGFloat = 1
 
     /// Jiggle edit mode: taps don't launch, no long-press menu.
-    var editInteractionSuppressed = false
+    ///
+    /// Suppression must reach the UIKit interaction, not
+    /// just the configuration callback: a menu whose
+    /// long-press started before the finger moved (the
+    /// edit-drag entry) has already been configured by the
+    /// time edit mode begins, and checking the flag in
+    /// `configurationForMenuAtLocation` alone let it pop
+    /// up mid-drag (Jonny 2026-12-13). Disabling the
+    /// interaction cancels a menu that is highlighting or
+    /// already presented.
+    var editInteractionSuppressed = false {
+        didSet { contextMenuInteraction?.isEnabled = !editInteractionSuppressed }
+    }
+    private var contextMenuInteraction: UIContextMenuInteraction?
 
     private func updatePressFeedback() {
         let alpha: CGFloat = (touchIsDown || configuration.model.isAppRunning) ? 0.7 : 1
@@ -77,7 +90,10 @@ final class LCAppBannerViewController: UIViewController, UIContextMenuInteractio
 
         preferredContentSize = CGSize(width: 0, height: LCAppBannerRootView.bannerHeight)
         bannerView.runControl.addTarget(self, action: #selector(runButtonTapped), for: .touchUpInside)
-        bannerView.addInteraction(UIContextMenuInteraction(delegate: self))
+        let menuInteraction = UIContextMenuInteraction(delegate: self)
+        menuInteraction.isEnabled = !editInteractionSuppressed
+        contextMenuInteraction = menuInteraction
+        bannerView.addInteraction(menuInteraction)
 
         // No double tap (Ann 2026-11-27: it went, in both
         // the list and the grid — upstream had it open

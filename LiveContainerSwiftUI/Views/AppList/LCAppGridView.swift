@@ -199,9 +199,18 @@ private final class LCGridIconHostView: UIView, UIContextMenuInteractionDelegate
 
     /// Jiggle edit mode (or an active edit drag): taps don't
     /// launch, the badge doesn't close, no long-press menu.
+    /// The menu interaction itself is disabled (not just
+    /// gated in its configuration callback) so a menu whose
+    /// long-press began before the edit drag started is
+    /// cancelled instead of popping up mid-drag (Jonny
+    /// 2026-12-13).
     var interactionSuppressed = false {
-        didSet { badgeButton.isEnabled = !interactionSuppressed }
+        didSet {
+            badgeButton.isEnabled = !interactionSuppressed
+            menuInteraction?.isEnabled = !interactionSuppressed
+        }
     }
+    private var menuInteraction: UIContextMenuInteraction?
 
     private var badgeSize: CGFloat { min(max(iconSize * 0.4, 18), 34) }
     private var overhang: CGFloat { badgeSize * 0.25 }
@@ -254,7 +263,10 @@ private final class LCGridIconHostView: UIView, UIContextMenuInteractionDelegate
         singleTap.delegate = self
         addGestureRecognizer(singleTap)
 
-        addInteraction(UIContextMenuInteraction(delegate: self))
+        let interaction = UIContextMenuInteraction(delegate: self)
+        interaction.isEnabled = !interactionSuppressed
+        menuInteraction = interaction
+        addInteraction(interaction)
     }
 
     @available(*, unavailable)

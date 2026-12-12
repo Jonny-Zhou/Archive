@@ -56,6 +56,17 @@ func lcContrastingTextColor(on fill: Color) -> Color {
     Color(lcContrastingUIColor(on: UIColor(fill)))
 }
 
+/// yyyy-MM-dd for card metadata, shared by the list
+/// card's version · date row and the native card's
+/// date · size line. Main-thread use only (view
+/// rendering), like the per-card formatter it
+/// replaces.
+private let lcSourceDisplayDateFormatter: DateFormatter = {
+    let formatter = DateFormatter()
+    formatter.dateFormat = "yyyy-MM-dd"
+    return formatter
+}()
+
 struct LCSourceAppBanner: View {
     let app: AltStoreSourceApp
     let source: AltStoreSource
@@ -101,12 +112,37 @@ struct LCSourceAppBanner: View {
     @ObservedObject private var store = LCDownloadStore.shared
     @ObservedObject private var iconCache = SourceIconCache.shared
     @State private var showDetail = false
+    /// The icon main-hue color once this card's icon
+    /// has loaded, tagged with the URL it came from
+    /// so a recycled card never wears the previous
+    /// app's tint.
+    @State private var loadedIconColor: Color?
+    @State private var loadedIconColorURL: URL?
+
+    /// The card's tint family (Jonny 2026-12-13
+    /// color unification): the icon's main-hue color,
+    /// extracted with the App page card's recipe (see
+    /// LCSourceIconColor), so source cards and App
+    /// cards tint their glass from the same source.
+    /// Until the icon arrives — or when it fails —
+    /// the old MD5 card color stands in, so the card
+    /// always has a tint and never waits on the
+    /// network. The glass tint reads this even with
+    /// dynamic colors off, matching the App card,
+    /// whose glass tint ignores that toggle too.
+    private var iconTintColor: Color {
+        if loadedIconColorURL == app.iconURL, let loadedIconColor {
+            return loadedIconColor
+        }
+        if let cached = LCSourceIconColor.cachedColor(for: app.iconURL) {
+            return Color(cached)
+        }
+        return app.lcCardColor
+    }
 
     private var primaryColor: Color {
         guard dynamicColors else { return Color("FontColor") }
-        // Ours, not the source file's (Ann 2026-11-26):
-        // MD5-of-bundle-id, see AltStoreSourceApp.lcCardColor.
-        return app.lcCardColor
+        return iconTintColor
     }
 
     /// The kept package for the version this button would
@@ -130,6 +166,7 @@ struct LCSourceAppBanner: View {
             buttonState: buttonState,
             dynamicColors: dynamicColors,
             primaryColor: UIColor(primaryColor),
+            iconColor: UIColor(iconTintColor),
             textColor: UIColor(primaryColor.readableTextColor()),
             phase: phase,
             statusText: phase.map {
@@ -177,62 +214,70 @@ struct LCSourceAppBanner: View {
             }
             .hidden()
         }
+        // Extract the icon tint through the same load
+        // the icon view runs (shared in-flight task,
+        // retry generation included): the color lands
+        // with the icon instead of a beat behind it.
+        .task(id: SourceIconView.LoadID(url: app.iconURL, generation: iconCache.retryGeneration)) {
+            if let color = await LCSourceIconColor.color(for: app.iconURL) {
+                loadedIconColor = Color(color)
+                loadedIconColorURL = app.iconURL
+            }
+        }
     }
 
     // MARK: - List-mode card
 
     /// The 2-column grid card (Jonny 2026-12-13),
-    /// sized to match the App page's 2-column list
-    /// cards exactly: the App banner card is a fixed
-    /// 88pt tall (LCAppBannerRootView.bannerHeight),
-    /// so this card is 88pt too, with the same 22pt
-    /// corner and the same grid spacing outside. The
-    /// first cut of this card stacked icon / name /
-    /// capsule / version / full-width button
-    /// vertically and came out 208pt tall — Jonny
-    /// flagged the mismatch on device. The compact
-    /// layout packs the same pieces into 88pt: a top
-    /// row of 44pt icon beside name-over-capsule
-    /// (the icon gives up 8pt to the App card's 52
-    /// so the button row fits), then a bottom row of
-    /// version text beside the compact install pill.
-    /// The install control is the same
-    /// LCSourceInstallButton the detail page uses, so
-    /// ring / cloud / capsule behavior is unchanged.
+    /// metric-matched to the App page's 2-column
+    /// list card (LCAppBannerRootView): 88pt tall,
+    /// 22pt continuous corner, 52pt icon at 14pt
+    /// leading with a 16pt continuous corner,
+    /// vertically centred exactly where the App
+    /// card's icon sits, 10pt to the text column,
+    /// 14pt trailing — the grid outside already
+    /// matches (12pt spacing, 16pt page padding).
+    /// The first compact cut shrank the icon to 44
+    /// to fit a full-width button row under it, and
+    /// Jonny flagged the smaller icon on device; the
+    /// button now lives in the text column instead.
+    /// The column stacks name / source capsule /
+    /// version · date / install pill: the capsule
+    /// and the pill are each too wide to share the
+    /// ~89pt column with anything else, so each
+    /// gets its own row. Fixed heights throughout
+    /// (name 17 + 2 + capsule 16 + 1 + version 15 +
+    /// 2 + pill 28 = 81 ≤ 88), and the 88 frame
+    /// centres the stack — the lazy grid still
+    /// computes row offsets arithmetically instead
+    /// of measuring cards, which is what keeps a
+    /// 23k-card mode swap fast. The install control
+    /// is the same LCSourceInstallButton the detail
+    /// page uses, so ring / cloud / capsule behavior
+    /// is unchanged.
     private var listCard: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .center, spacing: 10) {
-                SourceIconView(url: app.iconURL)
-                    .frame(width: 44, height: 44)
-                    .clipShape(RoundedRectangle(cornerRadius: 13))
-                VStack(alignment: .leading, spacing: 3) {
-                    nameText
-                        .lineLimit(1)
-                    sourceCapsule
+        HStack(alignment: .center, spacing: 10) {
+            SourceIconView(url: app.iconURL)
+                .frame(width: 52, height: 52)
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            VStack(alignment: .leading, spacing: 0) {
+                nameText
+                sourceCapsule
+                    .padding(.top, 2)
+                versionDateRow
+                    .padding(.top, 1)
+                HStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    LCSourceInstallButton(app: app, buttonState: buttonState, tint: primaryColor, compact: true, action: action)
                 }
-                Spacer(minLength: 0)
-            }
-            HStack(alignment: .center, spacing: 6) {
-                versionText
-                Spacer(minLength: 0)
-                LCSourceInstallButton(app: app, buttonState: buttonState, tint: primaryColor, compact: true, action: action)
+                .padding(.top, 2)
             }
         }
-        // Fixed height (Jonny 2026-12-13 perf pass):
-        // every element above is fixed-size (44 top
-        // row, 28 button row, 4 spacing, 12 vertical
-        // padding = 88), so the card's height is a
-        // constant — stating it lets the lazy grid
-        // compute row offsets arithmetically instead
-        // of measuring cards to learn their heights,
-        // which is what made a 23k-card grid swap
-        // take seconds.
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .padding(.horizontal, 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .frame(height: 88)
         .background { listCardBackground }
-        .contentShape(RoundedRectangle(cornerRadius: 22))
+        .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         .onTapGesture { showDetail = true }
         .contextMenu { listCardMenuItems }
     }
@@ -264,15 +309,68 @@ struct LCSourceAppBanner: View {
             .foregroundStyle(textColor)
             .lineLimit(1)
             .padding(.horizontal, 7)
-            .padding(.vertical, 2.5)
+            .padding(.vertical, 2)
             .background(Capsule().fill(fill))
             .overlay(Capsule().stroke(textColor.opacity(0.25), lineWidth: 0.5))
     }
 
+    /// The App card's name metrics (14 semibold,
+    /// shrink-to-fit floor 0.75): the text column
+    /// here is the same width as the App card's, so
+    /// names truncate and shrink identically.
     private var nameText: some View {
         Text(app.name)
             .font(.system(size: 14, weight: .semibold))
             .foregroundStyle(.primary)
+            .lineLimit(1)
+            .minimumScaleFactor(0.75)
+    }
+
+    /// Version and update date on one baseline row:
+    /// the version at the App card's 12 semibold,
+    /// the date a step below it at 10.
+    @ViewBuilder
+    private var versionDateRow: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            versionText
+            if let dateText = updateDateText {
+                if versionLineText != nil {
+                    Text("·")
+                        .font(.system(size: 10))
+                        .foregroundStyle(dateTextColor)
+                }
+                Text(dateText)
+                    .font(.system(size: 10))
+                    .foregroundStyle(dateTextColor)
+                    .lineLimit(1)
+            }
+        }
+    }
+
+    /// The latest version's release date (Jonny
+    /// 2026-12-13), yyyy-MM-dd like the native
+    /// card's date line. Shown beside a plain
+    /// version line only: while a job is in the
+    /// pipeline the status text owns the row, and
+    /// the installed→latest arrow form is long
+    /// enough to push the date out of the 2-column
+    /// card (the detail page and native card still
+    /// show it). No date in the source, no text.
+    /// displayReleaseDate already covers the
+    /// string-dated compat sources (91 among them)
+    /// through the loader's parsing.
+    private var updateDateText: String? {
+        guard downloadHelper.sourceInstallStates[app.bundleIdentifier] == nil else { return nil }
+        if let installedVersion, let latest = app.latestVersion,
+           lcIsVersion(latest.version, newerThan: installedVersion) {
+            return nil
+        }
+        guard let date = app.displayReleaseDate else { return nil }
+        return lcSourceDisplayDateFormatter.string(from: date)
+    }
+
+    private var dateTextColor: Color {
+        Color.primary.opacity(0.7)
     }
 
     /// The version under the name: the install status
@@ -316,16 +414,20 @@ struct LCSourceAppBanner: View {
     }
 
     /// Icon-tinted Liquid Glass, the App page list
-    /// cards' treatment; below iOS 26 (or with glass
-    /// switched off) the banner card's half-alpha tint
-    /// fill stands in.
+    /// cards' treatment: regular glass, 0.18 tint
+    /// of the icon main-hue color (the tint ignores
+    /// the dynamic-colors toggle, as the App card's
+    /// does). Below iOS 26 (or with glass switched
+    /// off) the App card's fallback stands in:
+    /// half-alpha tint, or the flat banner color
+    /// with dynamic colors off.
     @ViewBuilder
     private var listCardBackground: some View {
         if #available(iOS 26.0, *), SharedModel.isLiquidGlassEnabled {
             Color.clear
-                .glassEffect(.regular.tint(primaryColor.opacity(0.18)), in: RoundedRectangle(cornerRadius: 22))
+                .glassEffect(.regular.tint(iconTintColor.opacity(0.18)), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
         } else {
-            RoundedRectangle(cornerRadius: 22)
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
                 .fill(dynamicColors ? primaryColor.opacity(0.5) : Color("AppBannerBG"))
         }
     }
@@ -415,8 +517,13 @@ struct LCSourceBannerConfiguration {
     let source: AltStoreSource
     let buttonState: LCSourceAppButtonState
     let dynamicColors: Bool
-    let primaryColor: UIColor
-    let textColor: UIColor
+    var primaryColor: UIColor
+    /// The icon main-hue tint (MD5 fallback until
+    /// the icon lands): the glass wears this even
+    /// with dynamic colors off, matching the App
+    /// card, whose glass tint ignores that toggle.
+    var iconColor: UIColor
+    var textColor: UIColor
     let phase: LCSourceInstallPhase?
     let statusText: String?
     let downloadProgress: Float
@@ -431,6 +538,23 @@ struct LCSourceBannerConfiguration {
     let ignoreAction: (() -> Void)?
     let unignoreAction: (() -> Void)?
     let onTap: () -> Void
+
+    /// The same configuration wearing a freshly
+    /// extracted icon color: the glass tint always
+    /// follows the icon, and with dynamic colors on
+    /// the primary (fills, button, derived text)
+    /// follows too — text color re-derived so the
+    /// status and subtitle lines stay readable on
+    /// the new tint.
+    func withIconColor(_ color: UIColor) -> LCSourceBannerConfiguration {
+        var copy = self
+        copy.iconColor = color
+        if dynamicColors {
+            copy.primaryColor = color
+            copy.textColor = UIColor(Color(color).readableTextColor())
+        }
+        return copy
+    }
 }
 
 final class LCSourceBannerViewController: UIViewController, UIContextMenuInteractionDelegate, UIGestureRecognizerDelegate {
@@ -441,6 +565,23 @@ final class LCSourceBannerViewController: UIViewController, UIContextMenuInterac
     private var iconTask: Task<Void, Never>?
     private var loadedIconURL: URL?
     private var loadedIconGeneration = -1
+    /// The icon main-hue color extracted from the
+    /// icon this controller loaded itself, tagged
+    /// with its URL. The SwiftUI side extracts too
+    /// (same cache), but the card must not depend on
+    /// a SwiftUI render landing after the icon does.
+    private var extractedIconColor: UIColor?
+    private var extractedIconColorURL: URL?
+
+    /// The configuration the card actually wears:
+    /// the SwiftUI-supplied one, re-tinted with the
+    /// extracted icon color when this controller has
+    /// one for the current icon.
+    private var effectiveConfiguration: LCSourceBannerConfiguration {
+        guard extractedIconColorURL == configuration.app.iconURL,
+              let extractedIconColor else { return configuration }
+        return configuration.withIconColor(extractedIconColor)
+    }
 
     init(configuration: LCSourceBannerConfiguration) {
         self.configuration = configuration
@@ -493,7 +634,15 @@ final class LCSourceBannerViewController: UIViewController, UIContextMenuInterac
 
     private func refreshView() {
         preferredContentSize = CGSize(width: 0, height: LCSourceBannerRootView.bannerHeight(app: configuration.app))
-        bannerView.update(configuration: configuration, copied: copied)
+        // Pick up a tint another card already
+        // extracted for this icon (same app listed
+        // by two sources) instead of waiting for
+        // this card's own load to finish.
+        if extractedIconColorURL != configuration.app.iconURL {
+            extractedIconColor = LCSourceIconColor.cachedColor(for: configuration.app.iconURL)
+            extractedIconColorURL = configuration.app.iconURL
+        }
+        bannerView.update(configuration: effectiveConfiguration, copied: copied)
         loadIconIfNeeded()
     }
 
@@ -518,6 +667,14 @@ final class LCSourceBannerViewController: UIViewController, UIContextMenuInterac
             guard !Task.isCancelled, let self, self.loadedIconURL == url else { return }
             await MainActor.run {
                 self.bannerView.iconImageView.image = image ?? UIImage(named: "DefaultIcon")
+                // The tint lands with the icon: extract
+                // from the image just set and re-wear
+                // the card in its color.
+                if let image, let color = LCSourceIconColor.extract(from: image, for: url) {
+                    self.extractedIconColor = color
+                    self.extractedIconColorURL = url
+                    self.bannerView.update(configuration: self.effectiveConfiguration, copied: self.copied)
+                }
             }
         }
     }
@@ -542,12 +699,12 @@ final class LCSourceBannerViewController: UIViewController, UIContextMenuInterac
     @objc private func copyButtonTapped() {
         configuration.copyAction()
         copied = true
-        bannerView.update(configuration: configuration, copied: copied)
+        bannerView.update(configuration: effectiveConfiguration, copied: copied)
         copiedResetWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
             self.copied = false
-            self.bannerView.update(configuration: self.configuration, copied: false)
+            self.bannerView.update(configuration: self.effectiveConfiguration, copied: false)
         }
         copiedResetWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: work)
@@ -645,7 +802,7 @@ final class LCSourceBannerViewController: UIViewController, UIContextMenuInterac
         // background, same as the app-list card, so
         // the install capsule stays visible
         // (Ann 2026-12-12).
-        let cardColor = (bannerView.visualBackgroundView.backgroundColor ?? .systemBackground)
+        let cardColor = bannerView.snapshotBackgroundColor
             .lcCompositedOverSystemBackground(traitCollection: traitCollection)
         parameters.backgroundColor = cardColor
         parameters.visiblePath = UIBezierPath(roundedRect: CGRect(x: 0, y: 0, width: bannerView.bounds.width + 10, height: bannerView.bounds.height), cornerRadius: 22)
@@ -682,6 +839,15 @@ final class LCSourceBannerViewController: UIViewController, UIContextMenuInterac
 /// buttons live in the same layer.
 final class LCSourceBannerRootView: UIView {
     let visualBackgroundView = UIView()
+    let glassBackgroundView = UIVisualEffectView(effect: nil)
+    private var lastGlassTint: UIColor?
+    /// The card's on-screen background color for the
+    /// long-press snapshot: the glass tint at 0.18
+    /// while glass is up (the visual background is
+    /// clear then), otherwise the flat fill. The
+    /// preview composites it over the system
+    /// background, as before.
+    private(set) var snapshotBackgroundColor: UIColor = .systemBackground
     let iconImageView = UIImageView()
     let copyButton = UIButton(type: .system)
     let installControl = LCSourceInstallControl()
@@ -754,7 +920,7 @@ final class LCSourceBannerRootView: UIView {
     private static func dateSizeText(app: AltStoreSourceApp) -> String {
         var parts: [String] = []
         if let date = app.displayReleaseDate {
-            parts.append(metadataDateFormatter.string(from: date))
+            parts.append(lcSourceDisplayDateFormatter.string(from: date))
         }
         if let size = app.displaySize, size > 0 {
             parts.append(ByteCountFormatter.string(fromByteCount: size, countStyle: .file))
@@ -767,17 +933,24 @@ final class LCSourceBannerRootView: UIView {
         return parts.joined(separator: " · ")
     }
 
-    private static let metadataDateFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd"
-        return formatter
-    }()
-
     private func initialize() {
         visualBackgroundView.layer.cornerRadius = 22
+        visualBackgroundView.layer.cornerCurve = .continuous
         visualBackgroundView.layer.masksToBounds = true
         visualBackgroundView.isUserInteractionEnabled = false
         addSubview(visualBackgroundView)
+
+        // The App page card's glass layer (Jonny
+        // 2026-12-13): the native card wore a flat
+        // half-alpha fill while App cards wore
+        // tinted glass, so the two card families
+        // never matched. Same construction as
+        // LCAppBannerRootView.
+        glassBackgroundView.layer.cornerRadius = 22
+        glassBackgroundView.layer.cornerCurve = .continuous
+        glassBackgroundView.clipsToBounds = true
+        glassBackgroundView.isUserInteractionEnabled = false
+        addSubview(glassBackgroundView)
 
         iconImageView.contentMode = .scaleAspectFill
         iconImageView.layer.cornerRadius = 56 * 0.2
@@ -832,7 +1005,7 @@ final class LCSourceBannerRootView: UIView {
         columnView.addSubview(versionLabel)
         addSubview(columnView)
 
-        for subview in [visualBackgroundView, iconImageView, textStack, copyButton, columnView, installControl, versionLabel] {
+        for subview in [visualBackgroundView, glassBackgroundView, iconImageView, textStack, copyButton, columnView, installControl, versionLabel] {
             subview.translatesAutoresizingMaskIntoConstraints = false
         }
 
@@ -848,6 +1021,11 @@ final class LCSourceBannerRootView: UIView {
             visualBackgroundView.trailingAnchor.constraint(equalTo: trailingAnchor),
             visualBackgroundView.topAnchor.constraint(equalTo: topAnchor),
             visualBackgroundView.bottomAnchor.constraint(equalTo: bottomAnchor),
+
+            glassBackgroundView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            glassBackgroundView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            glassBackgroundView.topAnchor.constraint(equalTo: topAnchor),
+            glassBackgroundView.bottomAnchor.constraint(equalTo: bottomAnchor),
 
             iconImageView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
             iconImageView.centerYAnchor.constraint(equalTo: centerYAnchor),
@@ -891,9 +1069,31 @@ final class LCSourceBannerRootView: UIView {
         opaqueBackgroundColor = configuration.dynamicColors
             ? configuration.primaryColor
             : (UIColor(named: "AppBannerBG") ?? .secondarySystemBackground)
-        visualBackgroundView.backgroundColor = configuration.dynamicColors
-            ? configuration.primaryColor.withAlphaComponent(0.5)
-            : opaqueBackgroundColor
+        if #available(iOS 26.0, *), SharedModel.isLiquidGlassEnabled {
+            // Icon-tinted Liquid Glass, the App page
+            // card's treatment (Jonny 2026-12-13):
+            // regular glass, 0.18 tint of the icon
+            // main-hue color. The effect is rebuilt
+            // only when the tint changes — update()
+            // runs on every SwiftUI render, and the
+            // App card learned the rebuild-every-time
+            // stutter the hard way.
+            if lastGlassTint != configuration.iconColor {
+                lastGlassTint = configuration.iconColor
+                let glass = UIGlassEffect(style: .regular)
+                glass.tintColor = configuration.iconColor.withAlphaComponent(0.18)
+                glassBackgroundView.effect = glass
+            }
+            visualBackgroundView.backgroundColor = .clear
+            snapshotBackgroundColor = configuration.iconColor.withAlphaComponent(0.18)
+        } else {
+            glassBackgroundView.effect = nil
+            lastGlassTint = nil
+            visualBackgroundView.backgroundColor = configuration.dynamicColors
+                ? configuration.primaryColor.withAlphaComponent(0.5)
+                : opaqueBackgroundColor
+            snapshotBackgroundColor = visualBackgroundView.backgroundColor ?? .systemBackground
+        }
 
         nameLabel.text = app.name
         betaBadge.text = "lc.sources.badge.beta".loc.uppercased()

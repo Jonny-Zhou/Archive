@@ -205,6 +205,99 @@ final class SourceIconCache: ObservableObject {
     }
 }
 
+/// Icon main-hue colors for source cards (Jonny
+/// 2026-12-13 color unification): the App page card
+/// tints its glass from the app icon's average hue
+/// (LCAppBannerRootView.extractMainHueColor), while
+/// source cards used an MD5-of-bundle-id color —
+/// same glass, same 0.18 tint, visibly different
+/// families on device (App cards read blue-tinted,
+/// source cards did not). Source cards now run the
+/// App card's exact recipe on the source icon: 1x1
+/// average, HSB with brightness floored at 0.3,
+/// near-black icons to systemRed. Extracted colors
+/// are cached per icon URL for the process; until
+/// an icon loads (or when it fails) callers fall
+/// back to the old MD5 card color, so a card never
+/// waits on the network to pick a tint.
+enum LCSourceIconColor {
+    private static var cache: [String: UIColor] = [:]
+    private static let lock = NSLock()
+
+    /// Synchronous cache read for view bodies: a card
+    /// scrolling back on screen gets its tint in the
+    /// same pass, no flash through the fallback.
+    static func cachedColor(for url: URL?) -> UIColor? {
+        guard let url else { return nil }
+        lock.lock()
+        defer { lock.unlock() }
+        return cache[url.absoluteString]
+    }
+
+    /// Loads the icon through the shared cache and
+    /// extracts (or returns the cached) main-hue
+    /// color. Nil when the icon cannot be loaded or
+    /// carries no pixels — failures are not cached,
+    /// so the cache's retry generation gets another
+    /// chance.
+    static func color(for url: URL?) async -> UIColor? {
+        guard let url else { return nil }
+        if let cached = cachedColor(for: url) { return cached }
+        guard let image = await SourceIconCache.shared.image(for: url, maxPixelSize: 192) else {
+            return nil
+        }
+        return extract(from: image, for: url)
+    }
+
+    /// Extraction from an already-loaded icon (the
+    /// UIKit banner card loads its icon itself and
+    /// hands the image over). Same recipe as the App
+    /// card's extractMainHueColor.
+    @discardableResult
+    static func extract(from image: UIImage, for url: URL?) -> UIColor? {
+        if let cached = cachedColor(for: url) { return cached }
+        guard let color = mainHueColor(of: image) else { return nil }
+        if let url {
+            lock.lock()
+            cache[url.absoluteString] = color
+            lock.unlock()
+        }
+        return color
+    }
+
+    private static func mainHueColor(of icon: UIImage) -> UIColor? {
+        guard let cgImage = icon.cgImage else { return nil }
+        var pixelData = [UInt8](repeating: 0, count: 4)
+        guard let context = CGContext(
+            data: &pixelData,
+            width: 1,
+            height: 1,
+            bitsPerComponent: 8,
+            bytesPerRow: 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            return nil
+        }
+        context.draw(cgImage, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        let averageColor = UIColor(
+            red: CGFloat(pixelData[0]) / 255,
+            green: CGFloat(pixelData[1]) / 255,
+            blue: CGFloat(pixelData[2]) / 255,
+            alpha: 1
+        )
+        var hue: CGFloat = 0
+        var saturation: CGFloat = 0
+        var brightness: CGFloat = 0
+        var alpha: CGFloat = 0
+        averageColor.getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: &alpha)
+        if brightness < 0.1 && saturation < 0.1 {
+            return .systemRed
+        }
+        return UIColor(hue: hue, saturation: saturation, brightness: max(brightness, 0.3), alpha: 1)
+    }
+}
+
 struct SourceIconView: View {
     let url: URL?
     @State private var image: UIImage?

@@ -242,15 +242,38 @@ extension LCFolderStore {
 
 /// Liquid Glass folder backdrop, falling back to the old flat
 /// secondary background where glass is unavailable.
+///
+/// Same recipe as the app cards (Jonny 2026-12-13): regular
+/// glass tinted with an icon's main colour at 0.18 — for a
+/// folder, its first preview app's colour, extracted with
+/// the banner's own extractor so the two can't drift apart.
+/// An empty folder (no preview app) stays untinted, and the
+/// non-glass fallback mirrors the banner's tinted fill.
 @ViewBuilder
-func folderGlassBackground(cornerRadius: CGFloat) -> some View {
+func folderGlassBackground(cornerRadius: CGFloat, tint: Color? = nil) -> some View {
     if #available(iOS 26.0, *), SharedModel.isLiquidGlassEnabled {
-        Color.clear
-            .glassEffect(.regular, in: RoundedRectangle(cornerRadius: cornerRadius))
+        if let tint {
+            Color.clear
+                .glassEffect(.regular.tint(tint.opacity(0.18)), in: RoundedRectangle(cornerRadius: cornerRadius))
+        } else {
+            Color.clear
+                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: cornerRadius))
+        }
+    } else if let tint {
+        RoundedRectangle(cornerRadius: cornerRadius)
+            .fill(tint.opacity(0.5))
     } else {
         RoundedRectangle(cornerRadius: cornerRadius)
             .fill(Color(.secondarySystemBackground))
     }
+}
+
+/// Tint colour for a folder card: the first preview app's
+/// main icon colour, via the banner's extractor.
+func folderTintColor(previewApps: [LCAppModel], darkModeIcon: Bool) -> Color? {
+    guard let first = previewApps.first else { return nil }
+    let icon = first.displayIcon(darkModeIcon: darkModeIcon)
+    return Color(LCAppBannerRootView.extractMainHueColor(appInfo: first.appInfo, icon: icon, darkModeIcon: darkModeIcon))
 }
 
 /// Mini 2x2 preview of the folder's first apps inside a rounded
@@ -265,7 +288,8 @@ struct LCFolderIconView: View {
         let spacing = size * 0.06
         let mini = (size - padding * 2 - spacing) / 2
         ZStack {
-            folderGlassBackground(cornerRadius: size * 0.2667)
+            folderGlassBackground(cornerRadius: size * 0.2667,
+                                  tint: folderTintColor(previewApps: previewApps, darkModeIcon: darkModeIcon))
             if previewApps.isEmpty {
                 Image(systemName: "folder.fill")
                     .font(.system(size: size * 0.42))
@@ -351,7 +375,10 @@ struct LCFolderBannerRow: View {
         .padding(.horizontal, compact ? 10 : 14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .frame(height: 88)
-        .background { folderGlassBackground(cornerRadius: 22) }
+        .background {
+            folderGlassBackground(cornerRadius: 22,
+                                  tint: folderTintColor(previewApps: previewApps, darkModeIcon: darkModeIcon))
+        }
         .contentShape(Rectangle())
     }
 }

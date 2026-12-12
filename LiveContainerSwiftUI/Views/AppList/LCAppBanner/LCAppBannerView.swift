@@ -229,7 +229,10 @@ final class LCAppBannerRootView: UIView {
         iconImageView.alpha = alpha
     }
 
-    private static func extractMainHueColor(appInfo: LCAppInfo, icon: UIImage, darkModeIcon: Bool) -> UIColor {
+    /// Internal (not private) so folder cards tint their
+    /// glass with the same extracted colour as app cards
+    /// (Jonny 2026-12-13: one glass+tint recipe everywhere).
+    static func extractMainHueColor(appInfo: LCAppInfo, icon: UIImage, darkModeIcon: Bool) -> UIColor {
         if darkModeIcon, let cachedColor = appInfo.cachedColorDark {
             return cachedColor
         }
