@@ -77,7 +77,7 @@ final class LCAppBannerRootView: UIView {
         configureLabel(nameLabel, font: .systemFont(ofSize: 14, weight: .semibold))
         nameLabel.adjustsFontSizeToFitWidth = true
         nameLabel.minimumScaleFactor = 0.75
-        configureLabel(versionLabel, font: .systemFont(ofSize: 12))
+        configureLabel(versionLabel, font: .systemFont(ofSize: 12, weight: .semibold))
         configureLabel(remarkLabel, font: .systemFont(ofSize: 10))
         configureLabel(containerLabel, font: .systemFont(ofSize: 8))
 
@@ -164,7 +164,12 @@ final class LCAppBannerRootView: UIView {
         nameLabel.text = model.displayName
         nameLabel.textColor = .label
         versionLabel.text = model.version
-        versionLabel.textColor = textColor
+        // Darkened (Jonny 2026-12-13): the accent-shifted
+        // readable color washed out over glass and
+        // wallpaper. 85% label color keeps the version
+        // clearly legible in both modes while staying
+        // a step below the name.
+        versionLabel.textColor = UIColor.label.withAlphaComponent(0.85)
         remarkLabel.text = model.uiRemark
         remarkLabel.textColor = textColor.withAlphaComponent(0.8)
         remarkLabel.isHidden = true
