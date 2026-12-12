@@ -60,6 +60,12 @@ final class LCAppBannerRootView: UIView {
         visualBackgroundView.isUserInteractionEnabled = false
         glassBackgroundView.translatesAutoresizingMaskIntoConstraints = false
         glassBackgroundView.isUserInteractionEnabled = false
+        glassBackgroundView.layer.cornerRadius = 22
+        glassBackgroundView.layer.cornerCurve = .continuous
+        glassBackgroundView.clipsToBounds = true
+        visualBackgroundView.layer.cornerRadius = 22
+        visualBackgroundView.layer.cornerCurve = .continuous
+        visualBackgroundView.clipsToBounds = true
 
         iconImageView.translatesAutoresizingMaskIntoConstraints = false
         iconImageView.contentMode = .scaleAspectFit
@@ -149,7 +155,7 @@ final class LCAppBannerRootView: UIView {
         darkModeIcon: Bool,
         traitCollection: UITraitCollection
     ) {
-        let icon = appInfo.iconIsDarkIcon(darkModeIcon) ?? UIImage()
+        let icon = model.displayIcon(darkModeIcon: darkModeIcon)
         let mainColor = Self.extractMainHueColor(appInfo: appInfo, icon: icon, darkModeIcon: darkModeIcon)
         let accentColor = dynamicColors ? mainColor : (UIColor(named: "FontColor") ?? .systemBlue)
         let textColor = Self.readableTextColor(for: accentColor, traitCollection: traitCollection)
