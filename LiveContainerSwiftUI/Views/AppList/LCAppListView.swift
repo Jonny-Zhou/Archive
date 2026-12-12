@@ -296,9 +296,13 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 // underneath the returning transition.
                 .opacity(isNavigationActive ? 0 : 1)
                 .animation(isNavigationActive ? .easeInOut(duration: 0.2) : .easeInOut(duration: 0.3).delay(0.06), value: isNavigationActive)
-                .animation(searchContext.isTyping || isNavigationActive ? nil : .easeInOut, value: filteredApps)
-                .animation(searchContext.isTyping || isNavigationActive ? nil : .easeInOut, value: folderStore.folders)
-                .animation(searchContext.isTyping || isNavigationActive ? nil : .easeInOut, value: folderStore.membership)
+                // Suspended while a drag is live too
+                // (#58): these container animations
+                // stacked easeInOut re-layout on top of
+                // the drag's own motion.
+                .animation(searchContext.isTyping || isNavigationActive || dragController.isDragActive ? nil : .easeInOut, value: filteredApps)
+                .animation(searchContext.isTyping || isNavigationActive || dragController.isDragActive ? nil : .easeInOut, value: folderStore.folders)
+                .animation(searchContext.isTyping || isNavigationActive || dragController.isDragActive ? nil : .easeInOut, value: folderStore.membership)
 
                 VStack {
                     if LCUtils.appGroupUserDefault.bool(forKey: "LCStrictHiding") {
@@ -824,27 +828,15 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         Array(repeating: GridItem(.flexible(), spacing: 12), count: effectiveListColumns)
     }
 
-    /// The apps in render order for one collection:
-    /// the drag preview order while a drag is live
-    /// in it, the real order otherwise. Apps with
-    /// no drag id (no bundle id/path) keep their
-    /// place at the end during a drag.
+    /// The apps in render order for one collection.
+    /// Always the real order (Jonny 2026-12-13,
+    /// #58): during a drag the layout stays frozen
+    /// and cards move by offset alone (see
+    /// LCDragController.offset), so reordering the
+    /// ForEach mid-drag — which sent cards swinging
+    /// around their neighbours — no longer happens.
     func dragOrderedApps(_ apps: [LCAppModel], scope: String, key: String) -> [LCAppModel] {
-        let ids = apps.compactMap { sharedAppSortManager.getUniqueIdentifier(for: $0) }
-        let order = dragController.displayOrder(scope: scope, key: key, fallback: ids)
-        guard order != ids else { return apps }
-        var byID: [String: LCAppModel] = [:]
-        for app in apps {
-            if let id = sharedAppSortManager.getUniqueIdentifier(for: app) {
-                byID[id] = app
-            }
-        }
-        let ordered = order.compactMap { byID[$0] }
-        let placed = Set(order)
-        return ordered + apps.filter {
-            guard let id = sharedAppSortManager.getUniqueIdentifier(for: $0) else { return true }
-            return !placed.contains(id)
-        }
+        apps
     }
 
     /// Dropping an app on a folder assigns it —
@@ -917,22 +909,20 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                             collectionProvider: { appDragCollection(scope: scope, key: key, apps: apps) }
                         ))
                 }
-                .transition(.scale)
+                // Opacity, never scale (#58): a scale
+                // transition on the collection made
+                // cells grow/shrink during reorder
+                // diffs, part of the "spinning" read.
+                .transition(.opacity)
             }
         }
     }
 
-    /// Folders in render order (drag preview while
-    /// a folder drag is live).
+    /// Folders in render order — always the real
+    /// order; a live folder drag moves cards by
+    /// offset only (#58, see dragOrderedApps).
     var dragOrderedFolders: [LCFolder] {
-        let ids = folderStore.folders.map { "folder:\($0.id.uuidString)" }
-        let order = dragController.displayOrder(scope: "main", key: "folders", fallback: ids)
-        guard order != ids else { return folderStore.folders }
-        var byID: [String: LCFolder] = [:]
-        for folder in folderStore.folders {
-            byID["folder:\(folder.id.uuidString)"] = folder
-        }
-        return order.compactMap { byID[$0] }
+        folderStore.folders
     }
 
     func folderDragCollection() -> LCDragCollectionInfo {

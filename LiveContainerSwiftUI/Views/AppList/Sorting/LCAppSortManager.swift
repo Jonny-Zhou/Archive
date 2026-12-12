@@ -192,6 +192,12 @@ class LCAppSortManager: ObservableObject {
     /// (restored Jonny 2026-12-13, #57), but no
     /// page ever pops.
     func commitDragOrder(draggedId: String, collectionIds: [String], previewIndex: Int) {
+        // Crash hardening (#58): never write an
+        // order for an empty id, and clamp the
+        // preview index into the neighbours range
+        // before any indexing below.
+        guard !draggedId.isEmpty else { return }
+        let previewIndex = min(max(previewIndex, 0), max(collectionIds.count - 1, 0))
         var order = customSortOrder
         // Seed from the current display order when
         // the stored order does not know the dragged
@@ -214,14 +220,25 @@ class LCAppSortManager: ObservableObject {
         } else {
             order.append(draggedId)
         }
+        // Dedupe before writing (#58): a duplicated
+        // id in the stored order would surface as
+        // duplicate ForEach identities downstream.
+        var dedupeSeen = Set<String>()
+        order = order.filter { dedupeSeen.insert($0).inserted }
         // Land it beyond argument (Jonny
         // 2026-12-13, #57: the drop snapped back
         // under 安装时间）: switch to custom first
         // so the order sink re-sorts too, write
         // the order, then recompute both lists
         // synchronously — no path leaves the old
-        // sort's arrangement on screen.
-        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+        // sort's arrangement on screen. Animations
+        // stay disabled (#58): the cards already
+        // sit on their target slots by offset, so
+        // the re-layout must be invisible, not a
+        // second spring on top of the first.
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
             if appSortType != .custom { appSortType = .custom }
             customSortOrder = order
             sortedApps = getSortedApps(DataManager.shared.model.apps, sortType: .custom, customSortOrder: order)

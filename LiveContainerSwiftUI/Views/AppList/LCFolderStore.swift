@@ -85,7 +85,13 @@ final class LCFolderStore: ObservableObject {
         guard let from = folders.firstIndex(where: { $0.id == id }) else { return }
         let target = min(max(index, 0), folders.count - 1)
         guard target != from else { return }
-        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+        // Animations disabled (#58): the dragged
+        // folder already sits on its target slot
+        // by offset; the re-layout lands invisibly
+        // instead of springing a second time.
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
             let folder = folders.remove(at: from)
             folders.insert(folder, at: target)
         }

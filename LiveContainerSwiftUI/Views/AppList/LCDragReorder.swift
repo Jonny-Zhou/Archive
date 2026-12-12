@@ -21,20 +21,33 @@
 //    so the grab point stays under the finger (no
 //    jump on pickup), scaled 1.04 with a shadow,
 //    z-lifted, its offset animation disabled so it
-//    tracks the finger exactly. Its slot in the
-//    layout is vacated by the preview order below.
-//  - Yielding: the collection renders a preview
-//    order while dragging. The dragged card's
+//    tracks the finger exactly.
+//  - Yielding is translation only (Jonny
+//    2026-12-13, #58): the layout order never
+//    changes mid-drag. A preview order tracks
+//    where each card belongs, and every yielding
+//    card is offset from its own slot to its
+//    preview slot along a straight line with a
+//    critically damped spring — no re-layout
+//    interpolation, no overshoot, no rotation or
+//    scaling. (The #57/#58 build reordered the
+//    ForEach itself; cards wrapping around row
+//    ends travelled diagonally across their
+//    neighbours with spring overshoot and read
+//    as spinning in circles.) The dragged card's
 //    centre must pass a target slot's centre by
 //    8pt (projected along the move direction) to
 //    swap; reversing a swap needs 20pt and a
 //    0.12s cooldown (#53's hysteresis, kept), and
 //    a long throw jumps straight to the farthest
 //    slot passed. Slot geometry is captured at
-//    drag start — the grids' cells are uniform, so
-//    slot rects by index stay true while items
-//    move between them, and the swap math never
-//    chases its own animation.
+//    drag start — the layout is frozen during the
+//    drag, so slot rects by index stay true, and
+//    the swap math never chases its own
+//    animation. On drop the real order is
+//    committed with animations disabled: the
+//    cards already sit on their target slots, so
+//    the re-layout is invisible.
 //  - Folders: hovering a folder card highlights
 //    it (exit needs leaving a 14pt-expanded
 //    frame, so the highlight doesn't flicker on
@@ -111,9 +124,15 @@ final class LCDragController: ObservableObject {
     @Published private(set) var hasMoved = false
     @Published private(set) var highlightedFolderID: UUID?
 
+    /// The one animation yielding cards ever run:
+    /// a critically damped spring — pure
+    /// translation, settles without overshoot.
+    static let yieldAnimation = Animation.spring(response: 0.32, dampingFraction: 1.0)
+
     private var framesByScope: [String: [String: CGRect]] = [:]
     private var collection: LCDragCollectionInfo?
     private var originalOrder: [String] = []
+    private var originalIndexByID: [String: Int] = [:]
     private var slotRects: [CGRect?] = []
     private var folderSlots: [(id: UUID, rect: CGRect)] = []
     private var grabDelta: CGPoint?
@@ -152,28 +171,42 @@ final class LCDragController: ObservableObject {
         draggingID == id && hasMoved
     }
 
-    /// The order a collection should render: the
-    /// preview order while a drag is live in it,
-    /// its real order otherwise.
-    func displayOrder(scope: String, key: String, fallback: [String]) -> [String] {
-        guard activeScope == scope, activeKey == key, !previewOrder.isEmpty else {
-            return fallback
-        }
-        return previewOrder
+    /// A card's slot in the preview order, nil
+    /// when no drag is live in its collection.
+    /// Drives the yielding animation: the offset
+    /// below animates exactly when this changes.
+    func previewIndex(for id: String) -> Int? {
+        guard draggingID != nil else { return nil }
+        return previewOrder.firstIndex(of: id)
     }
 
-    /// The dragged card's offset from its current
-    /// preview slot: slot centre to dragged centre.
-    /// Zero for every other card.
+    /// Pure-translation offsets (Jonny 2026-12-13,
+    /// #58): the layout order is frozen during a
+    /// drag, so every card moves by offset alone.
+    /// The dragged card rides the finger from its
+    /// home slot; a yielding card slides in a
+    /// straight line from its home slot to its
+    /// preview slot. Any missing geometry (a slot
+    /// the lazy grid never realised) leaves the
+    /// card where it is instead of guessing.
     func offset(for id: String) -> CGSize {
-        guard draggingID == id,
-              let index = previewOrder.firstIndex(of: id),
-              index < slotRects.count,
-              let rect = slotRects[index] else {
+        guard draggingID != nil,
+              let home = originalIndexByID[id],
+              home < slotRects.count,
+              let homeRect = slotRects[home] else {
             return .zero
         }
-        return CGSize(width: draggedCenter.x - rect.midX,
-                      height: draggedCenter.y - rect.midY)
+        if draggingID == id {
+            return CGSize(width: draggedCenter.x - homeRect.midX,
+                          height: draggedCenter.y - homeRect.midY)
+        }
+        guard let target = previewOrder.firstIndex(of: id),
+              target < slotRects.count,
+              let targetRect = slotRects[target] else {
+            return .zero
+        }
+        return CGSize(width: targetRect.midX - homeRect.midX,
+                      height: targetRect.midY - homeRect.midY)
     }
 
     // MARK: Drag lifecycle
@@ -183,12 +216,19 @@ final class LCDragController: ObservableObject {
         // cancelled gesture must not poison the
         // next one (the #57 stuck state).
         if draggingID != nil { reset() }
-        guard collection.ids.contains(id) else { return }
+        // Defensive dedupe (Jonny 2026-12-13, #58
+        // crash hardening): a duplicated id would
+        // corrupt every index below, so the drag
+        // only ever works on a clean permutation.
+        var seen = Set<String>()
+        let ids = collection.ids.filter { seen.insert($0).inserted }
+        guard ids.contains(id) else { return }
         let frames = framesByScope[collection.scope] ?? [:]
         self.collection = collection
-        originalOrder = collection.ids
-        previewOrder = collection.ids
-        slotRects = collection.ids.map { frames["\(collection.scope)|\(collection.key)|\($0)"] }
+        originalOrder = ids
+        originalIndexByID = Dictionary(uniqueKeysWithValues: ids.enumerated().map { ($0.element, $0.offset) })
+        previewOrder = ids
+        slotRects = ids.map { frames["\(collection.scope)|\(collection.key)|\($0)"] }
         let folderPrefix = "\(collection.scope)|folders|folder:"
         folderSlots = frames.compactMap { key, rect -> (id: UUID, rect: CGRect)? in
             guard key.hasPrefix(folderPrefix),
@@ -202,7 +242,7 @@ final class LCDragController: ObservableObject {
         lastSwapTime = .distantPast
         hasMoved = false
         highlightedFolderID = nil
-        if let index = collection.ids.firstIndex(of: id),
+        if let index = originalIndexByID[id],
            index < slotRects.count, let rect = slotRects[index] {
             draggedCenter = CGPoint(x: rect.midX, y: rect.midY)
         }
@@ -213,6 +253,20 @@ final class LCDragController: ObservableObject {
 
     func update(finger: CGPoint, start: CGPoint) {
         guard let draggingID, let collection else { return }
+        // Slot frames can lag a drag that starts the
+        // moment a page appears (#58 hardening): if
+        // the snapshot came up empty, re-capture it
+        // from the latest reported frames before
+        // any geometry is derived from it.
+        if slotRects.allSatisfy({ $0 == nil }) {
+            let frames = framesByScope[collection.scope] ?? [:]
+            slotRects = originalOrder.map { frames["\(collection.scope)|\(collection.key)|\($0)"] }
+            if grabDelta == nil,
+               let index = originalIndexByID[draggingID],
+               index < slotRects.count, let rect = slotRects[index] {
+                draggedCenter = CGPoint(x: rect.midX, y: rect.midY)
+            }
+        }
         if grabDelta == nil {
             // The grab point relative to the card's
             // centre, so the card picks up without
@@ -242,16 +296,39 @@ final class LCDragController: ObservableObject {
             return
         }
         let order = previewOrder
-        let index = order.firstIndex(of: draggingID) ?? 0
         let folderID = highlightedFolderID
         let moved = hasMoved
         let changed = order != originalOrder
-        reset()
-        guard moved else { return }
-        if let folderID, let dropOnFolder = collection.dropOnFolder {
-            dropOnFolder(draggingID, folderID)
-        } else if changed {
-            collection.commit(draggingID, order, index)
+        // Crash hardening (#58): commit only a
+        // clean permutation of the order the drag
+        // started from, at a real index. Anything
+        // else (stale state, a vanished item)
+        // drops the commit instead of writing a
+        // corrupt order or indexing blindly.
+        let index = order.firstIndex(of: draggingID)
+        let isPermutation = order.count == originalOrder.count
+            && Set(order) == Set(originalOrder)
+        guard moved else {
+            reset()
+            return
+        }
+        // Land in one unanimated frame (#58): the
+        // cards already sit on their target slots
+        // by offset, so clearing the offsets and
+        // committing the real order must happen
+        // together with animations disabled —
+        // otherwise the offsets would animate back
+        // to zero on top of the new layout and
+        // every card would overshoot its slot.
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            reset()
+            if let folderID, let dropOnFolder = collection.dropOnFolder {
+                dropOnFolder(draggingID, folderID)
+            } else if changed, isPermutation, let index {
+                collection.commit(draggingID, order, index)
+            }
         }
     }
 
@@ -268,6 +345,7 @@ final class LCDragController: ObservableObject {
         highlightedFolderID = nil
         collection = nil
         originalOrder = []
+        originalIndexByID = [:]
         slotRects = []
         folderSlots = []
         grabDelta = nil
@@ -295,7 +373,13 @@ final class LCDragController: ObservableObject {
     // MARK: Yielding
 
     private func updatePreviewOrder(center: CGPoint, draggingID: String) {
-        guard let current = previewOrder.firstIndex(of: draggingID),
+        // The preview order and the slot table are
+        // built together at drag start; if they
+        // ever disagree, stop swapping rather than
+        // index into the wrong table (#58 crash
+        // hardening).
+        guard previewOrder.count == slotRects.count,
+              let current = previewOrder.firstIndex(of: draggingID),
               current < slotRects.count,
               let currentRect = slotRects[current] else {
             return
@@ -328,15 +412,20 @@ final class LCDragController: ObservableObject {
                 best = index
             }
         }
-        guard let best else { return }
+        guard let best, previewOrder.indices.contains(best) else { return }
         var order = previewOrder
         let item = order.remove(at: current)
-        order.insert(item, at: best)
+        order.insert(item, at: min(best, order.count))
         lastDelta = best - current
         lastSwapTime = Date()
-        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
-            previewOrder = order
-        }
+        // No withAnimation here: each card animates
+        // its own offset when its preview index
+        // changes (LCDragModifier), with the one
+        // critically damped yield spring. Wrapping
+        // the order change in an animation is what
+        // let re-layout interpolation swing cards
+        // around their neighbours (#58).
+        previewOrder = order
     }
 }
 
@@ -392,14 +481,21 @@ struct LCDragModifier: ViewModifier {
                     radius: isDragged ? 12 : 0,
                     x: 0, y: isDragged ? 6 : 0)
             .zIndex(isDragged ? 10 : 0)
+            // Yielding animates the offset — and only
+            // the offset — when the preview index
+            // changes, with the critically damped
+            // yield spring: straight-line translation,
+            // no overshoot, no rotation, no scaling
+            // (Jonny 2026-12-13, #58).
+            .animation(LCDragController.yieldAnimation, value: controller.previewIndex(for: id))
             // The dragged card never animates its
-            // slot changes — the offset compensates
+            // movement — the offset compensates
             // instantly, so it stays glued to the
-            // finger while the others spring aside.
+            // finger while the others slide aside.
             .transaction { transaction in
                 if isDragged { transaction.animation = nil }
             }
-            .animation(.spring(response: 0.25, dampingFraction: 0.8), value: isDragged)
+            .animation(.spring(response: 0.25, dampingFraction: 1.0), value: isDragged)
 
         if enabled {
             // Simultaneous, never exclusive (Jonny
