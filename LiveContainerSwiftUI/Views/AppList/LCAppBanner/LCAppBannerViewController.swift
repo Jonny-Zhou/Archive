@@ -40,9 +40,22 @@ final class LCAppBannerViewController: UIViewController, UIContextMenuInteractio
     /// interaction cancels a menu that is highlighting or
     /// already presented.
     var editInteractionSuppressed = false {
-        didSet { contextMenuInteraction?.isEnabled = !editInteractionSuppressed }
+        didSet { applyMenuSuppression() }
     }
     private var contextMenuInteraction: UIContextMenuInteraction?
+
+    /// UIContextMenuInteraction has no isEnabled switch, so
+    /// suppression removes the interaction from the banner
+    /// (which also dismisses a menu already on screen) and
+    /// re-adds it when suppression lifts.
+    private func applyMenuSuppression() {
+        guard let interaction = contextMenuInteraction else { return }
+        if editInteractionSuppressed {
+            bannerView.removeInteraction(interaction)
+        } else if !bannerView.interactions.contains(where: { $0 === interaction }) {
+            bannerView.addInteraction(interaction)
+        }
+    }
 
     private func updatePressFeedback() {
         let alpha: CGFloat = (touchIsDown || configuration.model.isAppRunning) ? 0.7 : 1
@@ -91,9 +104,8 @@ final class LCAppBannerViewController: UIViewController, UIContextMenuInteractio
         preferredContentSize = CGSize(width: 0, height: LCAppBannerRootView.bannerHeight)
         bannerView.runControl.addTarget(self, action: #selector(runButtonTapped), for: .touchUpInside)
         let menuInteraction = UIContextMenuInteraction(delegate: self)
-        menuInteraction.isEnabled = !editInteractionSuppressed
         contextMenuInteraction = menuInteraction
-        bannerView.addInteraction(menuInteraction)
+        applyMenuSuppression()
 
         // No double tap (Ann 2026-11-27: it went, in both
         // the list and the grid — upstream had it open

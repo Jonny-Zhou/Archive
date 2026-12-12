@@ -207,10 +207,23 @@ private final class LCGridIconHostView: UIView, UIContextMenuInteractionDelegate
     var interactionSuppressed = false {
         didSet {
             badgeButton.isEnabled = !interactionSuppressed
-            menuInteraction?.isEnabled = !interactionSuppressed
+            applyMenuSuppression()
         }
     }
     private var menuInteraction: UIContextMenuInteraction?
+
+    /// UIContextMenuInteraction has no isEnabled switch, so
+    /// suppression removes the interaction (which also
+    /// dismisses a menu already on screen) and re-adds it
+    /// when suppression lifts.
+    private func applyMenuSuppression() {
+        guard let interaction = menuInteraction else { return }
+        if interactionSuppressed {
+            removeInteraction(interaction)
+        } else if !interactions.contains(where: { $0 === interaction }) {
+            addInteraction(interaction)
+        }
+    }
 
     private var badgeSize: CGFloat { min(max(iconSize * 0.4, 18), 34) }
     private var overhang: CGFloat { badgeSize * 0.25 }
@@ -264,9 +277,8 @@ private final class LCGridIconHostView: UIView, UIContextMenuInteractionDelegate
         addGestureRecognizer(singleTap)
 
         let interaction = UIContextMenuInteraction(delegate: self)
-        interaction.isEnabled = !interactionSuppressed
         menuInteraction = interaction
-        addInteraction(interaction)
+        applyMenuSuppression()
     }
 
     @available(*, unavailable)
