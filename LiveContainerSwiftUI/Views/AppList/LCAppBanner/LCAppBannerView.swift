@@ -175,11 +175,10 @@ final class LCAppBannerRootView: UIView {
         bit32Badge.backgroundColor = UIColor(named: "32BitBadgeColor") ?? .systemBlue
 
         if #available(iOS 26.0, *), SharedModel.isLiquidGlassEnabled {
-            // Liquid Glass tinted by the icon's main color.
-            let glass = UIGlassEffect(style: .regular)
-            glass.tintColor = mainColor.withAlphaComponent(0.35)
-            glassBackgroundView.effect = glass
-            visualBackgroundView.backgroundColor = .clear
+            // Flat icon-tinted fill: per-card UIGlassEffect made
+            // two-column list scrolling stutter.
+            glassBackgroundView.effect = nil
+            visualBackgroundView.backgroundColor = mainColor.withAlphaComponent(0.35)
         } else {
             glassBackgroundView.effect = nil
             visualBackgroundView.backgroundColor = dynamicColors
