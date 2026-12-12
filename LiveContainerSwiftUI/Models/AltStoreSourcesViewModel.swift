@@ -214,14 +214,37 @@ final class AltStoreSourcesViewModel: ObservableObject {
             if let icon = source?.iconURL {
                 return icon
             }
-            if let appIcon = source?.apps.first(where: { $0.iconURL != nil })?.iconURL {
-                return appIcon
-            }
-            return nil
+            return source?.firstAppIconURL
+        }
+
+        // Cheap equality: the synthesized form compared
+        // the whole decoded source — a deep walk over
+        // tens of thousands of apps on every publish
+        // (SwiftUI diffs the sources array for onChange).
+        // The source's contentHash already summarizes
+        // its apps, so id + loading + error + content
+        // identity is the whole story.
+        static func == (lhs: SourceItem, rhs: SourceItem) -> Bool {
+            lhs.id == rhs.id
+                && lhs.isLoading == rhs.isLoading
+                && lhs.error == rhs.error
+                && lhs.source?.id == rhs.source?.id
+                && lhs.source?.contentHash == rhs.source?.contentHash
+        }
+
+        func hash(into hasher: inout Hasher) {
+            hasher.combine(id)
         }
     }
     
     @Published private(set) var sources: [SourceItem] = []
+    /// Bumped whenever the decoded content behind the
+    /// browsing lists changes (a source lands, is added
+    /// or removed, is switched on/off). The sources page
+    /// keys its memoized row lists on this instead of
+    /// rebuilding tens of thousands of rows on every
+    /// render pass.
+    @Published private(set) var contentRevision = 0
     @Published var isRefreshingAll = false
     /// Sources the user switched off in Manage Sources
     /// (Ann 2026-11-26): a switched-off source is paused,
@@ -253,7 +276,6 @@ final class AltStoreSourcesViewModel: ObservableObject {
     /// being recreated — see autoRefreshSourcesIfNeeded.
     static let lastFullRefreshKey = "LCLastSourceFullRefreshDate"
 
-    private let cacheDirectoryName = "AltStoreSourceCache"
     private var hasLoadedSources = false
 
     init() {
@@ -316,6 +338,7 @@ final class AltStoreSourcesViewModel: ObservableObject {
             disabledSourceURLs.insert(item.url.absoluteString)
         }
         UserDefaults.standard.set(Array(disabledSourceURLs), forKey: Self.disabledSourcesKey)
+        contentRevision += 1
         if enabled {
             // Catch up right away (Ann 2026-11-26): a source
             // that was off may be stale.
@@ -342,6 +365,7 @@ final class AltStoreSourcesViewModel: ObservableObject {
         }
         
         sources.append(SourceItem(url: normalizedURL, isLoading: true))
+        contentRevision += 1
         persistSources()
         await refreshSource(url: normalizedURL)
         // A fetch failure is the add's failure too (Ann
@@ -358,6 +382,7 @@ final class AltStoreSourcesViewModel: ObservableObject {
     
     func removeSource(_ item: SourceItem) {
         sources.removeAll { $0.id == item.id }
+        contentRevision += 1
         if disabledSourceURLs.contains(item.url.absoluteString) {
             disabledSourceURLs.remove(item.url.absoluteString)
             UserDefaults.standard.set(Array(disabledSourceURLs), forKey: Self.disabledSourcesKey)
@@ -386,36 +411,68 @@ final class AltStoreSourcesViewModel: ObservableObject {
         UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: Self.lastFullRefreshKey)
         isRefreshingAll = true
         // Switched-off sources are skipped (Ann 2026-11-26):
-        // off means paused, no fetching.
-        for url in sources.filter({ isSourceEnabled($0) }).map({ $0.url }) {
-            await refreshSource(url: url)
+        // off means paused, no fetching. Sources refresh
+        // concurrently: each fetch and decode runs off the
+        // main actor, so a slow 23k-app source no longer
+        // queues the small ones behind it.
+        let urls = sources.filter({ isSourceEnabled($0) }).map({ $0.url })
+        await withTaskGroup(of: Void.self) { group in
+            for url in urls {
+                group.addTask {
+                    await self.refreshSource(url: url)
+                }
+            }
         }
         isRefreshingAll = false
     }
-    
+
     private func refreshSource(url: URL) async {
         guard let index = sources.firstIndex(where: { $0.url == url }) else {
             return
         }
         sources[index].isLoading = true
         sources[index].error = nil
-        let previousData = cachedData(for: url)
         do {
-            let (source, data) = try await AltStoreSourceLoader.load(from: url)
+            // Fetch first, decode second (Jonny 2026-12-13
+            // perf pass): the old path decoded the whole
+            // payload — tens of thousands of apps — and
+            // only then compared bytes with the cache, so
+            // every refresh paid a full decode even when
+            // nothing had changed. Byte-identical data
+            // (same UDID, same lock state: the lock state
+            // is in the bytes) now skips the decode
+            // entirely; the UDID-save refresh still lands
+            // because a new UDID returns different bytes.
+            let data = try await AltStoreSourceLoader.fetchData(from: url)
+            let previousData = await Self.readCacheData(for: url)
             guard let sourceIndex = sources.firstIndex(where: { $0.url == url }) else {
                 return
             }
-            if let previousData, previousData == data {
+            if let previousData, previousData == data, sources[sourceIndex].source != nil {
                 sources[sourceIndex].isLoading = false
                 return
             }
-            sources[sourceIndex].source = stampedWithBadgeColor(source, url: url)
-            sources[sourceIndex].isLoading = false
-            storeCache(data, for: url)
+            // Decode off the main actor: JSON parsing plus
+            // per-app building for a 23k-app source is
+            // seconds of CPU that used to contend with
+            // scrolling and chip switching.
+            let source = try await Task.detached(priority: .userInitiated) {
+                try AltStoreSourceLoader.decode(from: data, baseURL: url)
+            }.value
+            guard let assignIndex = sources.firstIndex(where: { $0.url == url }) else {
+                return
+            }
+            sources[assignIndex].source = stampedWithBadgeColor(source, url: url)
+            sources[assignIndex].isLoading = false
+            contentRevision += 1
+            Task.detached(priority: .utility) {
+                Self.writeCacheData(data, for: url)
+            }
         } catch {
             if let sourceIndex = sources.firstIndex(where: { $0.url == url }) {
                 sources[sourceIndex].error = error.localizedDescription
                 sources[sourceIndex].isLoading = false
+                contentRevision += 1
             }
         }
     }
@@ -436,11 +493,26 @@ final class AltStoreSourcesViewModel: ObservableObject {
         let stored = seedBuiltInSourceIfNeeded(defaults.array(forKey: defaultsKey) as? [String] ?? [])
         let urls = stored.compactMap { URL(string: $0) }
         self.sources = urls.map { SourceItem(url: $0, isLoading: false) }
-        for index in sources.indices {
-            let url = sources[index].url
-            if let data = cachedData(for: url),
-               let cachedSource = try? AltStoreSourceLoader.decode(from: data, baseURL: url) {
-                sources[index].source = stampedWithBadgeColor(cachedSource, url: url)
+        contentRevision += 1
+        // Cached decodes run off the main actor and land
+        // per source (Jonny 2026-12-13 perf pass): the
+        // old loop decoded every cached source
+        // synchronously here — an 11 MB, 23k-app cache
+        // froze the first frame of the sources page.
+        // A source a refresh already filled is left
+        // alone, so a stale cache decode can never
+        // overwrite fresher network data.
+        Task {
+            for url in urls {
+                guard let data = await Self.readCacheData(for: url) else { continue }
+                let decoded = await Task.detached(priority: .userInitiated) {
+                    try? AltStoreSourceLoader.decode(from: data, baseURL: url)
+                }.value
+                guard let decoded,
+                      let index = sources.firstIndex(where: { $0.url == url }),
+                      sources[index].source == nil else { continue }
+                sources[index].source = stampedWithBadgeColor(decoded, url: url)
+                contentRevision += 1
             }
         }
     }
@@ -469,29 +541,12 @@ final class AltStoreSourcesViewModel: ObservableObject {
 }
 
 private extension AltStoreSourcesViewModel {
-    func cachedData(for url: URL) -> Data? {
-        guard let fileURL = cacheFileURL(for: url) else { return nil }
-        return try? Data(contentsOf: fileURL)
-    }
-    
-    func storeCache(_ data: Data, for url: URL) {
-        guard let fileURL = cacheFileURL(for: url) else { return }
-        do {
-            try data.write(to: fileURL, options: .atomic)
-        } catch {
-            // Ignore cache write errors
-        }
-    }
-    
-    func cacheFileURL(for url: URL) -> URL? {
-        guard let directory = ensureCacheDirectory() else { return nil }
-        let fileName = cacheFileName(for: url)
-        return directory.appendingPathComponent(fileName)
-    }
-    
-    func ensureCacheDirectory() -> URL? {
+    // Cache file access is nonisolated static (Jonny
+    // 2026-12-13 perf pass): an 11 MB cache read/write
+    // has no business on the main actor.
+    nonisolated static var cacheDirectory: URL? {
         guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return nil }
-        let directory = caches.appendingPathComponent(cacheDirectoryName, isDirectory: true)
+        let directory = caches.appendingPathComponent("AltStoreSourceCache", isDirectory: true)
         if !FileManager.default.fileExists(atPath: directory.path) {
             do {
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -501,16 +556,28 @@ private extension AltStoreSourcesViewModel {
         }
         return directory
     }
-    
-    func cacheFileName(for url: URL) -> String {
-        let data = Data(url.absoluteString.utf8)
-        let digest = SHA256.hash(data: data)
+
+    nonisolated static func cacheFileURL(for url: URL) -> URL? {
+        guard let directory = cacheDirectory else { return nil }
+        let digest = SHA256.hash(data: Data(url.absoluteString.utf8))
         let hex = digest.map { String(format: "%02x", $0) }.joined()
-        return "\(hex).json"
+        return directory.appendingPathComponent("\(hex).json")
     }
-    
-    func removeCache(for url: URL) {
+
+    nonisolated static func readCacheData(for url: URL) async -> Data? {
+        await Task.detached(priority: .utility) {
+            guard let fileURL = cacheFileURL(for: url) else { return nil }
+            return try? Data(contentsOf: fileURL)
+        }.value
+    }
+
+    nonisolated static func writeCacheData(_ data: Data, for url: URL) {
         guard let fileURL = cacheFileURL(for: url) else { return }
+        try? data.write(to: fileURL, options: .atomic)
+    }
+
+    func removeCache(for url: URL) {
+        guard let fileURL = Self.cacheFileURL(for: url) else { return }
         do {
             try FileManager.default.removeItem(at: fileURL)
         } catch {
@@ -625,7 +692,11 @@ enum LCSourceDeviceUDID {
 }
 
 enum AltStoreSourceLoader {
-    static func load(from url: URL) async throws -> (AltStoreSource, Data) {
+    /// Fetches the raw payload only. Split from decode
+    /// (Jonny 2026-12-13 perf pass) so the caller can
+    /// compare bytes with the cache and skip the decode
+    /// entirely when nothing changed.
+    static func fetchData(from url: URL) async throws -> Data {
         var request = URLRequest(url: url)
         if let udid = LCSourceDeviceUDID.current() {
             request.url = LCSourceDeviceUDID.requestURL(for: url, udid: udid)
@@ -640,8 +711,7 @@ enum AltStoreSourceLoader {
            !(200...299).contains(httpResponse.statusCode) {
             throw NSError(domain: "AltStoreSource", code: httpResponse.statusCode, userInfo: [NSLocalizedDescriptionKey: "HTTP \(httpResponse.statusCode)"])
         }
-        let source = try decode(from: data, baseURL: url)
-        return (source, data)
+        return data
     }
     
     static func decode(from data: Data, baseURL: URL) throws -> AltStoreSource {
@@ -664,14 +734,25 @@ enum AltStoreSourceLoader {
             throw NSError(domain: "AltStoreSource", code: 0, userInfo: [NSLocalizedDescriptionKey: "lc.sources.error.malformed".loc])
         }
         var seenBundleIdentifiers = Set<String>()
+        var identityOccurrences: [String: Int] = [:]
         var apps: [AltStoreSourceApp] = []
         apps.reserveCapacity(response.apps?.count ?? 0)
         for (index, appResponse) in (response.apps ?? []).enumerated() {
-            if let app = buildApp(from: appResponse, baseURL: baseURL, fallbackTint: response.tintColor, index: index, seenBundleIdentifiers: &seenBundleIdentifiers) {
+            if let app = buildApp(from: appResponse, baseURL: baseURL, fallbackTint: response.tintColor, index: index, seenBundleIdentifiers: &seenBundleIdentifiers, identityOccurrences: &identityOccurrences) {
                 apps.append(app)
             }
         }
+        // Content identity for cheap equality (see
+        // AltStoreSource.contentHash): one combine pass
+        // over the app ids, here at decode time instead
+        // of on every comparison.
+        var contentHasher = Hasher()
+        for app in apps {
+            contentHasher.combine(app.id)
+        }
         return AltStoreSource(
+            id: deterministicUUID(seed: response.identifier ?? name),
+            contentHash: contentHasher.finalize(),
             name: name,
             identifier: response.identifier,
             subtitle: response.subtitle,
@@ -680,11 +761,27 @@ enum AltStoreSourceLoader {
             headerURL: url(for: response.headerURL, baseURL: baseURL),
             tintColor: color(from: response.tintColor),
             website: url(for: response.website, baseURL: baseURL),
-            apps: apps
+            apps: apps,
+            firstAppIconURL: apps.first(where: { $0.iconURL != nil })?.iconURL
         )
     }
+
+    /// A UUID derived from content: the same seed
+    /// yields the same UUID on every decode, so an
+    /// unchanged app keeps its SwiftUI identity across
+    /// refreshes (Jonny 2026-12-13 perf pass — fresh
+    /// random ids used to rebuild the whole grid and
+    /// restart every icon load on each reload).
+    private static func deterministicUUID(seed: String) -> UUID {
+        let digest = SHA256.hash(data: Data(seed.utf8))
+        let bytes = Array(digest.prefix(16))
+        return UUID(uuid: (bytes[0], bytes[1], bytes[2], bytes[3],
+                           bytes[4], bytes[5], bytes[6], bytes[7],
+                           bytes[8], bytes[9], bytes[10], bytes[11],
+                           bytes[12], bytes[13], bytes[14], bytes[15]))
+    }
     
-    private static func buildApp(from response: AltStoreSourceAppResponse, baseURL: URL, fallbackTint: String?, index: Int, seenBundleIdentifiers: inout Set<String>) -> AltStoreSourceApp? {
+    private static func buildApp(from response: AltStoreSourceAppResponse, baseURL: URL, fallbackTint: String?, index: Int, seenBundleIdentifiers: inout Set<String>, identityOccurrences: inout [String: Int]) -> AltStoreSourceApp? {
         guard let name = response.name else {
             return nil
         }
@@ -710,7 +807,31 @@ enum AltStoreSourceLoader {
         let versions = buildVersions(from: response, baseURL: baseURL)
         let latest = versions.first ?? buildLegacyVersion(from: response, baseURL: baseURL)
 
+        // Content-derived identity (see
+        // deterministicUUID): the seed covers every
+        // field a card renders, so an app whose listing
+        // changed — unlocked, new version, new icon —
+        // gets a fresh identity and its card rebuilds,
+        // while an unchanged app keeps its view and
+        // loaded icon. Exact duplicate listings within
+        // one source are disambiguated by occurrence,
+        // stable as long as their order is.
+        let identitySeed = [
+            bundleIdentifier,
+            name,
+            latest?.version ?? response.version ?? "",
+            latest?.downloadURL.absoluteString ?? response.downloadURL ?? "",
+            (latest?.size ?? response.size?.value).map { String($0) } ?? "",
+            response.iconURL ?? "",
+            response.subtitle ?? "",
+            response.developerName ?? ""
+        ].joined(separator: "|")
+        let occurrence = identityOccurrences[identitySeed, default: 0]
+        identityOccurrences[identitySeed] = occurrence + 1
+        let identity = deterministicUUID(seed: occurrence == 0 ? identitySeed : "\(identitySeed)#\(occurrence)")
+
         return AltStoreSourceApp(
+            id: identity,
             name: name,
             bundleIdentifier: bundleIdentifier,
             developerName: response.developerName,
@@ -767,13 +888,24 @@ enum AltStoreSourceLoader {
     }
 
     private static func buildVersions(from versions: [AltStoreSourceAppVersionResponse], baseURL: URL) -> [AltStoreSourceAppVersion] {
+        var occurrences: [String: Int] = [:]
         return versions.compactMap { version in
             guard let versionString = version.version,
                   let downloadURLString = version.downloadURL,
                   let downloadURL = url(for: downloadURLString, baseURL: baseURL) else {
                 return nil
             }
+            let seed = [
+                versionString,
+                version.buildVersion ?? "",
+                downloadURLString,
+                version.size?.value.map { String($0) } ?? "",
+                version.date ?? ""
+            ].joined(separator: "|")
+            let occurrence = occurrences[seed, default: 0]
+            occurrences[seed] = occurrence + 1
             return AltStoreSourceAppVersion(
+                id: deterministicUUID(seed: occurrence == 0 ? seed : "\(seed)#\(occurrence)"),
                 version: versionString,
                 buildVersion: version.buildVersion,
                 releaseDate: parseDate(version.date),
@@ -790,7 +922,15 @@ enum AltStoreSourceLoader {
               let downloadURL = url(for: downloadURLString, baseURL: baseURL) else {
             return nil
         }
+        let seed = [
+            versionString,
+            "",
+            downloadURLString,
+            response.size?.value.map { String($0) } ?? "",
+            response.versionDate ?? ""
+        ].joined(separator: "|")
         return AltStoreSourceAppVersion(
+            id: deterministicUUID(seed: seed),
             version: versionString,
             buildVersion: nil,
             releaseDate: parseDate(response.versionDate),
@@ -810,25 +950,65 @@ enum AltStoreSourceLoader {
         return parseDateValue(value)
     }
 
+    // Shared formatters (Jonny 2026-12-13 perf pass):
+    // formatter creation is expensive, and the old
+    // code built up to three fresh ones per app —
+    // tens of thousands of allocations per decode,
+    // most of them for parse attempts the string's
+    // shape already ruled out. Formatters are
+    // thread-safe for parsing once configured, and
+    // these are never mutated after creation, so
+    // concurrent decodes can share them.
+    private static let iso8601Formatter = ISO8601DateFormatter()
+    private static let iso8601FractionalFormatter: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
+    private static let plainDateFormatter = makeDateFormatter("yyyy-MM-dd")
+    private static let tDateTimeFormatter = makeDateFormatter("yyyy-MM-dd'T'HH:mm:ss")
+    private static let spaceDateTimeFormatter = makeDateFormatter("yyyy-MM-dd HH:mm:ss")
+
+    private static func makeDateFormatter(_ format: String) -> DateFormatter {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = format
+        return formatter
+    }
+
     /// The date spellings sources actually use: plain
     /// dates, ISO timestamps, ISO timestamps with
     /// fractional seconds (the plain ISO8601 formatter
     /// rejects those, and the date — and with it the
     /// recently-updated sort — used to just vanish),
-    /// and space-separated datetimes.
+    /// and space-separated datetimes. The string's
+    /// shape picks the likely formatter first; the
+    /// rest still get their turn for oddballs.
     private static func parseDateValue(_ rawValue: String) -> Date? {
-        if let isoDate = ISO8601DateFormatter().date(from: rawValue) {
-            return isoDate
+        if rawValue.count == 10, !rawValue.contains("T"), !rawValue.contains(" ") {
+            if let date = plainDateFormatter.date(from: rawValue) {
+                return date
+            }
+        } else if rawValue.contains("T") {
+            let first = rawValue.contains(".") ? iso8601FractionalFormatter : iso8601Formatter
+            if let date = first.date(from: rawValue) {
+                return date
+            }
+            if let date = tDateTimeFormatter.date(from: rawValue) {
+                return date
+            }
+        } else if rawValue.contains(" ") {
+            if let date = spaceDateTimeFormatter.date(from: rawValue) {
+                return date
+            }
         }
-        let fractional = ISO8601DateFormatter()
-        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let isoDate = fractional.date(from: rawValue) {
-            return isoDate
+        if let date = iso8601Formatter.date(from: rawValue) {
+            return date
         }
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        for format in ["yyyy-MM-dd", "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd HH:mm:ss"] {
-            formatter.dateFormat = format
+        if let date = iso8601FractionalFormatter.date(from: rawValue) {
+            return date
+        }
+        for formatter in [plainDateFormatter, tDateTimeFormatter, spaceDateTimeFormatter] {
             if let date = formatter.date(from: rawValue) {
                 return date
             }

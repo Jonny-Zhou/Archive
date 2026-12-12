@@ -10,14 +10,31 @@ import CryptoKit
 import Foundation
 import SwiftUI
 
-struct AltStoreSourceAppVersion: Identifiable, Hashable {
-    let id = UUID()
+struct AltStoreSourceAppVersion: Identifiable, Hashable, Sendable {
+    /// Deterministic (content-derived) identity, assigned
+    /// by the loader: the same version record keeps the
+    /// same id across refreshes, so SwiftUI reuses its
+    /// views instead of tearing the list down on every
+    /// reload. Equality and hashing ride on the id
+    /// alone — the loader's id seed covers every field
+    /// a card or detail row renders, so id equality is
+    /// content equality where it matters, and comparing
+    /// two versions never walks their fields.
+    let id: UUID
     let version: String
     let buildVersion: String?
     let releaseDate: Date?
     let localizedDescription: String?
     let downloadURL: URL
     let size: Int64?
+
+    static func == (lhs: AltStoreSourceAppVersion, rhs: AltStoreSourceAppVersion) -> Bool {
+        lhs.id == rhs.id
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(id)
+    }
 }
 
 /// One release channel from the source file
@@ -26,14 +43,32 @@ struct AltStoreSourceAppVersion: Identifiable, Hashable {
 /// the beta-updates switch selects (Ann 2026-12-12:
 /// beta off shows the stable releases, including a
 /// just-promoted one the flat `versions` list lacks).
-struct AltStoreSourceReleaseChannel: Identifiable, Hashable {
+struct AltStoreSourceReleaseChannel: Identifiable, Hashable, Sendable {
     var id: String { track }
     let track: String
     let releases: [AltStoreSourceAppVersion]
+
+    static func == (lhs: AltStoreSourceReleaseChannel, rhs: AltStoreSourceReleaseChannel) -> Bool {
+        lhs.track == rhs.track && lhs.releases == rhs.releases
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(track)
+        for release in releases {
+            hasher.combine(release.id)
+        }
+    }
 }
 
-struct AltStoreSourceApp: Identifiable, Hashable {
-    let id = UUID()
+struct AltStoreSourceApp: Identifiable, Hashable, Sendable {
+    /// Deterministic (content-derived) identity, assigned
+    /// by the loader — see AltStoreSourceAppVersion.id.
+    /// With tens of thousands of apps per source, fresh
+    /// random ids on every decode made each refresh a
+    /// full list teardown (every card rebuilt, every
+    /// icon reloaded) and every equality check a deep
+    /// walk over all fields.
+    let id: UUID
     let name: String
     let bundleIdentifier: String
     let developerName: String?
@@ -79,10 +114,28 @@ struct AltStoreSourceApp: Identifiable, Hashable {
     var hasSynthesizedBundleIdentifier: Bool {
         bundleIdentifier.hasPrefix("lc.compat.")
     }
+
+    static func == (lhs: AltStoreSourceApp, rhs: AltStoreSourceApp) -> Bool {
+        lhs.id == rhs.id
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(id)
+    }
 }
 
-struct AltStoreSource: Identifiable, Hashable {
-    let id = UUID()
+struct AltStoreSource: Identifiable, Hashable, Sendable {
+    /// Deterministic identity (from the source
+    /// identifier, or its name when it carries none),
+    /// assigned by the loader.
+    let id: UUID
+    /// Hash of the app id sequence, computed once at
+    /// decode time. Equality rides on id + contentHash:
+    /// comparing two decodes of a 23k-app source is two
+    /// integer compares instead of a deep walk over
+    /// every app, version and screenshot list — the
+    /// walk used to run on every sources publish.
+    let contentHash: Int
     let name: String
     let identifier: String?
     let subtitle: String?
@@ -92,6 +145,21 @@ struct AltStoreSource: Identifiable, Hashable {
     let tintColor: Color?
     let website: URL?
     let apps: [AltStoreSourceApp]
+    /// The first app icon in the source, precomputed at
+    /// decode time for the chips row / manage sheet —
+    /// the old per-render `apps.first(where:)` scan
+    /// walked the whole list whenever no app carried
+    /// an icon.
+    let firstAppIconURL: URL?
+
+    static func == (lhs: AltStoreSource, rhs: AltStoreSource) -> Bool {
+        lhs.id == rhs.id && lhs.contentHash == rhs.contentHash
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(id)
+        hasher.combine(contentHash)
+    }
     /// This source's badge color (hex), assigned by the
     /// view model when the source is decoded — a random
     /// palette color no other current source uses,
