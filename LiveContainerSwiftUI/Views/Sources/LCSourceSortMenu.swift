@@ -29,12 +29,32 @@ struct LCSourceSortMenuButton: View {
     let sortMode: LCSourceAppSort
     let onSortModeChange: (LCSourceAppSort) -> Void
 
+    /// List mode (Jonny 2026-12-12): the same keys the
+    /// LCHome module writes, read here so the menu and
+    /// the module always agree.
+    @AppStorage("LCSourceListMode") private var listMode = false
+    @AppStorage("LCSourceListColumns") private var listColumns = 2
+
     var body: some View {
         Menu {
             Picker("Sort by", selection: sortBinding) {
                 ForEach(LCSourceAppSort.allCases, id: \.self) { mode in
                     Label(mode.title, systemImage: mode.systemImage)
                         .tag(mode)
+                }
+            }
+            Divider()
+            Button {
+                listMode.toggle()
+            } label: {
+                Label("lc.sources.listMode.title".loc, systemImage: listMode ? "checkmark" : "list.bullet")
+            }
+            if listMode {
+                Picker("lc.sources.listMode.columns".loc, selection: $listColumns) {
+                    Label("lc.sources.listMode.columns1".loc, systemImage: "rectangle")
+                        .tag(1)
+                    Label("lc.sources.listMode.columns2".loc, systemImage: "rectangle.split.2x1")
+                        .tag(2)
                 }
             }
         } label: {

@@ -87,6 +87,8 @@ struct LCSourceInstallButton: View {
             }
         } else if let storedPackage {
             cloudButton(package: storedPackage)
+        } else if buttonState == .unavailable {
+            unavailableCapsule
         } else {
             capsuleButton
         }
@@ -157,6 +159,26 @@ struct LCSourceInstallButton: View {
             .clipShape(Capsule())
         }
         .buttonStyle(.plain)
+    }
+
+    /// The locked resting state: a grey capsule that
+    /// does not take taps — there is no installable
+    /// version behind it.
+    private var unavailableCapsule: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "lock.fill")
+                .font(.system(size: 12, weight: .semibold))
+            Text(buttonState.title)
+                .bold()
+                .lineLimit(1)
+                .minimumScaleFactor(0.1)
+        }
+        .foregroundColor(.secondary)
+        .padding(.horizontal, wide ? 0 : 18)
+        .frame(maxWidth: wide ? .infinity : nil)
+        .frame(height: wide ? 36 : 32)
+        .background(Capsule().fill(Color(UIColor.tertiarySystemFill)))
+        .clipShape(Capsule())
     }
 
     private var capsuleButton: some View {

@@ -23,6 +23,16 @@ import Foundation
 import SwiftUI
 import UIKit
 
+/// The card form a source row takes: the original
+/// banner card, or one of the two list-mode forms
+/// (Jonny 2026-12-12) — a compact full-width row at
+/// 1 column, a grid cell at 2.
+enum LCSourceListStyle {
+    case banner
+    case listRow
+    case gridCell
+}
+
 struct LCSourceAppBanner: View {
     let app: AltStoreSourceApp
     let source: AltStoreSource
@@ -41,8 +51,18 @@ struct LCSourceAppBanner: View {
     /// pushed detail page would otherwise keep the state
     /// from the moment it was opened.
     let liveState: () -> LCSourceAppButtonState
+    /// List-mode card form; .banner keeps the original
+    /// UIKit card.
+    var listStyle: LCSourceListStyle = .banner
+    /// The installed copy's version, for the list
+    /// cards' "installed→latest" version line.
+    var installedVersion: String? = nil
     let action: () -> Void
     let copyAction: () -> Void
+    /// Long-press "SideStore 签名安装" (Ann 2026-12-12):
+    /// nil when the latest version has no download URL,
+    /// same condition as the copy button.
+    let sideStoreInstallAction: (() -> Void)?
     let ignoreAction: (() -> Void)?
     /// Lifts this version's ignore (Ann 2026-11-27);
     /// offered exactly when ignoreAction is not.
@@ -96,6 +116,7 @@ struct LCSourceAppBanner: View {
             downloadHelper: downloadHelper,
             action: action,
             copyAction: copyAction,
+            sideStoreInstallAction: sideStoreInstallAction,
             ignoreAction: ignoreAction,
             unignoreAction: unignoreAction,
             onTap: { showDetail = true }
@@ -103,22 +124,192 @@ struct LCSourceAppBanner: View {
     }
 
     var body: some View {
-        LCSourceAppBannerRepresentable(configuration: configuration)
-            .background {
-                NavigationLink(isActive: $showDetail) {
-                    LCSourceAppDetailView(
-                        app: app,
-                        source: source,
-                        stateProvider: liveState,
-                        action: action,
-                        copyAction: copyAction,
-                        installVersionAction: installVersionAction
-                    )
-                } label: {
-                    EmptyView()
-                }
-                .hidden()
+        Group {
+            if listStyle == .banner {
+                LCSourceAppBannerRepresentable(configuration: configuration)
+            } else {
+                listCard
             }
+        }
+        .background {
+            NavigationLink(isActive: $showDetail) {
+                LCSourceAppDetailView(
+                    app: app,
+                    source: source,
+                    stateProvider: liveState,
+                    action: action,
+                    copyAction: copyAction,
+                    installVersionAction: installVersionAction
+                )
+            } label: {
+                EmptyView()
+            }
+            .hidden()
+        }
+    }
+
+    // MARK: - List-mode card
+
+    /// The list-mode card (Jonny 2026-12-12), mirroring
+    /// the App page's list mode: icon + name + the
+    /// version under the name, on Liquid Glass where
+    /// available. The install control is the same
+    /// LCSourceInstallButton the detail page uses, so
+    /// ring / cloud / capsule behavior is unchanged.
+    @ViewBuilder
+    private var listCard: some View {
+        Group {
+            if listStyle == .gridCell {
+                VStack(alignment: .leading, spacing: 8) {
+                    SourceIconView(url: app.iconURL)
+                        .frame(width: 44, height: 44)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                    VStack(alignment: .leading, spacing: 3) {
+                        nameText
+                            .lineLimit(2)
+                            .frame(height: 34, alignment: .topLeading)
+                        versionText
+                    }
+                    Spacer(minLength: 0)
+                    LCSourceInstallButton(app: app, buttonState: buttonState, tint: primaryColor, wide: true, action: action)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            } else {
+                HStack(spacing: 12) {
+                    SourceIconView(url: app.iconURL)
+                        .frame(width: 48, height: 48)
+                        .clipShape(RoundedRectangle(cornerRadius: 11))
+                    VStack(alignment: .leading, spacing: 3) {
+                        nameText
+                            .lineLimit(1)
+                        versionText
+                    }
+                    Spacer(minLength: 8)
+                    LCSourceInstallButton(app: app, buttonState: buttonState, tint: primaryColor, action: action)
+                }
+            }
+        }
+        .padding(12)
+        .background { listCardBackground }
+        .contentShape(RoundedRectangle(cornerRadius: 18))
+        .onTapGesture { showDetail = true }
+        .contextMenu { listCardMenuItems }
+    }
+
+    private var nameText: some View {
+        Text(app.name)
+            .font(.system(size: 14, weight: .semibold))
+            .foregroundStyle(.primary)
+    }
+
+    /// The version under the name: the install status
+    /// while a job is in the pipeline (the banner card
+    /// does the same), "installed→latest" when an
+    /// update is waiting, otherwise the latest version
+    /// the source states.
+    @ViewBuilder
+    private var versionText: some View {
+        if let text = versionLineText {
+            Text(text)
+                .font(.system(size: 12))
+                .foregroundStyle(versionTextColor)
+                .lineLimit(1)
+        }
+    }
+
+    private var versionLineText: String? {
+        if let phase = downloadHelper.sourceInstallStates[app.bundleIdentifier] {
+            return lcSourceInstallStatusText(phase: phase, bundleID: app.bundleIdentifier, helper: downloadHelper)
+        }
+        if let installedVersion, let latest = app.latestVersion,
+           lcIsVersion(latest.version, newerThan: installedVersion) {
+            return "\(installedVersion)→\(latest.version)"
+        }
+        return app.displayVersion
+    }
+
+    /// On glass the secondary label reads as-is; on the
+    /// tinted fallback fill it takes the banner card's
+    /// readable-text treatment.
+    private var versionTextColor: Color {
+        if #available(iOS 26.0, *), SharedModel.isLiquidGlassEnabled {
+            return .secondary
+        }
+        return dynamicColors ? primaryColor.readableTextColor() : .secondary
+    }
+
+    /// Icon-tinted Liquid Glass, the App page list
+    /// cards' treatment; below iOS 26 (or with glass
+    /// switched off) the banner card's half-alpha tint
+    /// fill stands in.
+    @ViewBuilder
+    private var listCardBackground: some View {
+        if #available(iOS 26.0, *), SharedModel.isLiquidGlassEnabled {
+            Color.clear
+                .glassEffect(.regular.tint(primaryColor.opacity(0.18)), in: RoundedRectangle(cornerRadius: 18))
+        } else {
+            RoundedRectangle(cornerRadius: 18)
+                .fill(dynamicColors ? primaryColor.opacity(0.5) : Color("AppBannerBG"))
+        }
+    }
+
+    /// The banner card's long-press menu, SwiftUI form:
+    /// same items, plus the copy-link action the banner
+    /// carries as its own button.
+    @ViewBuilder
+    private var listCardMenuItems: some View {
+        Button {
+            showDetail = true
+        } label: {
+            Label("lc.sources.detail".loc, systemImage: "info.circle")
+        }
+        if app.latestVersion?.downloadURL != nil {
+            Button {
+                copyAction()
+            } label: {
+                Label("lc.sources.detail.copyDownloadURL".loc, systemImage: "doc.on.doc")
+            }
+        }
+        if let sideStoreInstallAction {
+            Button {
+                sideStoreInstallAction()
+            } label: {
+                Label("lc.sources.action.sideStoreInstall".loc, systemImage: "square.and.arrow.down")
+            }
+        }
+        if let phase = downloadHelper.sourceInstallStates[app.bundleIdentifier] {
+            if phase == .queued {
+                Button {
+                    NotificationCenter.default.post(name: NSNotification.InstallPrioritizeJobNotification, object: app.bundleIdentifier)
+                } label: {
+                    Label("lc.sources.action.prioritize".loc, systemImage: "arrow.up.to.line")
+                }
+            }
+            if phase == .queued || phase == .downloading {
+                Button(role: .destructive) {
+                    let bundleID = app.bundleIdentifier
+                    lcConfirmCancelDownload {
+                        NotificationCenter.default.post(name: NSNotification.InstallCancelJobNotification, object: bundleID)
+                    }
+                } label: {
+                    Label("lc.sources.action.cancelDownload".loc, systemImage: "xmark.circle")
+                }
+            }
+        }
+        if let ignoreAction {
+            Button {
+                ignoreAction()
+            } label: {
+                Label("lc.sources.ignoreVersion".loc, systemImage: "bell.slash")
+            }
+        }
+        if let unignoreAction {
+            Button {
+                unignoreAction()
+            } label: {
+                Label("lc.sources.action.unignore".loc, systemImage: "bell")
+            }
+        }
     }
 }
 
@@ -159,6 +350,7 @@ struct LCSourceBannerConfiguration {
     let downloadHelper: DownloadHelper
     let action: () -> Void
     let copyAction: () -> Void
+    let sideStoreInstallAction: (() -> Void)?
     let ignoreAction: (() -> Void)?
     let unignoreAction: (() -> Void)?
     let onTap: () -> Void
@@ -314,6 +506,12 @@ final class LCSourceBannerViewController: UIViewController, UIContextMenuInterac
                 self?.configuration.onTap()
             }
         ]
+        if let sideStoreInstallAction = configuration.sideStoreInstallAction {
+            children.append(UIAction(title: "lc.sources.action.sideStoreInstall".loc,
+                                     image: UIImage(systemName: "square.and.arrow.down")) { _ in
+                sideStoreInstallAction()
+            })
+        }
         if let phase = configuration.phase {
             if phase == .queued {
                 children.append(UIAction(title: "lc.sources.action.prioritize".loc,
@@ -459,7 +657,7 @@ final class LCSourceBannerRootView: UIView {
         if !subtitleText(app: app).isEmpty {
             textHeight += 3 + UIFont.systemFont(ofSize: 11).lineHeight
         }
-        let versionFloor: CGFloat = app.latestVersion?.version != nil ? 64 : 32
+        let versionFloor: CGFloat = app.displayVersion != nil ? 64 : 32
         return max(56, textHeight, versionFloor) + 24
     }
 
@@ -478,13 +676,18 @@ final class LCSourceBannerRootView: UIView {
     // bundle ID。
     private static func dateSizeText(app: AltStoreSourceApp) -> String {
         var parts: [String] = []
-        if let date = app.latestVersion?.releaseDate {
+        if let date = app.displayReleaseDate {
             parts.append(metadataDateFormatter.string(from: date))
         }
-        if let size = app.latestVersion?.size, size > 0 {
+        if let size = app.displaySize, size > 0 {
             parts.append(ByteCountFormatter.string(fromByteCount: size, countStyle: .file))
         }
-        return parts.isEmpty ? app.bundleIdentifier : parts.joined(separator: " · ")
+        if parts.isEmpty {
+            // A synthesized compat ID is plumbing, not
+            // something to print on the card.
+            return app.hasSynthesizedBundleIdentifier ? "" : app.bundleIdentifier
+        }
+        return parts.joined(separator: " · ")
     }
 
     private static let metadataDateFormatter: DateFormatter = {
@@ -652,9 +855,9 @@ final class LCSourceBannerRootView: UIView {
         installControl.update(configuration: configuration)
         columnWidthConstraint?.constant = max(70, installControl.intrinsicContentSize.width)
 
-        versionLabel.text = app.latestVersion?.version
+        versionLabel.text = app.displayVersion
         versionLabel.textColor = textColor
-        versionLabel.isHidden = app.latestVersion?.version == nil
+        versionLabel.isHidden = app.displayVersion == nil
     }
 
     /// Black on luminous fills, white on the rest — the
@@ -833,16 +1036,18 @@ final class LCSourceInstallControl: UIControl {
         } else {
             // The Ignored state rests grey (Ann 2026-11-27):
             // a toggle waiting to be lifted, not a call to
-            // action, so it does not wear the tint.
-            let ignored = configuration.buttonState == .ignored
+            // action, so it does not wear the tint. The
+            // unavailable (locked) state rests grey too,
+            // and disabled: there is nothing to tap.
+            let resting = configuration.buttonState == .ignored || configuration.buttonState == .unavailable
             capsuleLabel.isHidden = false
             capsuleLabel.text = configuration.buttonState.title
-            capsuleLabel.textColor = ignored ? .secondaryLabel : .white
-            backgroundColor = ignored ? .tertiarySystemFill : tint
+            capsuleLabel.textColor = resting ? .secondaryLabel : .white
+            backgroundColor = resting ? .tertiarySystemFill : tint
             let titleWidth = (configuration.buttonState.title as NSString)
                 .size(withAttributes: [.font: capsuleLabel.font as Any]).width
             modeWidth = ceil(titleWidth) + 36
-            isEnabled = true
+            isEnabled = configuration.buttonState != .unavailable
         }
         invalidateIntrinsicContentSize()
     }

@@ -24,6 +24,9 @@ struct ManageSourcesSheet: View {
     @State private var isAddingManual = false
     @State private var sourcePendingRemoval: AltStoreSourcesViewModel.SourceItem?
     @FocusState private var isManualFieldFocused: Bool
+    @State private var currentUDID: String?
+    @State private var udidDraft = ""
+    @State private var udidCopied = false
     
     var body: some View {
         NavigationView {
@@ -123,8 +126,70 @@ struct ManageSourcesSheet: View {
                 } header: {
                     Text("lc.sources.manage.manual".loc)
                 }
+
+                Section {
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack(spacing: 8) {
+                            Text(currentUDID ?? "lc.sources.udid.notDetected".loc)
+                                .font(.footnote)
+                                .foregroundStyle(currentUDID == nil ? .secondary : .primary)
+                                .textSelection(.enabled)
+                                .lineLimit(2)
+                            Spacer()
+                            if let currentUDID {
+                                Button {
+                                    UIPasteboard.general.string = currentUDID
+                                    udidCopied = true
+                                } label: {
+                                    Text((udidCopied ? "lc.sources.udid.copied" : "lc.sources.udid.copy").loc)
+                                        .font(.footnote)
+                                }
+                                .buttonStyle(.bordered)
+                            }
+                        }
+
+                        TextField("lc.sources.udid.manualPlaceholder".loc, text: $udidDraft)
+                            .autocapitalization(.none)
+                            .disableAutocorrection(true)
+
+                        HStack(spacing: 12) {
+                            Button {
+                                LCSourceDeviceUDID.setManual(udidDraft)
+                                udidDraft = ""
+                                udidCopied = false
+                                currentUDID = LCSourceDeviceUDID.current()
+                                Task { await viewModel.refreshAllSources() }
+                            } label: {
+                                Text("lc.sources.udid.save".loc)
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(udidDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                            Button {
+                                LCSourceDeviceUDID.setManual("")
+                                udidDraft = ""
+                                udidCopied = false
+                                currentUDID = LCSourceDeviceUDID.current()
+                                Task { await viewModel.refreshAllSources() }
+                            } label: {
+                                Text("lc.sources.udid.clearManual".loc)
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                } header: {
+                    Text("lc.sources.udid.section".loc)
+                } footer: {
+                    Text("lc.sources.udid.footer".loc)
+                }
             }
             .listStyle(.insetGrouped)
+            .onAppear {
+                currentUDID = LCSourceDeviceUDID.current()
+            }
             .navigationTitle("lc.sources.addSource".loc)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

@@ -50,6 +50,13 @@ struct LCSourcesView: View {
     /// button edits this while the all chip is active;
     /// a single source's list uses its per-source mode).
     @AppStorage("LCSourceAppSortAll") private var allSourcesSortRaw: String = LCSourceAppSort.sourceOrder.rawValue
+    /// List mode (Jonny 2026-12-12): replaces the big
+    /// banner cards with compact icon + name + version
+    /// cards in 1 or 2 columns, mirroring the App page's
+    /// list mode. The sort menu and the LCHome module
+    /// both write these keys.
+    @AppStorage("LCSourceListMode") private var sourceListMode = false
+    @AppStorage("LCSourceListColumns") private var sourceListColumns = 2
     // The downloads segment can be switched off in
     // Settings (Ann 2026-11-27).
     @AppStorage("LCDownloadsPageEnabled") private var downloadsPageEnabled = true
@@ -285,7 +292,7 @@ struct LCSourcesView: View {
                     activeToast.undo?()
                     dismissToast()
                 }
-                .padding(.top, 6)
+                .padding(.top, 54)
                 .transition(.move(edge: .top).combined(with: .opacity))
                 .zIndex(1)
             }
@@ -409,10 +416,7 @@ struct LCSourcesView: View {
                             emptyStateView(systemImage: "tray", textKey: "lc.sources.section.noApps")
                                 .padding(.top, 48)
                         } else {
-                            ForEach(apps) { app in
-                                sourceAppBanner(app: app, source: source, inUpdatesTab: false)
-                                    .padding(.horizontal)
-                            }
+                            sourceAppRows(apps.map { (source: source, app: $0) }, inUpdatesTab: false)
                         }
                     }
                     // 加载中不显示任何指示器（Ann 2026-11-22 晚定：
@@ -425,10 +429,7 @@ struct LCSourcesView: View {
                     ForEach(viewModel.enabledSources, id: \.id) { item in
                         sourceErrorCard(item: item)
                     }
-                    ForEach(allSourcesApps, id: \.app.id) { pair in
-                        sourceAppBanner(app: pair.app, source: pair.source, inUpdatesTab: false)
-                            .padding(.horizontal)
-                    }
+                    sourceAppRows(allSourcesApps, inUpdatesTab: false)
                     if totalSourceAppsCount == 0, !anyEnabledSourceHasError {
                         emptyStateView(systemImage: "tray", textKey: "lc.sources.section.noApps")
                             .padding(.top, 48)
@@ -441,10 +442,7 @@ struct LCSourcesView: View {
                     ForEach(viewModel.enabledSources, id: \.id) { item in
                         sourceErrorCard(item: item)
                         if let source = item.source {
-                            ForEach(source.apps) { app in
-                                sourceAppBanner(app: app, source: source, inUpdatesTab: false)
-                                    .padding(.horizontal)
-                            }
+                            sourceAppRows(source.apps.map { (source: source, app: $0) }, inUpdatesTab: false)
                         }
                     }
                     if totalSourceAppsCount == 0, !anyEnabledSourceHasError {
@@ -629,10 +627,7 @@ struct LCSourcesView: View {
             emptyStateView(systemImage: "magnifyingglass", textKey: "lc.sources.search.noResults")
                 .padding(.top, 48)
         } else {
-            ForEach(results, id: \.app.id) { pair in
-                sourceAppBanner(app: pair.app, source: pair.source, inUpdatesTab: false)
-                    .padding(.horizontal)
-            }
+            sourceAppRows(results, inUpdatesTab: false)
         }
     }
 
@@ -697,10 +692,7 @@ struct LCSourcesView: View {
                 .disabled(updateBadgeCount == 0)
                 .opacity(updateBadgeCount == 0 ? 0.5 : 1)
 
-                ForEach(updatableApps, id: \.app.id) { pair in
-                    sourceAppBanner(app: pair.app, source: pair.source, inUpdatesTab: true)
-                        .padding(.horizontal)
-                }
+                sourceAppRows(updatableApps, inUpdatesTab: true)
             }
         }
     }
@@ -714,11 +706,47 @@ struct LCSourcesView: View {
     /// button to Open instead of leaving the snapshot
     /// taken when the page was opened (Ann 2026-11-26
     /// audit).
+    /// The card form the list-mode settings ask for:
+    /// banner cards while list mode is off, compact
+    /// rows at 1 column, grid cells at 2.
+    private var sourceListStyle: LCSourceListStyle {
+        guard sourceListMode else { return .banner }
+        return sourceListColumns == 2 ? .gridCell : .listRow
+    }
+
+    /// One run of app cards in the current list form:
+    /// a lazy 2-column grid in 2-column list mode, the
+    /// plain row stack otherwise. Both containers are
+    /// lazy, so a source with tens of thousands of apps
+    /// only builds the cards on screen.
+    @ViewBuilder
+    private func sourceAppRows(_ pairs: [(source: AltStoreSource, app: AltStoreSourceApp)], inUpdatesTab: Bool) -> some View {
+        if sourceListStyle == .gridCell {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                ForEach(pairs, id: \.app.id) { pair in
+                    sourceAppBanner(app: pair.app, source: pair.source, inUpdatesTab: inUpdatesTab)
+                }
+            }
+            .padding(.horizontal)
+        } else {
+            ForEach(pairs, id: \.app.id) { pair in
+                sourceAppBanner(app: pair.app, source: pair.source, inUpdatesTab: inUpdatesTab)
+                    .padding(.horizontal)
+            }
+        }
+    }
+
     private func currentButtonState(for app: AltStoreSourceApp, inUpdatesTab: Bool) -> LCSourceAppButtonState {
         let installed = installedModel(for: app.bundleIdentifier)
         let update = hasUpdate(for: app)
         let ignored = LCSourceUpdateIgnore.isIgnored(app: app)
-        guard installed != nil else { return .get }
+        guard installed != nil else {
+            // Nothing installable (locked entry in a
+            // non-standard source): rest unavailable
+            // instead of offering a Get that can only
+            // fail.
+            return app.latestVersion == nil ? .unavailable : .get
+        }
         guard update else { return .open }
         // An ignored update (Ann 2026-11-27): on the
         // sources segment the row rests at Open; on the
@@ -739,6 +767,8 @@ struct LCSourcesView: View {
             source: source,
             buttonState: currentButtonState(for: app, inUpdatesTab: inUpdatesTab),
             liveState: { currentButtonState(for: app, inUpdatesTab: inUpdatesTab) },
+            listStyle: sourceListStyle,
+            installedVersion: installedModel(for: app.bundleIdentifier)?.version,
             action: {
                 switch currentButtonState(for: app, inUpdatesTab: inUpdatesTab) {
                 case .open:
@@ -747,9 +777,12 @@ struct LCSourcesView: View {
                     install(app: app)
                 case .ignored:
                     unignoreUpdate(for: app)
+                case .unavailable:
+                    break
                 }
             },
             copyAction: { copyLatestDownloadURL(app) },
+            sideStoreInstallAction: app.latestVersion?.downloadURL != nil ? { sideStoreSignInstall(app) } : nil,
             ignoreAction: (update && !ignored) ? { ignoreUpdate(for: app) } : nil,
             unignoreAction: (update && ignored) ? { unignoreUpdate(for: app) } : nil,
             installVersionAction: { version in install(app: app, version: version) }
@@ -864,6 +897,37 @@ struct LCSourcesView: View {
             // every neighbouring action (Ann 2026-11-29
             // audit): the reminder bar confirms it.
             showToast(.success, "已复制，打开SideStore自动签名安装")
+        }
+    }
+
+    /// Long-press "SideStore 签名安装" (Ann 2026-12-12):
+    /// copy the latest version's link, then open
+    /// SideStore — its clipboard check on the apps page
+    /// pops the install prompt by itself. Combined
+    /// build goes through the same deep-link path an
+    /// external sidestore:// URL takes (apps tab, then
+    /// the built-in SideStore launches); standalone
+    /// opens the standalone SideStore by its scheme.
+    private func sideStoreSignInstall(_ app: AltStoreSourceApp) {
+        guard let url = app.latestVersion?.downloadURL,
+              let sideStoreURL = URL(string: "sidestore://") else { return }
+        UIPasteboard.general.string = url.absoluteString
+        if UserDefaults.sideStoreExist() {
+            withAnimation {
+                sharedModel.selectedTab = .apps
+            }
+            // Next runloop, so the app list's deep-link
+            // handler already sees the apps tab selected
+            // (its guard drops links for other tabs).
+            DispatchQueue.main.async {
+                sharedModel.deepLink = sideStoreURL
+            }
+        } else {
+            UIApplication.shared.open(sideStoreURL) { [self] success in
+                if !success {
+                    showToast(.error, "未找到SideStore，链接已复制")
+                }
+            }
         }
     }
 
