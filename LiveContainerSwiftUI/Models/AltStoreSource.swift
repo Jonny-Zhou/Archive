@@ -103,6 +103,25 @@ struct AltStoreSource: Identifiable, Hashable {
     var badgeColor: Color? {
         badgeColorHex.flatMap { lcColor(fromHex: $0) }
     }
+
+    /// The name shown on app cards (Jonny 2026-12-13):
+    /// some sources pad their name with promotional
+    /// tail text ("91Sign官方源解锁更好玩…"), which
+    /// makes the source capsule absurdly wide. Display
+    /// only — the stored source name is untouched.
+    /// The 91Sign source shows as just "91Sign官方源";
+    /// any other over-long name is capped so the
+    /// capsule stays card-sized.
+    var lcDisplayName: String {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("91Sign官方源") {
+            return "91Sign官方源"
+        }
+        if trimmed.count > 14 {
+            return String(trimmed.prefix(14)) + "…"
+        }
+        return trimmed
+    }
 }
 
 /// HSL → RGB (hue in degrees, saturation / lightness
