@@ -17,10 +17,87 @@ private struct AltStoreSourceResponse: Decodable {
     let subtitle: String?
     let description: String?
     let iconURL: String?
+    /// Non-standard ("91-style") sources name their
+    /// source icon `sourceicon` instead of `iconURL`.
+    let sourceicon: String?
     let headerURL: String?
     let tintColor: String?
     let website: String?
     let apps: [AltStoreSourceAppResponse]?
+
+    enum CodingKeys: String, CodingKey {
+        case name
+        case identifier
+        case subtitle
+        case description
+        case iconURL
+        case sourceicon
+        case headerURL
+        case tintColor
+        case website
+        case apps
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        name = try container.decodeIfPresent(String.self, forKey: .name)
+        identifier = try container.decodeIfPresent(String.self, forKey: .identifier)
+        subtitle = try container.decodeIfPresent(String.self, forKey: .subtitle)
+        description = try container.decodeIfPresent(String.self, forKey: .description)
+        iconURL = try container.decodeIfPresent(String.self, forKey: .iconURL)
+        sourceicon = try container.decodeIfPresent(String.self, forKey: .sourceicon)
+        headerURL = try container.decodeIfPresent(String.self, forKey: .headerURL)
+        tintColor = try container.decodeIfPresent(String.self, forKey: .tintColor)
+        website = try container.decodeIfPresent(String.self, forKey: .website)
+        // Lossy per-app decoding: one malformed app entry
+        // must not fail the whole source (the big
+        // non-standard sources carry tens of thousands of
+        // entries, and a single odd field type used to
+        // take the entire list down with it).
+        if var appsContainer = try? container.nestedUnkeyedContainer(forKey: .apps) {
+            var decoded: [AltStoreSourceAppResponse] = []
+            decoded.reserveCapacity(appsContainer.count ?? 0)
+            while !appsContainer.isAtEnd {
+                if let app = try? appsContainer.decode(AltStoreSourceAppResponse.self) {
+                    decoded.append(app)
+                } else {
+                    _ = try? appsContainer.decode(DiscardedSourceElement.self)
+                }
+            }
+            apps = decoded
+        } else {
+            apps = nil
+        }
+    }
+}
+
+/// A no-op Decodable used to step over one malformed
+/// element of an unkeyed container: decoding it always
+/// succeeds and advances the container past the element
+/// that just failed.
+private struct DiscardedSourceElement: Decodable {
+    init(from decoder: Decoder) throws {}
+}
+
+/// A flag that arrives as a JSON bool in some sources,
+/// as 0/1 in others, and as a string in a few more
+/// (the "91-style" sources' `lock` field): decode any
+/// of them, and never fail the app over it.
+private struct FlexibleFlag: Decodable {
+    let value: Bool
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if let bool = try? container.decode(Bool.self) {
+            value = bool
+        } else if let number = try? container.decode(Int64.self) {
+            value = number != 0
+        } else if let string = try? container.decode(String.self) {
+            value = ["1", "true", "yes"].contains(string.lowercased())
+        } else {
+            value = false
+        }
+    }
 }
 
 /// A byte count that arrives as a JSON number in most
@@ -58,6 +135,9 @@ private struct AltStoreSourceAppResponse: Decodable {
     let screenshotURLs: [String]?
     let versions: [AltStoreSourceAppVersionResponse]?
     let releaseChannels: [AltStoreSourceReleaseChannelResponse]?
+    /// Non-standard sources flag paid/locked apps whose
+    /// downloadURL is empty until unlocked.
+    let lock: FlexibleFlag?
 
     enum CodingKeys: String, CodingKey {
         case beta
@@ -76,6 +156,7 @@ private struct AltStoreSourceAppResponse: Decodable {
         case screenshotURLs
         case versions
         case releaseChannels
+        case lock
     }
 }
 
@@ -438,9 +519,123 @@ private extension AltStoreSourcesViewModel {
     }
 }
 
+/// The device UDID sent with source requests.
+/// Non-standard ("91-style") sources gate their
+/// download links on it: a request carrying a UDID
+/// that has an unlock code bound to it returns real
+/// download URLs, while a bare request gets empty
+/// links and locked entries. Standard AltStore
+/// sources ignore the extra parameter and header.
+///
+/// The UDID is read automatically from the app's own
+/// signing profile — `embedded.mobileprovision`
+/// carries a `ProvisionedDevices` list for
+/// development / ad-hoc signing (AltStore and
+/// self-signing tools included), the same place
+/// Esign-family signers read it from. A manually
+/// entered value in Manage Sources overrides the
+/// automatic one. The value is stored only in local
+/// defaults and is never logged.
+enum LCSourceDeviceUDID {
+    static let defaultsKey = "LCSourceDeviceUDID"
+
+    /// The UDID to send, if any: the stored value
+    /// (manual override or a previously cached
+    /// automatic read), else a fresh automatic read
+    /// from the provisioning profile, cached for
+    /// next time.
+    static func current() -> String? {
+        if let stored = UserDefaults.standard.string(forKey: defaultsKey)?
+            .trimmingCharacters(in: .whitespacesAndNewlines), !stored.isEmpty {
+            return stored
+        }
+        if let detected = autoDetected() {
+            UserDefaults.standard.set(detected, forKey: defaultsKey)
+            return detected
+        }
+        return nil
+    }
+
+    /// Saves a manual override; an empty value clears
+    /// it so the automatic read takes over again.
+    static func setManual(_ rawValue: String) {
+        let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            UserDefaults.standard.removeObject(forKey: defaultsKey)
+        } else {
+            UserDefaults.standard.set(trimmed, forKey: defaultsKey)
+        }
+    }
+
+    /// Reads the first provisioned device UDID from
+    /// `embedded.mobileprovision`. The file is a
+    /// CMS-signed plist, so the XML plist segment is
+    /// located by its markers and parsed on its own;
+    /// any failure (no profile, enterprise profile
+    /// without a device list, unparseable content)
+    /// simply yields nil.
+    static func autoDetected() -> String? {
+        guard let profileURL = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
+              let data = try? Data(contentsOf: profileURL) else {
+            return nil
+        }
+        guard let plistData = extractPlistData(from: data),
+              let plist = try? PropertyListSerialization.propertyList(from: plistData, options: [], format: nil),
+              let dictionary = plist as? [String: Any],
+              let devices = dictionary["ProvisionedDevices"] as? [String],
+              let first = devices.first?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !first.isEmpty else {
+            return nil
+        }
+        return first
+    }
+
+    private static func extractPlistData(from data: Data) -> Data? {
+        // An unsigned profile is a plain plist.
+        if (try? PropertyListSerialization.propertyList(from: data, options: [], format: nil)) != nil {
+            return data
+        }
+        // A signed profile wraps the XML plist inside
+        // CMS data; slice out the XML segment.
+        guard let start = data.range(of: Data("<?xml".utf8))?.lowerBound,
+              let end = data.range(of: Data("</plist>".utf8))?.upperBound,
+              start < end else {
+            return nil
+        }
+        return data.subdata(in: start..<end)
+    }
+
+    /// The request URL with `udid` appended as a
+    /// query item (existing query items are kept;
+    /// a URL that already carries a `udid` item is
+    /// left untouched). Non-HTTP URLs pass through.
+    static func requestURL(for url: URL, udid: String) -> URL {
+        guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+            return url
+        }
+        var queryItems = components.queryItems ?? []
+        guard !queryItems.contains(where: { $0.name == "udid" }) else {
+            return url
+        }
+        queryItems.append(URLQueryItem(name: "udid", value: udid))
+        components.queryItems = queryItems
+        return components.url ?? url
+    }
+}
+
 enum AltStoreSourceLoader {
     static func load(from url: URL) async throws -> (AltStoreSource, Data) {
-        let (data, response) = try await URLSession.shared.data(from: url)
+        var request = URLRequest(url: url)
+        if let udid = LCSourceDeviceUDID.current() {
+            request.url = LCSourceDeviceUDID.requestURL(for: url, udid: udid)
+            // The query item is the Esign-family
+            // convention; the header rides along as a
+            // second channel for servers that look
+            // there instead.
+            request.setValue(udid, forHTTPHeaderField: "udid")
+        }
+        let (data, response) = try await URLSession.shared.data(for: request)
         if let httpResponse = response as? HTTPURLResponse,
            !(200...299).contains(httpResponse.statusCode) {
             throw NSError(domain: "AltStoreSource", code: httpResponse.statusCode, userInfo: [NSLocalizedDescriptionKey: "HTTP \(httpResponse.statusCode)"])
@@ -468,15 +663,20 @@ enum AltStoreSourceLoader {
         guard let name = response.name else {
             throw NSError(domain: "AltStoreSource", code: 0, userInfo: [NSLocalizedDescriptionKey: "lc.sources.error.malformed".loc])
         }
-        let apps = (response.apps ?? []).compactMap { appResponse in
-            buildApp(from: appResponse, baseURL: baseURL, fallbackTint: response.tintColor)
+        var seenBundleIdentifiers = Set<String>()
+        var apps: [AltStoreSourceApp] = []
+        apps.reserveCapacity(response.apps?.count ?? 0)
+        for (index, appResponse) in (response.apps ?? []).enumerated() {
+            if let app = buildApp(from: appResponse, baseURL: baseURL, fallbackTint: response.tintColor, index: index, seenBundleIdentifiers: &seenBundleIdentifiers) {
+                apps.append(app)
+            }
         }
         return AltStoreSource(
             name: name,
             identifier: response.identifier,
             subtitle: response.subtitle,
             description: response.description,
-            iconURL: url(for: response.iconURL, baseURL: baseURL),
+            iconURL: url(for: response.iconURL ?? response.sourceicon, baseURL: baseURL),
             headerURL: url(for: response.headerURL, baseURL: baseURL),
             tintColor: color(from: response.tintColor),
             website: url(for: response.website, baseURL: baseURL),
@@ -484,15 +684,32 @@ enum AltStoreSourceLoader {
         )
     }
     
-    private static func buildApp(from response: AltStoreSourceAppResponse, baseURL: URL, fallbackTint: String?) -> AltStoreSourceApp? {
-        guard let name = response.name,
-              let bundleIdentifier = response.bundleIdentifier else {
+    private static func buildApp(from response: AltStoreSourceAppResponse, baseURL: URL, fallbackTint: String?, index: Int, seenBundleIdentifiers: inout Set<String>) -> AltStoreSourceApp? {
+        guard let name = response.name else {
             return nil
         }
-        
+
+        // Non-standard ("91-style") sources carry no
+        // bundleIdentifier at all; dropping those apps
+        // used to empty the whole source. Synthesize a
+        // stable ID from the fields that distinguish one
+        // entry from another (same name, different
+        // version / link / size stays distinct), and
+        // disambiguate the rare exact duplicate with its
+        // position in the source. Real bundle IDs are
+        // never rewritten.
+        let bundleIdentifier: String
+        if let rawIdentifier = response.bundleIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !rawIdentifier.isEmpty {
+            bundleIdentifier = rawIdentifier
+            seenBundleIdentifiers.insert(rawIdentifier)
+        } else {
+            bundleIdentifier = synthesizedBundleIdentifier(name: name, response: response, index: index, seenBundleIdentifiers: &seenBundleIdentifiers)
+        }
+
         let versions = buildVersions(from: response, baseURL: baseURL)
         let latest = versions.first ?? buildLegacyVersion(from: response, baseURL: baseURL)
-        
+
         return AltStoreSourceApp(
             name: name,
             bundleIdentifier: bundleIdentifier,
@@ -505,8 +722,35 @@ enum AltStoreSourceLoader {
             versions: versions,
             releaseChannels: buildReleaseChannels(from: response, baseURL: baseURL),
             latestVersion: latest,
-            isBeta: response.beta ?? false
+            isBeta: response.beta ?? false,
+            versionString: latest?.version ?? response.version,
+            fallbackReleaseDate: parseDate(response.versionDate),
+            fallbackSize: response.size?.value,
+            isLocked: response.lock?.value ?? false
         )
+    }
+
+    /// A stable stand-in bundle ID for source entries
+    /// that do not carry one: `lc.compat.<hash>` over
+    /// name + version + download URL + size + icon URL,
+    /// so the same entry keeps the same ID across
+    /// refreshes while distinct entries stay distinct.
+    private static func synthesizedBundleIdentifier(name: String, response: AltStoreSourceAppResponse, index: Int, seenBundleIdentifiers: inout Set<String>) -> String {
+        let seed = [
+            name,
+            response.version ?? "",
+            response.downloadURL ?? "",
+            response.size?.value.map { String($0) } ?? "",
+            response.iconURL ?? ""
+        ].joined(separator: "|")
+        let digest = SHA256.hash(data: Data(seed.utf8))
+        let hex = digest.map { String(format: "%02x", $0) }.joined()
+        var candidate = "lc.compat.\(hex.prefix(16))"
+        if seenBundleIdentifiers.contains(candidate) {
+            candidate = "\(candidate).\(index)"
+        }
+        seenBundleIdentifiers.insert(candidate)
+        return candidate
     }
     
     private static func buildVersions(from response: AltStoreSourceAppResponse, baseURL: URL) -> [AltStoreSourceAppVersion] {

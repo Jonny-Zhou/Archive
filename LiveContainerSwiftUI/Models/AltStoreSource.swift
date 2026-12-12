@@ -46,6 +46,39 @@ struct AltStoreSourceApp: Identifiable, Hashable {
     var releaseChannels: [AltStoreSourceReleaseChannel] = []
     let latestVersion: AltStoreSourceAppVersion?
     let isBeta: Bool
+    /// Display fallbacks for entries without a usable
+    /// version record — chiefly locked apps in
+    /// non-standard sources, whose downloadURL is empty
+    /// so no AltStoreSourceAppVersion can be built, yet
+    /// whose version / date / size the source still
+    /// states at the app level.
+    let versionString: String?
+    let fallbackReleaseDate: Date?
+    let fallbackSize: Int64?
+    /// The source flags this app as locked (paid /
+    /// unlock-gated); it stays listed, with an
+    /// unavailable action button.
+    let isLocked: Bool
+
+    var displayVersion: String? {
+        latestVersion?.version ?? versionString
+    }
+
+    var displayReleaseDate: Date? {
+        latestVersion?.releaseDate ?? fallbackReleaseDate
+    }
+
+    var displaySize: Int64? {
+        latestVersion?.size ?? fallbackSize
+    }
+
+    /// Whether the bundle ID was synthesized for a
+    /// source entry that carried none (see
+    /// AltStoreSourceLoader): such IDs are internal
+    /// plumbing and never shown to the user.
+    var hasSynthesizedBundleIdentifier: Bool {
+        bundleIdentifier.hasPrefix("lc.compat.")
+    }
 }
 
 struct AltStoreSource: Identifiable, Hashable {
@@ -227,6 +260,11 @@ enum LCSourceAppButtonState {
     /// tapping it lifts the ignore instead of updating —
     /// it turns back into Update.
     case ignored
+    /// No installable version exists (a locked app in a
+    /// non-standard source, downloadURL empty): the
+    /// button rests disabled instead of offering a Get
+    /// that can only fail.
+    case unavailable
 
     var title: String {
         switch self {
@@ -234,6 +272,7 @@ enum LCSourceAppButtonState {
         case .open: return "lc.sources.action.open".loc
         case .update: return "lc.sources.action.update".loc
         case .ignored: return "lc.sources.action.ignored".loc
+        case .unavailable: return "lc.sources.action.locked".loc
         }
     }
 }
