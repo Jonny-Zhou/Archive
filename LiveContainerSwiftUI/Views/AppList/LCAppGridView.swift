@@ -38,6 +38,7 @@ struct LCAppGridView: View {
     let iconSize: Int
     let darkModeIcon: Bool
     let actions: LCAppGridActions
+    var onReorder: ((String, LCAppModel) -> Void)? = nil
 
 
 
@@ -72,6 +73,12 @@ struct LCAppGridView: View {
                     actions: actions,
                     onUninstall: { runUninstallFlow(app) }
                 )
+                .draggable(LCAppSortManager.shared.getUniqueIdentifier(for: app) ?? "")
+                .dropDestination(for: String.self) { items, _ in
+                    guard let dragged = items.first, !dragged.isEmpty else { return false }
+                    onReorder?(dragged, app)
+                    return true
+                }
             }
         }
     }

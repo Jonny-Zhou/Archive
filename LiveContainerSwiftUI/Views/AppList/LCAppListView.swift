@@ -799,17 +799,29 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     @ViewBuilder
     func appCollection(apps: [LCAppModel]) -> some View {
         if gridMode {
-            LCAppGridView(apps: apps, columns: effectiveGridColumns, iconSize: gridIconSize, darkModeIcon: darkModeIcon, actions: gridActions)
+            LCAppGridView(apps: apps, columns: effectiveGridColumns, iconSize: gridIconSize, darkModeIcon: darkModeIcon, actions: gridActions, onReorder: { dragged, target in sharedAppSortManager.moveApp(draggedId: dragged, before: target) })
         } else if effectiveListColumns > 1 {
             LazyVGrid(columns: listLayoutColumns, spacing: 12) {
                 ForEach(apps, id: \.self) { app in
                     appBannerWithClose(app)
+                        .draggable(sharedAppSortManager.getUniqueIdentifier(for: app) ?? "")
+                        .dropDestination(for: String.self) { items, _ in
+                            guard let dragged = items.first, !dragged.isEmpty else { return false }
+                            sharedAppSortManager.moveApp(draggedId: dragged, before: app)
+                            return true
+                        }
                 }
             }
         } else {
             LazyVStack {
                 ForEach(apps, id: \.self) { app in
                     appBannerWithClose(app)
+                        .draggable(sharedAppSortManager.getUniqueIdentifier(for: app) ?? "")
+                        .dropDestination(for: String.self) { items, _ in
+                            guard let dragged = items.first, !dragged.isEmpty else { return false }
+                            sharedAppSortManager.moveApp(draggedId: dragged, before: app)
+                            return true
+                        }
                 }
                 .transition(.scale)
             }
@@ -836,6 +848,13 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                         .contextMenu {
                             folderContextMenu(folder)
                         }
+                        .draggable("folder:\(folder.id.uuidString)")
+                        .dropDestination(for: String.self) { items, _ in
+                            guard let dragged = items.first, dragged.hasPrefix("folder:"),
+                                  let id = UUID(uuidString: String(dragged.dropFirst(7))) else { return false }
+                            folderStore.moveFolder(id: id, before: folder)
+                            return true
+                        }
                 }
             }
         } else if effectiveListColumns > 1 {
@@ -853,6 +872,13 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                         .contextMenu {
                             folderContextMenu(folder)
                         }
+                        .draggable("folder:\(folder.id.uuidString)")
+                        .dropDestination(for: String.self) { items, _ in
+                            guard let dragged = items.first, dragged.hasPrefix("folder:"),
+                                  let id = UUID(uuidString: String(dragged.dropFirst(7))) else { return false }
+                            folderStore.moveFolder(id: id, before: folder)
+                            return true
+                        }
                 }
             }
         } else {
@@ -869,6 +895,13 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                         }
                         .contextMenu {
                             folderContextMenu(folder)
+                        }
+                        .draggable("folder:\(folder.id.uuidString)")
+                        .dropDestination(for: String.self) { items, _ in
+                            guard let dragged = items.first, dragged.hasPrefix("folder:"),
+                                  let id = UUID(uuidString: String(dragged.dropFirst(7))) else { return false }
+                            folderStore.moveFolder(id: id, before: folder)
+                            return true
                         }
                 }
             }

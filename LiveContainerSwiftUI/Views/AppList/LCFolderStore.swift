@@ -78,6 +78,14 @@ final class LCFolderStore: ObservableObject {
         return folder
     }
 
+    func moveFolder(id: UUID, before target: LCFolder) {
+        guard id != target.id, let from = folders.firstIndex(where: { $0.id == id }) else { return }
+        let folder = folders.remove(at: from)
+        guard let to = folders.firstIndex(where: { $0.id == target.id }) else { folders.insert(folder, at: from); return }
+        folders.insert(folder, at: to)
+        save()
+    }
+
     func renameFolder(_ folder: LCFolder, to name: String) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty,
