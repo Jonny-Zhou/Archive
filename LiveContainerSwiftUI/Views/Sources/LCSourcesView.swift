@@ -137,6 +137,9 @@ struct LCSourcesView: View {
                         }
                     }
                 }
+                ToolbarItem(placement: .topBarLeading) {
+                    LCSideStoreEntryButton()
+                }
                 // The tweaks page's top-right pair, copied
                 // over (Ann 2026-11-27: she compared the
                 // two pages on device — the tweaks pair
