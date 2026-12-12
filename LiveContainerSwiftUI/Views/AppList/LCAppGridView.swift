@@ -698,8 +698,11 @@ private struct LCAppGridCell: View {
                     .font(.footnote)
                     .lineLimit(1)
                 Text(app.appInfo.version() ?? "")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    // Darkened (Jonny 2026-12-13): the
+                    // secondary caption washed out over
+                    // wallpaper. 80% primary, semibold.
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Color.primary.opacity(0.8))
                     .lineLimit(1)
             }
             .multilineTextAlignment(.center)
