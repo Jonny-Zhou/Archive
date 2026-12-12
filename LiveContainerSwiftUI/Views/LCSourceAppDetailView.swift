@@ -118,8 +118,15 @@ struct LCSourceAppDetailView: View {
                             Text(versionOnlyText(latest))
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
+                        } else if let versionString = app.versionString {
+                            // Locked entry in a non-standard
+                            // source: no version record, but
+                            // the source still states one.
+                            Text(versionString)
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
                         }
-                        if let size = app.latestVersion?.size {
+                        if let size = app.displaySize {
                             Text(ByteCountFormatter.string(fromByteCount: size, countStyle: .file))
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
@@ -286,7 +293,7 @@ struct LCSourceAppDetailView: View {
                     activeToast.undo?()
                     dismissToast()
                 }
-                .padding(.top, 6)
+                .padding(.top, 54)
                 .transition(.move(edge: .top).combined(with: .opacity))
                 .zIndex(1)
             }
