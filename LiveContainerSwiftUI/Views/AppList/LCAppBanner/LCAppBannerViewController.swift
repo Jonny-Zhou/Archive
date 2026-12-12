@@ -296,7 +296,7 @@ final class LCAppBannerViewController: UIViewController, UIContextMenuInteractio
         let parameters = UIPreviewParameters()
         let cardColor = (bannerView.visualBackgroundView.backgroundColor ?? .systemBackground).withAlphaComponent(1)
         parameters.backgroundColor = cardColor
-        parameters.visiblePath = UIBezierPath(roundedRect: bannerView.bounds.insetBy(dx: -5, dy: 0), cornerRadius: 22)
+        parameters.visiblePath = UIBezierPath(roundedRect: bannerView.bounds, cornerRadius: 22)
         // Glass effect renders black in snapshots; hide it for
         // the preview and fill with the card color instead.
         bannerView.glassBackgroundView.isHidden = true
@@ -308,7 +308,7 @@ final class LCAppBannerViewController: UIViewController, UIContextMenuInteractio
         }
         bannerView.glassBackgroundView.isHidden = false
         let snapshotView = UIImageView(image: snapshot)
-        snapshotView.frame = bannerView.bounds.insetBy(dx: -5, dy: 0)
+        snapshotView.frame = bannerView.bounds
         let target = UIPreviewTarget(container: view.superview ?? view, center: view.center)
         return UITargetedPreview(view: snapshotView, parameters: parameters, target: target)
     }
