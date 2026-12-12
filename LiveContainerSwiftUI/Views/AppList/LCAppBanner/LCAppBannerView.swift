@@ -187,7 +187,11 @@ final class LCAppBannerRootView: UIView {
             // scrolling was rebuilding it every update -> stutter).
             if lastGlassTint != mainColor {
                 lastGlassTint = mainColor
-                let glass = UIGlassEffect(style: .clear)
+                // Regular glass, matching the sources
+                // page cards (Jonny 2026-12-13): the
+                // clear style read as too glassy over
+                // time. Same 0.18 icon tint.
+                let glass = UIGlassEffect(style: .regular)
                 glass.tintColor = mainColor.withAlphaComponent(0.18)
                 glassBackgroundView.effect = glass
             }
