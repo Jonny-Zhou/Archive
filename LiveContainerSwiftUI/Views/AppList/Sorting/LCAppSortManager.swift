@@ -84,6 +84,20 @@ class LCAppSortManager: ObservableObject {
     
     init() {
         self.customSortOrder = LCUtils.appGroupUserDefault.array(forKey: "LCCustomSortOrder") as? [String] ?? []
+        // Drag-to-reorder is gone (Jonny 2026-12-13,
+        // #64 follow-up: too buggy — folders are
+        // managed from the long-press menu again),
+        // and with it the 自定义 sort. A stored
+        // custom selection migrates to installation
+        // date; the stored manual order itself is
+        // kept on disk, just never applied. The
+        // .custom case stays in the enum so the
+        // stored raw value still decodes for this
+        // migration; the sort menu no longer
+        // offers it.
+        if appSortType == .custom {
+            appSortType = .installationDate
+        }
         
         DataManager.shared.model.$apps
             .sink { newValue in
@@ -176,78 +190,6 @@ class LCAppSortManager: ObservableObject {
         }
     }
     
-    /// Drag reorder commit (Jonny 2026-12-13): the
-    /// drag previewed the new order live; this
-    /// lands it. `collectionIds` is the dragged
-    /// collection's full preview order (the App
-    /// page's ungrouped apps, one folder's apps, or
-    /// the hidden apps) and `previewIndex` the
-    /// dragged app's slot in it. The shared custom
-    /// order keeps every other app's relative place:
-    /// the dragged id is reinserted next to its
-    /// preview neighbours, so dragging inside a
-    /// folder or the hidden section never reshuffles
-    /// the rest. Switches to custom sort — the
-    /// menu's 自定义 entry shows it selected
-    /// (restored Jonny 2026-12-13, #57), but no
-    /// page ever pops.
-    func commitDragOrder(draggedId: String, collectionIds: [String], previewIndex: Int) {
-        // Crash hardening (#58): never write an
-        // order for an empty id, and clamp the
-        // preview index into the neighbours range
-        // before any indexing below.
-        guard !draggedId.isEmpty else { return }
-        let previewIndex = min(max(previewIndex, 0), max(collectionIds.count - 1, 0))
-        var order = customSortOrder
-        // Seed from the current display order when
-        // the stored order does not know the dragged
-        // app or its neighbours (first drag ever, or
-        // an order written before these apps existed).
-        let neighbours = collectionIds.filter { $0 != draggedId }
-        if !order.contains(draggedId) || neighbours.contains(where: { !order.contains($0) }) {
-            var seen = Set<String>()
-            order = (sortedApps + sortedHiddenApps)
-                .compactMap { getUniqueIdentifier(for: $0) }
-                .filter { seen.insert($0).inserted }
-        }
-        order.removeAll { $0 == draggedId }
-        if previewIndex < neighbours.count,
-           let to = order.firstIndex(of: neighbours[previewIndex]) {
-            order.insert(draggedId, at: to)
-        } else if let last = neighbours.last,
-                  let after = order.firstIndex(of: last) {
-            order.insert(draggedId, at: after + 1)
-        } else {
-            order.append(draggedId)
-        }
-        // Dedupe before writing (#58): a duplicated
-        // id in the stored order would surface as
-        // duplicate ForEach identities downstream.
-        var dedupeSeen = Set<String>()
-        order = order.filter { dedupeSeen.insert($0).inserted }
-        // Land it beyond argument (Jonny
-        // 2026-12-13, #57: the drop snapped back
-        // under 安装时间）: switch to custom first
-        // so the order sink re-sorts too, write
-        // the order, then recompute both lists
-        // synchronously — no path leaves the old
-        // sort's arrangement on screen. Animations
-        // stay disabled (#58): the cards already
-        // sit on their target slots by offset, so
-        // the re-layout must be invisible, not a
-        // second spring on top of the first.
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        withTransaction(transaction) {
-            if appSortType != .custom { appSortType = .custom }
-            customSortOrder = order
-            sortedApps = getSortedApps(DataManager.shared.model.apps, sortType: .custom, customSortOrder: order)
-            if DataManager.shared.model.isHiddenAppUnlocked {
-                sortedHiddenApps = getSortedApps(DataManager.shared.model.hiddenApps, sortType: .custom, customSortOrder: order)
-            }
-        }
-    }
-
     private func sortByCustomOrder(_ appList: [LCAppModel], customSortOrder: [String]) -> [LCAppModel] {
         if customSortOrder.isEmpty {
             return appList.sorted { $0.appInfo.displayName().localizedStandardCompare($1.appInfo.displayName()) == .orderedAscending }

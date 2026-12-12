@@ -113,9 +113,6 @@ struct LCSourceAppBanner: View {
     @ObservedObject private var store = LCDownloadStore.shared
     @ObservedObject private var iconCache = SourceIconCache.shared
     @State private var showDetail = false
-    /// The list card's copy button checkmark flash,
-    /// mirroring the native card's copied state.
-    @State private var copiedFlash = false
     /// The icon main-hue color once this card's icon
     /// has loaded, tagged with the URL it came from
     /// so a recycled card never wears the previous
@@ -241,48 +238,47 @@ struct LCSourceAppBanner: View {
     /// continuous corner, 14pt horizontal padding,
     /// 52pt icon with a 16pt continuous corner,
     /// 10pt between the icon column and the text
-    /// column, regular glass tinted 0.18 with the
+    /// column, regular glass tinted 0.12 with the
     /// icon's main-hue color. The grids outside
     /// already match too (12pt column and row
     /// spacing, 16pt page padding on both pages).
     ///
-    /// The information hierarchy is the native
-    /// large card's, trimmed to what a half-width
-    /// card can actually show (Jonny 2026-12-13,
-    /// #57: the subtitle line went — a card this
-    /// small never shows it whole): name with the
-    /// beta badge after it, the date · size line
-    /// (the install status while a job runs), and
-    /// on the right the copy-link and install
-    /// buttons on one row with the version under
-    /// them right-aligned. The source capsule
-    /// keeps its spot under the icon in the left
-    /// column. Every type size is fixed across
-    /// cards — nothing shrink-fits (Jonny's
-    /// baseline: same sizes on every card, long
-    /// versions core-trimmed instead). The card
-    /// is 100pt tall and fixed, so the lazy grid
-    /// still computes row offsets arithmetically
-    /// instead of measuring cards, which is what
-    /// keeps a 23k-card mode swap fast. The install
-    /// control is the same LCSourceInstallButton
-    /// the detail page uses, so ring / cloud /
-    /// capsule behavior is unchanged.
+    /// The information hierarchy (Jonny
+    /// 2026-12-13, #64 follow-up): the left column
+    /// is the icon with the version under it; the
+    /// right column is name with the beta badge
+    /// after it, the date · size line (the install
+    /// status while a job runs), the source
+    /// capsule under that, left-aligned with the
+    /// name, and the install capsule resting in
+    /// the bottom-right corner. No copy-link
+    /// button on the card any more (the long-press
+    /// menu keeps the action). Every type size is
+    /// fixed across cards — nothing shrink-fits
+    /// (Jonny's baseline: same sizes on every
+    /// card, long versions core-trimmed instead).
+    /// The card is 106pt tall and fixed, so the
+    /// lazy grid still computes row offsets
+    /// arithmetically instead of measuring cards,
+    /// which is what keeps a 23k-card mode swap
+    /// fast. The install control is the same
+    /// LCSourceInstallButton the detail page
+    /// uses, so ring / cloud / capsule behavior
+    /// is unchanged.
     /// The list card's fixed-size metrics, chosen
     /// by the width the grid actually gave the
     /// card (Jonny 2026-12-13, #60 follow-up).
     /// The card's row is built from fixed widths
-    /// (icon column, copy button, install pill),
-    /// and a frame cannot shrink below its
-    /// content's minimum — at the old fixed sizes
-    /// the row's minimum (208pt) beat the column
-    /// width (198pt on Jonny's phone), so cards
-    /// drew wider than their cells and overlapped
-    /// their neighbours. Each tier's sizes sum to
-    /// less than the column widths it serves, so
-    /// the content always fits its cell: the
-    /// wide tier keeps the App card's 52pt icon
-    /// and the 66pt three-character pill; narrower
+    /// (icon column, install pill), and a frame
+    /// cannot shrink below its content's minimum
+    /// — at the old fixed sizes the row's minimum
+    /// beat the column width and cards drew wider
+    /// than their cells, overlapping their
+    /// neighbours. Each tier's sizes sum to less
+    /// than the column widths it serves, so the
+    /// content always fits its cell: the wide
+    /// tier keeps the App card's 52pt icon and
+    /// the 72pt three-character pill; narrower
     /// columns step the icon, gaps and pill down
     /// together, keeping every proportion.
     private struct ListCardMetrics {
@@ -290,60 +286,47 @@ struct LCSourceAppBanner: View {
         let iconSize: CGFloat
         let columnWidth: CGFloat
         let columnSpacing: CGFloat
-        let copyWidth: CGFloat
-        let buttonGap: CGFloat
         let installWidth: CGFloat
 
         init(cardWidth: CGFloat) {
             if cardWidth >= 194 {
-                hPadding = 12; iconSize = 52; columnWidth = 60
-                columnSpacing = 8; copyWidth = 26; buttonGap = 10
-                installWidth = 66
+                hPadding = 12; iconSize = 52; columnWidth = 64
+                columnSpacing = 8; installWidth = 72
             } else if cardWidth >= 150 {
-                hPadding = 10; iconSize = 44; columnWidth = 48
-                columnSpacing = 6; copyWidth = 22; buttonGap = 8
-                installWidth = 60
+                hPadding = 10; iconSize = 44; columnWidth = 52
+                columnSpacing = 6; installWidth = 64
             } else {
-                hPadding = 8; iconSize = 36; columnWidth = 42
-                columnSpacing = 4; copyWidth = 18; buttonGap = 6
-                installWidth = 52
+                hPadding = 8; iconSize = 36; columnWidth = 44
+                columnSpacing = 4; installWidth = 54
             }
         }
 
         var iconCorner: CGFloat { iconSize * 0.3 }
-        /// The two buttons' combined width: the
-        /// version line centres inside exactly
-        /// this width, so it can never push the
-        /// buttons or spill past the card.
-        func buttonsWidth(hasCopy: Bool) -> CGFloat {
-            (hasCopy ? copyWidth + buttonGap : 0) + installWidth
-        }
     }
 
     private var listCard: some View {
         GeometryReader { proxy in
             let metrics = ListCardMetrics(cardWidth: proxy.size.width)
-            HStack(alignment: .center, spacing: metrics.columnSpacing) {
-                // Fixed-width column (Jonny
-                // 2026-12-13, #58 follow-up): the
-                // capsule's width varies with the
-                // source name, and a content-sized
-                // column let the icon's centre
-                // wander card to card. At a fixed
-                // width the icon and the capsule
-                // share one centre line on every
-                // card; long names truncate inside
-                // the capsule.
-                VStack(spacing: 0) {
+            HStack(alignment: .top, spacing: metrics.columnSpacing) {
+                // Fixed-width column: the icon and
+                // the version under it share one
+                // centre line on every card. The
+                // version sits in exactly the
+                // column's width, so a long arrow
+                // version truncates inside the
+                // column instead of spilling over
+                // the text column.
+                VStack(spacing: 5) {
                     SourceIconView(url: app.iconURL)
                         .frame(width: metrics.iconSize, height: metrics.iconSize)
                         .clipShape(RoundedRectangle(cornerRadius: metrics.iconCorner, style: .continuous))
-                    // Breathing room under the icon
-                    // (Jonny 2026-12-13, #57: at 4pt
-                    // the capsule read as stuck to
-                    // the icon).
-                    sourceCapsule(maxWidth: metrics.columnWidth)
-                        .padding(.top, 8)
+                    if let version = versionUnderIconText {
+                        Text(version)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Color.primary.opacity(0.85))
+                            .lineLimit(1)
+                            .frame(width: metrics.columnWidth, alignment: .center)
+                    }
                 }
                 .frame(width: metrics.columnWidth)
                 VStack(alignment: .leading, spacing: 3) {
@@ -354,37 +337,15 @@ struct LCSourceAppBanner: View {
                         }
                     }
                     dateSizeLine
-                    Spacer(minLength: 0)
-                    // Copy and install share one
-                    // baseline row (Jonny
-                    // 2026-12-13, #57), the copy
-                    // button clearly left of the
-                    // capsule (#58 follow-up). The
-                    // version centres in a container
-                    // exactly as wide as the two
-                    // buttons together — a fixed
-                    // width, so a long arrow version
-                    // truncates inside it instead of
-                    // overflowing the card (the #60
-                    // zero-width frame let it spill
-                    // symmetrically over the
-                    // neighbours).
-                    VStack(alignment: .center, spacing: 2) {
-                        HStack(alignment: .center, spacing: metrics.buttonGap) {
-                            if app.latestVersion?.downloadURL != nil {
-                                copyLinkButton(width: metrics.copyWidth)
-                            }
-                            LCSourceInstallButton(app: app, buttonState: buttonState, tint: primaryColor, compact: true, compactWidth: metrics.installWidth, action: action)
-                        }
-                        if let version = versionUnderButtonText {
-                            Text(version)
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(Color.primary.opacity(0.85))
-                                .lineLimit(1)
-                                .frame(width: metrics.buttonsWidth(hasCopy: app.latestVersion?.downloadURL != nil), alignment: .center)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    sourceCapsule
+                        .padding(.top, 1)
+                    Spacer(minLength: 4)
+                    // The install capsule rests in
+                    // the card's bottom-right
+                    // corner (Jonny 2026-12-13,
+                    // #64 follow-up).
+                    LCSourceInstallButton(app: app, buttonState: buttonState, tint: primaryColor, compact: true, compactWidth: metrics.installWidth, action: action)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
                 }
                 Spacer(minLength: 0)
             }
@@ -392,7 +353,7 @@ struct LCSourceAppBanner: View {
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         }
-        .frame(height: 100)
+        .frame(height: 106)
         .background { listCardBackground }
         .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         .onTapGesture { showDetail = true }
@@ -434,17 +395,19 @@ struct LCSourceAppBanner: View {
         return LCSourceBannerRootView.dateSizeText(app: app)
     }
 
-    /// The version under the install button,
-    /// right-aligned like the native card's:
-    /// "installed→latest" while an update waits,
-    /// otherwise the latest version the source
-    /// states — both core-trimmed (Jonny
-    /// 2026-12-13, #57). The arrow keys off the
-    /// button state, the same judgement that
-    /// shows 更新， so the two can never disagree
-    /// (the old lcIsVersion re-check could hide
-    /// the arrow under a visible 更新 button).
-    private var versionUnderButtonText: String? {
+    /// The version under the icon (Jonny
+    /// 2026-12-13, #64 follow-up: it moved from
+    /// under the install button to the icon
+    /// column): "installed→latest" while an
+    /// update waits, otherwise the latest
+    /// version the source states — both
+    /// core-trimmed (#57). The arrow keys off
+    /// the button state, the same judgement
+    /// that shows 更新， so the two can never
+    /// disagree (the old lcIsVersion re-check
+    /// could hide the arrow under a visible
+    /// 更新 button).
+    private var versionUnderIconText: String? {
         if let installedVersion, let latest = app.latestVersion,
            buttonState == .update || buttonState == .ignored
                || lcIsVersion(latest.version, newerThan: installedVersion) {
@@ -453,38 +416,12 @@ struct LCSourceAppBanner: View {
         return app.displayVersion.map(lcCoreVersion)
     }
 
-    /// The native card's copy-link button: copies
-    /// the latest download URL (the page answers
-    /// with its toast), flashing a checkmark the
-    /// way the UIKit card does. Shown only when a
-    /// download URL exists — the native card's
-    /// rule, so it never flashes having copied
-    /// nothing.
-    private func copyLinkButton(width: CGFloat) -> some View {
-        Button {
-            copyAction()
-            copiedFlash = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
-                copiedFlash = false
-            }
-        } label: {
-            Image(systemName: copiedFlash ? "checkmark" : "doc.on.doc")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(Color.primary.opacity(0.75))
-                .frame(width: width, height: 30)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("lc.sources.detail.copyDownloadURL".loc)
-    }
-
     /// The source capsule: the source's own badge
     /// color as a solid fill (the UIKit banner badge's
-    /// treatment), width following the text, capped
-    /// so a long source name shrinks instead of
-    /// squeezing the text column. The name is the
-    /// cleaned display name, so promotional tails
-    /// never stretch the capsule.
+    /// treatment), width following the text. The
+    /// name is the short name (lcShortName), so it
+    /// always shows whole — 热门， 91Sign, 聚合 —
+    /// instead of truncating mid-word.
     ///
     /// Text color (Jonny 2026-12-13, device feedback:
     /// unreadable): black or white, whichever gives
@@ -500,16 +437,16 @@ struct LCSourceAppBanner: View {
     /// the capsule (Jonny 2026-12-13: the hairline
     /// added against busy wallpaper read as an ugly
     /// outline on device).
-    private func sourceCapsule(maxWidth: CGFloat) -> some View {
+    private var sourceCapsule: some View {
         let fill = source.badgeColor ?? Color.primary
         let textColor = lcContrastingTextColor(on: fill)
-        return Text(source.lcDisplayName)
+        return Text(source.lcShortName)
             .font(.system(size: 10, weight: .semibold))
             .foregroundStyle(textColor)
             .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
             .padding(.horizontal, 7)
             .padding(.vertical, 2)
-            .frame(maxWidth: maxWidth)
             .background(Capsule().fill(fill))
     }
 
@@ -525,22 +462,25 @@ struct LCSourceAppBanner: View {
     }
 
     /// Icon-tinted Liquid Glass, the App page list
-    /// cards' treatment: regular glass, 0.18 tint
+    /// cards' treatment: regular glass, 0.12 tint
     /// of the icon main-hue color (the tint ignores
     /// the dynamic-colors toggle, as the App card's
-    /// does). Below iOS 26 (or with glass switched
-    /// off) the App card's fallback stands in:
-    /// half-alpha tint, or the flat banner color
+    /// does) under the thinner card frost — cards
+    /// let more wallpaper through than the settings
+    /// slabs do (Jonny 2026-12-13, #64 follow-up).
+    /// Below iOS 26 (or with glass switched off)
+    /// the App card's fallback stands in: a
+    /// lighter tint fill, or the flat banner color
     /// with dynamic colors off.
     @ViewBuilder
     private var listCardBackground: some View {
         if #available(iOS 26.0, *), SharedModel.isLiquidGlassEnabled {
             Color.clear
-                .glassEffect(.regular.tint(iconTintColor.opacity(0.18)), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-                .overlay { LCFrostOverlay(shape: RoundedRectangle(cornerRadius: 22, style: .continuous)) }
+                .glassEffect(.regular.tint(iconTintColor.opacity(0.12)), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .overlay { LCCardFrostOverlay(shape: RoundedRectangle(cornerRadius: 22, style: .continuous)) }
         } else {
             RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .fill(dynamicColors ? primaryColor.opacity(0.5) : Color("AppBannerBG"))
+                .fill(dynamicColors ? primaryColor.opacity(0.35) : Color("AppBannerBG"))
         }
     }
 
@@ -960,7 +900,7 @@ final class LCSourceBannerRootView: UIView {
     let glassBackgroundView = UIVisualEffectView(effect: nil)
     private var lastGlassTint: UIColor?
     /// The card's on-screen background color for the
-    /// long-press snapshot: the glass tint at 0.18
+    /// long-press snapshot: the glass tint at 0.12
     /// while glass is up (the visual background is
     /// clear then), otherwise the flat fill. The
     /// preview composites it over the system
@@ -1073,9 +1013,10 @@ final class LCSourceBannerRootView: UIView {
         glassBackgroundView.clipsToBounds = true
         glassBackgroundView.isUserInteractionEnabled = false
         addSubview(glassBackgroundView)
-        // Light-mode frost over the glass (Jonny
-        // 2026-12-13, #57), the App card's layer.
-        lcInstallFrost(in: glassBackgroundView)
+        // Card frost over the glass (Jonny
+        // 2026-12-13, #57; thinned #64 follow-up),
+        // the App card's layer.
+        lcInstallCardFrost(in: glassBackgroundView)
 
         iconImageView.contentMode = .scaleAspectFill
         iconImageView.layer.cornerRadius = 56 * 0.2
@@ -1197,25 +1138,27 @@ final class LCSourceBannerRootView: UIView {
         if #available(iOS 26.0, *), SharedModel.isLiquidGlassEnabled {
             // Icon-tinted Liquid Glass, the App page
             // card's treatment (Jonny 2026-12-13):
-            // regular glass, 0.18 tint of the icon
-            // main-hue color. The effect is rebuilt
-            // only when the tint changes — update()
-            // runs on every SwiftUI render, and the
-            // App card learned the rebuild-every-time
-            // stutter the hard way.
+            // regular glass, 0.12 tint of the icon
+            // main-hue color (thinned #64 follow-up
+            // so more wallpaper shows through). The
+            // effect is rebuilt only when the tint
+            // changes — update() runs on every
+            // SwiftUI render, and the App card
+            // learned the rebuild-every-time stutter
+            // the hard way.
             if lastGlassTint != configuration.iconColor {
                 lastGlassTint = configuration.iconColor
                 let glass = UIGlassEffect(style: .regular)
-                glass.tintColor = configuration.iconColor.withAlphaComponent(0.18)
+                glass.tintColor = configuration.iconColor.withAlphaComponent(0.12)
                 glassBackgroundView.effect = glass
             }
             visualBackgroundView.backgroundColor = .clear
-            snapshotBackgroundColor = configuration.iconColor.withAlphaComponent(0.18)
+            snapshotBackgroundColor = configuration.iconColor.withAlphaComponent(0.12)
         } else {
             glassBackgroundView.effect = nil
             lastGlassTint = nil
             visualBackgroundView.backgroundColor = configuration.dynamicColors
-                ? configuration.primaryColor.withAlphaComponent(0.5)
+                ? configuration.primaryColor.withAlphaComponent(0.35)
                 : opaqueBackgroundColor
             snapshotBackgroundColor = visualBackgroundView.backgroundColor ?? .systemBackground
         }

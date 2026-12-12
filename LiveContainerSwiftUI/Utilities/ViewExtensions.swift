@@ -363,6 +363,57 @@ func lcFrostUIColor() -> UIColor {
     }
 }
 
+/// The card frost: the same idea as LCFrostOverlay
+/// at roughly half strength (Jonny 2026-12-13,
+/// #64 follow-up: the App/source/folder cards
+/// read too milky over the wallpaper and should
+/// let more of it through). Cards carry their
+/// own type at full label strength, so a thinner
+/// floor still keeps them readable; the settings
+/// Form slabs keep the full-strength frost above,
+/// whose headers and footers sit straight on the
+/// wallpaper.
+struct LCCardFrostOverlay<S: Shape>: View {
+    let shape: S
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        shape.fill(colorScheme == .dark
+            ? Color.black.opacity(0.05)
+            : Color.white.opacity(0.16))
+    }
+}
+
+/// The card frost as a dynamic UIColor, for the
+/// UIKit card glass (the two banner cards).
+func lcCardFrostUIColor() -> UIColor {
+    UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor.black.withAlphaComponent(0.05)
+            : UIColor.white.withAlphaComponent(0.16)
+    }
+}
+
+/// Installs the card frost view into a glass
+/// effect view's content view, pinned to its
+/// edges. Idempotent by tag, like lcInstallFrost.
+func lcInstallCardFrost(in effectView: UIVisualEffectView) {
+    let tag = 774413
+    if effectView.contentView.subviews.contains(where: { $0.tag == tag }) { return }
+    let frost = UIView()
+    frost.tag = tag
+    frost.isUserInteractionEnabled = false
+    frost.backgroundColor = lcCardFrostUIColor()
+    frost.translatesAutoresizingMaskIntoConstraints = false
+    effectView.contentView.addSubview(frost)
+    NSLayoutConstraint.activate([
+        frost.leadingAnchor.constraint(equalTo: effectView.contentView.leadingAnchor),
+        frost.trailingAnchor.constraint(equalTo: effectView.contentView.trailingAnchor),
+        frost.topAnchor.constraint(equalTo: effectView.contentView.topAnchor),
+        frost.bottomAnchor.constraint(equalTo: effectView.contentView.bottomAnchor),
+    ])
+}
+
 /// Installs the frost view into a glass effect
 /// view's content view, pinned to its edges.
 /// Idempotent by tag, so update paths that run
@@ -541,18 +592,6 @@ struct LCGlassFormModifier: ViewModifier {
 extension View {
     func lcGlassForm() -> some View {
         modifier(LCGlassFormModifier())
-    }
-
-    /// scrollDisabled behind its iOS 16 availability
-    /// gate (the drag lock): below 16 the scroll
-    /// view simply keeps scrolling, as before.
-    @ViewBuilder
-    func lcScrollDisabled(_ disabled: Bool) -> some View {
-        if #available(iOS 16.0, *) {
-            scrollDisabled(disabled)
-        } else {
-            self
-        }
     }
 }
 

@@ -78,27 +78,6 @@ final class LCFolderStore: ObservableObject {
         return folder
     }
 
-    /// Drag reorder commit: the preview order the
-    /// drag showed becomes the folder order, the
-    /// dragged folder landing at `index`.
-    func moveFolder(id: UUID, toIndex index: Int) {
-        guard let from = folders.firstIndex(where: { $0.id == id }) else { return }
-        let target = min(max(index, 0), folders.count - 1)
-        guard target != from else { return }
-        // Animations disabled (#58): the dragged
-        // folder already sits on its target slot
-        // by offset; the re-layout lands invisibly
-        // instead of springing a second time.
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        withTransaction(transaction) {
-            let folder = folders.remove(at: from)
-            folders.insert(folder, at: target)
-        }
-        save()
-    }
-
-
     func renameFolder(_ folder: LCFolder, to name: String) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty,
@@ -248,26 +227,27 @@ extension LCFolderStore {
 /// secondary background where glass is unavailable.
 ///
 /// Same recipe as the app cards (Jonny 2026-12-13): regular
-/// glass tinted with an icon's main colour at 0.18 — for a
-/// folder, its first preview app's colour, extracted with
-/// the banner's own extractor so the two can't drift apart.
-/// An empty folder (no preview app) stays untinted, and the
-/// non-glass fallback mirrors the banner's tinted fill.
+/// glass tinted with an icon's main colour at 0.12 under the
+/// card frost — for a folder, its first preview app's colour,
+/// extracted with the banner's own extractor so the two can't
+/// drift apart. An empty folder (no preview app) stays
+/// untinted, and the non-glass fallback mirrors the banner's
+/// tinted fill.
 @ViewBuilder
 func folderGlassBackground(cornerRadius: CGFloat, tint: Color? = nil) -> some View {
     if #available(iOS 26.0, *), SharedModel.isLiquidGlassEnabled {
         if let tint {
             Color.clear
-                .glassEffect(.regular.tint(tint.opacity(0.18)), in: RoundedRectangle(cornerRadius: cornerRadius))
-                .overlay { LCFrostOverlay(shape: RoundedRectangle(cornerRadius: cornerRadius)) }
+                .glassEffect(.regular.tint(tint.opacity(0.12)), in: RoundedRectangle(cornerRadius: cornerRadius))
+                .overlay { LCCardFrostOverlay(shape: RoundedRectangle(cornerRadius: cornerRadius)) }
         } else {
             Color.clear
                 .glassEffect(.regular, in: RoundedRectangle(cornerRadius: cornerRadius))
-                .overlay { LCFrostOverlay(shape: RoundedRectangle(cornerRadius: cornerRadius)) }
+                .overlay { LCCardFrostOverlay(shape: RoundedRectangle(cornerRadius: cornerRadius)) }
         }
     } else if let tint {
         RoundedRectangle(cornerRadius: cornerRadius)
-            .fill(tint.opacity(0.5))
+            .fill(tint.opacity(0.35))
     } else {
         RoundedRectangle(cornerRadius: cornerRadius)
             .fill(Color(.secondarySystemBackground))
@@ -400,13 +380,6 @@ struct LCFolderBannerRow: View {
 struct LCFolderPageView<Content: View>: View {
     let folder: LCFolder
     let apps: () -> [LCAppModel]
-    /// The App page's drag controller and this
-    /// page's drag scope, so folder-page cards drag
-    /// with the same body-follows-finger reorder
-    /// (own frames, own scroll lock, cancelled on
-    /// the way out so no lock outlives the page).
-    @ObservedObject var dragController: LCDragController
-    var dragScope: String = ""
     @ViewBuilder let content: ([LCAppModel]) -> Content
 
     @ObservedObject private var store = LCFolderStore.shared
@@ -427,14 +400,6 @@ struct LCFolderPageView<Content: View>: View {
                 content(folderApps)
                     .padding()
             }
-        }
-        .coordinateSpace(name: LCDragSpace.name)
-        .onPreferenceChange(LCDragFrameKey.self) { frames in
-            dragController.setFrames(frames, scope: dragScope)
-        }
-        .lcScrollDisabled(dragController.isScrollLocked)
-        .onDisappear {
-            dragController.cancel()
         }
         .navigationTitle(currentFolder?.name ?? folder.name)
         .navigationBarTitleDisplayMode(.inline)

@@ -111,10 +111,12 @@ final class LCAppBannerRootView: UIView {
         runControl.translatesAutoresizingMaskIntoConstraints = false
         addSubview(visualBackgroundView)
         addSubview(glassBackgroundView)
-        // Light-mode frost over the glass (Jonny
-        // 2026-12-13, #57): regular glass over a
-        // bright wallpaper washed the type out.
-        lcInstallFrost(in: glassBackgroundView)
+        // Card frost over the glass (Jonny
+        // 2026-12-13, #57; thinned #64 follow-up
+        // so more wallpaper shows through):
+        // regular glass over a bright wallpaper
+        // washed the type out.
+        lcInstallCardFrost(in: glassBackgroundView)
         addSubview(iconImageView)
         addSubview(detailStack)
         addSubview(runControl)
@@ -201,16 +203,17 @@ final class LCAppBannerRootView: UIView {
                 // Regular glass, matching the sources
                 // page cards (Jonny 2026-12-13): the
                 // clear style read as too glassy over
-                // time. Same 0.18 icon tint.
+                // time. Same 0.12 icon tint (thinned
+                // #64 follow-up).
                 let glass = UIGlassEffect(style: .regular)
-                glass.tintColor = mainColor.withAlphaComponent(0.18)
+                glass.tintColor = mainColor.withAlphaComponent(0.12)
                 glassBackgroundView.effect = glass
             }
             visualBackgroundView.backgroundColor = .clear
         } else {
             glassBackgroundView.effect = nil
             visualBackgroundView.backgroundColor = dynamicColors
-                ? mainColor.withAlphaComponent(0.5)
+                ? mainColor.withAlphaComponent(0.35)
                 : (UIColor(named: "AppBannerBG") ?? .secondarySystemBackground)
         }
         runControl.update(

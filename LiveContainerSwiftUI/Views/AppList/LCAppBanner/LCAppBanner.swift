@@ -18,11 +18,6 @@ protocol LCAppBannerDelegate {
 
 struct LCAppBanner: UIViewControllerRepresentable {
     var delegate: LCAppBannerDelegate
-    /// True while this card is mid-drag: the
-    /// banner's context-menu interaction is
-    /// removed so the menu cannot pop over the
-    /// drag (see LCAppBannerViewController).
-    var suppressContextMenu: Bool = false
 
     @ObservedObject var model: LCAppModel
 
@@ -30,10 +25,9 @@ struct LCAppBanner: UIViewControllerRepresentable {
     @AppStorage("darkModeIcon", store: LCUtils.appGroupUserDefault) private var darkModeIcon = false
     private let sharedModel = DataManager.shared.model
 
-    init(appModel: LCAppModel, delegate: LCAppBannerDelegate, suppressContextMenu: Bool = false) {
+    init(appModel: LCAppModel, delegate: LCAppBannerDelegate) {
         _model = ObservedObject(wrappedValue: appModel)
         self.delegate = delegate
-        self.suppressContextMenu = suppressContextMenu
     }
 
     func makeUIViewController(context: Context) -> UIViewController {
@@ -45,7 +39,6 @@ struct LCAppBanner: UIViewControllerRepresentable {
         guard let viewController = uiViewController as? LCAppBannerViewController else {
             return
         }
-        viewController.setContextMenuSuppressed(suppressContextMenu)
         viewController.update(
             model: model,
             dynamicColors: dynamicColors,

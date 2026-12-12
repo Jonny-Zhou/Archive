@@ -51,29 +51,32 @@ struct LCSourceInstallButton: View {
     /// Compact pill for the list card (Jonny
     /// 2026-12-13): sized for the longest title —
     /// three characters （已跳过） — at a fixed
-    /// 66×30 so every state （获取/打开/更新/已跳过/
-    /// 锁定， plus cloud and ring) occupies the
-    /// same footprint on every card and nothing
-    /// truncates (#58 follow-up). Ignored when
+    /// width × 32 so every state （获取/打开/更新/
+    /// 已跳过/锁定， plus cloud and ring) occupies
+    /// the same footprint on every card and
+    /// nothing truncates (#58 follow-up). The
+    /// type went up a size to 14pt (#64
+    /// follow-up: the 12pt pill read small next
+    /// to the card's other type). Ignored when
     /// wide is true.
     var compact: Bool = false
-    /// The compact pill's fixed width. 66 is the
-    /// list card's three-character size; narrower
-    /// grid columns pass a smaller width so the
-    /// card's fixed-size row still fits its cell
-    /// (Jonny 2026-12-13, #60 follow-up: at 66 the
-    /// row's minimum width beat the column and
+    /// The compact pill's fixed width. 72 is the
+    /// list card's three-character size at the
+    /// 14pt pill font; narrower grid columns
+    /// pass a smaller width so the card's
+    /// fixed-size row still fits its cell (Jonny
+    /// 2026-12-13, #60 follow-up: an oversized
+    /// row minimum beat the column and
     /// neighbouring cards overlapped). Three
-    /// characters at the 12pt pill font need
-    /// ~50pt, so even the narrowest tier keeps
-    /// 已跳过 whole.
-    var compactWidth: CGFloat = 66
+    /// characters at 14pt need ~46pt, so even
+    /// the narrowest tier (56) keeps 已跳过 whole.
+    var compactWidth: CGFloat = 72
     let action: () -> Void
 
-    private var pillHeight: CGFloat { wide ? 36 : (compact ? 30 : 32) }
+    private var pillHeight: CGFloat { wide ? 36 : (compact ? 32 : 32) }
     private var pillWidth: CGFloat? { compact && !wide ? compactWidth : nil }
-    private var pillHPadding: CGFloat { wide ? 0 : (compact ? 6 : 18) }
-    private var pillFont: Font { compact ? .system(size: 12, weight: .bold) : .body.weight(.bold) }
+    private var pillHPadding: CGFloat { wide ? 0 : (compact ? 4 : 18) }
+    private var pillFont: Font { compact ? .system(size: 14, weight: .bold) : .body.weight(.bold) }
 
     @EnvironmentObject private var downloadHelper: DownloadHelper
     @ObservedObject private var store = LCDownloadStore.shared
@@ -108,7 +111,7 @@ struct LCSourceInstallButton: View {
                 }
                 .frame(height: 36)
             } else {
-                // Same 66×30 footprint as the capsule
+                // Same fixed footprint as the capsule
                 // states, ring centred inside it.
                 ring(phase: phase, size: compact ? 26 : 30)
                     .frame(width: pillWidth, height: pillHeight)
