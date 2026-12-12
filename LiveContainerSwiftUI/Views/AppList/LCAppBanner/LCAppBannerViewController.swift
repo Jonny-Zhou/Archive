@@ -28,6 +28,9 @@ final class LCAppBannerViewController: UIViewController, UIContextMenuInteractio
     private var touchIsDown = false
     private var pressFeedbackAlpha: CGFloat = 1
 
+    /// Jiggle edit mode: taps don't launch, no long-press menu.
+    var editInteractionSuppressed = false
+
     private func updatePressFeedback() {
         let alpha: CGFloat = (touchIsDown || configuration.model.isAppRunning) ? 0.7 : 1
         guard pressFeedbackAlpha != alpha else { return }
@@ -121,6 +124,7 @@ final class LCAppBannerViewController: UIViewController, UIContextMenuInteractio
     }
 
     @objc private func runButtonTapped() {
+        guard !editInteractionSuppressed else { return }
         if #available(iOS 16.0, *),
            let currentDataFolder = configuration.model.uiSelectedContainer?.folderName,
            MultitaskManager.isUsing(container: currentDataFolder) {
@@ -279,7 +283,8 @@ final class LCAppBannerViewController: UIViewController, UIContextMenuInteractio
         _ interaction: UIContextMenuInteraction,
         configurationForMenuAtLocation location: CGPoint
     ) -> UIContextMenuConfiguration? {
-        UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+        guard !editInteractionSuppressed else { return nil }
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
             self?.makeContextMenu()
         }
     }
