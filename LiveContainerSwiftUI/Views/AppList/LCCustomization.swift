@@ -259,3 +259,23 @@ final class LCIconCropViewController: UIViewController, UIScrollViewDelegate {
         dismiss(animated: true) { [onDone] in onDone(resized) }
     }
 }
+
+
+/// Drag-to-reorder (iOS 16+); no-op on older systems.
+struct ReorderDragModifier: ViewModifier {
+    let payload: String
+    let onDrop: (String) -> Void
+    func body(content: Content) -> some View {
+        if #available(iOS 16.0, *) {
+            content
+                .draggable(payload)
+                .dropDestination(for: String.self) { items, _ in
+                    guard let dragged = items.first, !dragged.isEmpty else { return false }
+                    onDrop(dragged)
+                    return true
+                }
+        } else {
+            content
+        }
+    }
+}
