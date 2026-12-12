@@ -182,6 +182,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
 
     @AppStorage("LCAppListGridMode", store: LCUtils.appGroupUserDefault) private var gridMode = false
     @AppStorage("LCAppGridColumns", store: LCUtils.appGroupUserDefault) private var gridColumns = 5
+    @AppStorage("LCAppListColumns", store: LCUtils.appGroupUserDefault) private var listColumns = 1
     @AppStorage("LCAppGridIconSize", store: LCUtils.appGroupUserDefault) private var gridIconSize = 0
 
     @EnvironmentObject private var sharedModel : SharedModel
@@ -786,10 +787,24 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         Array(repeating: GridItem(.flexible(), spacing: 16), count: effectiveGridColumns)
     }
 
+    var effectiveListColumns: Int {
+        min(max(listColumns, 1), 5)
+    }
+
+    var listLayoutColumns: [GridItem] {
+        Array(repeating: GridItem(.flexible(), spacing: 12), count: effectiveListColumns)
+    }
+
     @ViewBuilder
     func appCollection(apps: [LCAppModel]) -> some View {
         if gridMode {
             LCAppGridView(apps: apps, columns: effectiveGridColumns, iconSize: gridIconSize, darkModeIcon: darkModeIcon, actions: gridActions)
+        } else if effectiveListColumns > 1 {
+            LazyVGrid(columns: listLayoutColumns, spacing: 12) {
+                ForEach(apps, id: \.self) { app in
+                    appBannerWithClose(app)
+                }
+            }
         } else {
             LazyVStack {
                 ForEach(apps, id: \.self) { app in
@@ -814,6 +829,22 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                                      appCount: apps.count,
                                      iconSize: folderCellIconSize,
                                      darkModeIcon: darkModeIcon)
+                        .onTapGesture {
+                            openFolder(folder)
+                        }
+                        .contextMenu {
+                            folderContextMenu(folder)
+                        }
+                }
+            }
+        } else if effectiveListColumns > 1 {
+            LazyVGrid(columns: listLayoutColumns, spacing: 12) {
+                ForEach(folderStore.folders) { folder in
+                    let apps = folderApps(folder)
+                    LCFolderBannerRow(folder: folder,
+                                      previewApps: Array(apps.prefix(4)),
+                                      appCount: apps.count,
+                                      darkModeIcon: darkModeIcon)
                         .onTapGesture {
                             openFolder(folder)
                         }
