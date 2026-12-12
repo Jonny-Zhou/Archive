@@ -610,6 +610,7 @@ private struct LCGridIconHost: UIViewRepresentable {
                             },
                            ]))
         rest.append(LCFolderStore.shared.addToFolderMenu(for: app))
+        rest.append(contentsOf: LCCustomizationUI.menuActions(for: app))
         rest.append(UIAction(title: "lc.tabView.settings".loc,
                              image: UIImage(systemName: "gear")) { _ in
             actions.onOpenSettings(app)
@@ -621,7 +622,6 @@ private struct LCGridIconHost: UIViewRepresentable {
                 onUninstall()
             })
         }
-        rest.append(contentsOf: LCCustomizationUI.menuActions(for: app))
         if app.uiContainers.count > 1 {
             let containers = UIMenu(title: "Containers", children: app.uiContainers.map { container in
                 UIAction(title: container.name,
@@ -632,9 +632,9 @@ private struct LCGridIconHost: UIViewRepresentable {
             // An inline group renders with separators around it —
             // the UIMenu form of the SwiftUI menu's Divider below
             // the Containers submenu.
-            return UIMenu(children: [containers, UIMenu(title: "", options: .displayInline, children: rest)])
+            return UIMenu(children: [containers, UIMenu(title: app.appInfo.relativeBundlePath ?? "", options: .displayInline, children: rest)])
         }
-        return UIMenu(children: rest)
+        return UIMenu(children: [UIMenu(title: app.appInfo.relativeBundlePath ?? "", options: .displayInline, children: rest)])
     }
 }
 
