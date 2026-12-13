@@ -216,8 +216,8 @@ struct HomeMetrics: Equatable {
             // so Done leaves its minus badge clear too.
             dockPitch = min(
                 HomeDesign.columnPitch * scale,
-                (dockFrame.height - 24 * scale) / 4,
-                (dockFrame.midY - iconSize / 2 - top) / CGFloat(1.5)
+                (Double(dockFrame.height) - 24 * scale) / 4,
+                (Double(dockFrame.midY) - iconSize / 2 - Double(top)) / 1.5
             )
         } else if isDockFlush {
             // An iPhone with a Home button: iOS's layout for its screen, with
