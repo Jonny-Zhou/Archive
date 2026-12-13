@@ -3576,10 +3576,14 @@ private final class LCHiddenDockHandleView: UIView, UIGestureRecognizerDelegate 
     /// The handle's width is a fixed share of the dock's width
     /// (Ann 2026-11-25): resize the dock and the handle follows
     /// — and the collapse squash, which compresses the dock to
-    /// exactly this width, lands on it at any dock size.
-    static let handleWidthRatio: CGFloat = 16.0 / 90.0
+    /// exactly this width, lands on it at any dock size. The
+    /// share is the bead's (Jonny 2026-12-13, #65 follow-up:
+    /// the handle takes the LCSwitcher bead's form — a 30pt
+    /// bezel bulge at the default dock width, where the old
+    /// grip pill was 16).
+    static let handleWidthRatio: CGFloat = 30.0 / 90.0
     static func handleWidth(forDockWidth dockWidth: CGFloat) -> CGFloat {
-        min(max(dockWidth * handleWidthRatio, 12), 26)
+        min(max(dockWidth * handleWidthRatio, 26), 34)
     }
     // No fixed height: the manager sizes the handle to the
     // dock's collapsed height — the handle IS the dock squashed
@@ -3678,10 +3682,13 @@ private final class LCHiddenDockHandleView: UIView, UIGestureRecognizerDelegate 
         didSet { if pillWidth != oldValue { setNeedsLayout() } }
     }
 
-    /// How far the docked outline's root flares reach along
-    /// the wall, above and below the body. The frame always
-    /// reserves this much room at both ends; the flares
-    /// grow into it as the handle docks.
+    /// The room the frame reserves above and below
+    /// the body: the body (bulge or capsule) spans
+    /// the frame minus this at both ends, and the
+    /// drag clamp works on the body, so the sync
+    /// after a snap leaves the handle where it
+    /// landed. (Named for the root flares the
+    /// outline wore before the bead restyle.)
     static func flareLength(forPillWidth width: CGFloat) -> CGFloat { width * 0.75 }
     private var flareLength: CGFloat { Self.flareLength(forPillWidth: pillWidth) }
 
@@ -3701,86 +3708,111 @@ private final class LCHiddenDockHandleView: UIView, UIGestureRecognizerDelegate 
             tintView.backgroundColor = UIColor.white.withAlphaComponent(0.35)
         }
     }
+    /// The bead's bulge depth at rest, and pressed:
+    /// the LCSwitcher bead bulges 10.5pt in from the
+    /// wall at its 30pt width and deepens to 15
+    /// under a finger (Jonny 2026-12-13, #65
+    /// follow-up — the proportions come from
+    /// inspecting that module; the drawing here is
+    /// our own).
+    private var restingDepth: CGFloat { pillWidth * 0.35 }
+    private var pressedDepth: CGFloat { pillWidth * 0.5 }
+    private var currentDepth: CGFloat = 10.5
+
     /// The handle's outline: ONE closed path of fixed
-    /// structure (M C C L C C Z, cubics only, so any two
-    /// states interpolate cleanly under CABasicAnimation).
-    /// A pill body whose wall-side corners, when docked,
-    /// grow concave root flares that run along the screen
-    /// edge and melt the body into the wall — the pill and
-    /// the flares are a single outline, drawn in one go,
-    /// so there is no seam to see (the Weizhu handle's
-    /// recipe, in the proportions Ann picked 2026-11-26:
-    /// our pill, plus the flares). `flare` is the growth
-    /// amount: 0 is the plain pill (while dragging), 1 the
-    /// docked silhouette. The dome's inner half is the
-    /// same in both states, so the morph reads as the
-    /// roots growing out of the pill, not the whole shape
-    /// swimming. Built for a right-hand dock; every x is
-    /// mirrored for the left. `closed` adds the wall-side
-    /// closing segment; the rim passes false so its stroke
-    /// stops where the flares meet the wall.
-    private func outlinePath(flare t: CGFloat, closed: Bool = true) -> CGPath {
+    /// structure (M C C C C C C, cubics only, so any
+    /// two states interpolate cleanly under
+    /// CABasicAnimation). Docked, it is the bead's
+    /// bezel bulge: a smooth convex lens swelling in
+    /// from the screen edge, its tip at mid-height,
+    /// the curve leaving the wall at the body's top
+    /// and bottom corners. Floating (while dragging)
+    /// the same six curves round out into a plain
+    /// capsule. `flare` is the growth amount: 0 is
+    /// the capsule, 1 the docked bulge; `depth` is
+    /// how far the bulge's tip reaches in from the
+    /// wall. Built for a right-hand dock; every x
+    /// is mirrored for the left. `closed` adds the
+    /// wall-side closing curve; the rim passes
+    /// false so its stroke stops at the wall.
+    private func outlinePath(flare t: CGFloat, depth: CGFloat, closed: Bool = true) -> CGPath {
         let w = bounds.width, h = bounds.height
         let r = pillWidth / 2
         let bodyTop = flareLength
         let bodyBottom = h - flareLength
+        let bodyH = bodyBottom - bodyTop
+        let midY = (bodyTop + bodyBottom) / 2
+        let tipX = w - depth
         let k: CGFloat = 0.5523 // quarter-circle cubic factor
         func mx(_ x: CGFloat) -> CGFloat { isOnRightSide ? x : w - x }
         func lerp(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a + (b - a) * t }
+        func pt(_ fx: CGFloat, _ fy: CGFloat, _ dx: CGFloat, _ dy: CGFloat) -> CGPoint {
+            CGPoint(x: mx(lerp(fx, dx)), y: lerp(fy, dy))
+        }
+        // The six anchor points, capsule → bulge.
+        let a = pt(w, bodyTop + r, w, bodyTop)
+        let b = pt(w / 2, bodyTop, w - depth * 0.38, bodyTop + bodyH * 0.20)
+        let c = pt(0, bodyTop + r, tipX, midY)
+        let d = pt(0, bodyBottom - r, w - depth * 0.38, bodyTop + bodyH * 0.80)
+        let e = pt(w / 2, bodyBottom, w, bodyBottom - bodyH * 0.02)
+        let f = pt(w, bodyBottom - r, w, bodyBottom)
         let path = CGMutablePath()
-        // Wall side, top: the flare's tip on the wall (the
-        // plain pill starts lower, where its right edge
-        // meets the dome).
-        path.move(to: CGPoint(x: mx(w), y: lerp(bodyTop + r, 0)))
-        // The root flare (docked) / the dome's wall quarter
-        // (pill): one curve into the dome's apex either way.
-        path.addCurve(to: CGPoint(x: mx(w / 2), y: bodyTop),
-                      control1: CGPoint(x: mx(w), y: lerp(bodyTop + r - k * r, bodyTop * 0.45)),
-                      control2: CGPoint(x: mx(lerp(w / 2 + k * r, w / 2 + r * 0.4)), y: bodyTop))
-        // The dome's inner quarter — identical in both
-        // states, the morph's anchor.
-        path.addCurve(to: CGPoint(x: mx(0), y: bodyTop + r),
-                      control1: CGPoint(x: mx(w / 2 - k * r), y: bodyTop),
-                      control2: CGPoint(x: mx(0), y: bodyTop + r - k * r))
-        path.addLine(to: CGPoint(x: mx(0), y: bodyBottom - r))
-        path.addCurve(to: CGPoint(x: mx(w / 2), y: bodyBottom),
-                      control1: CGPoint(x: mx(0), y: bodyBottom - r + k * r),
-                      control2: CGPoint(x: mx(w / 2 - k * r), y: bodyBottom))
-        // The bottom flare, mirroring the top.
-        path.addCurve(to: CGPoint(x: mx(w), y: lerp(bodyBottom - r, h)),
-                      control1: CGPoint(x: mx(lerp(w / 2 + k * r, w / 2 + r * 0.4)), y: bodyBottom),
-                      control2: CGPoint(x: mx(w), y: lerp(bodyBottom - r + k * r, h - bodyTop * 0.45)))
-        // The wall itself closes the outline (the rim's
-        // open path ends here, at the wall).
+        path.move(to: a)
+        path.addCurve(to: b,
+                      control1: pt(w, bodyTop + r - k * r, w, bodyTop + bodyH * 0.10),
+                      control2: pt(w / 2 + k * r, bodyTop, w - depth * 0.38, bodyTop + bodyH * 0.14))
+        path.addCurve(to: c,
+                      control1: pt(w / 2 - k * r, bodyTop, tipX + depth * 0.08, bodyTop + bodyH * 0.32),
+                      control2: pt(0, bodyTop + r - k * r, tipX, bodyTop + bodyH * 0.40))
+        path.addCurve(to: d,
+                      control1: pt(0, bodyTop + r, tipX, bodyTop + bodyH * 0.60),
+                      control2: pt(0, bodyBottom - r, w - depth * 0.38, bodyTop + bodyH * 0.68))
+        path.addCurve(to: e,
+                      control1: pt(0, bodyBottom - r + k * r, w - depth * 0.38, bodyTop + bodyH * 0.86),
+                      control2: pt(w / 2 - k * r, bodyBottom, w, bodyTop + bodyH * 0.90))
+        path.addCurve(to: f,
+                      control1: pt(w / 2 + k * r, bodyBottom, w, bodyBottom),
+                      control2: pt(w, bodyBottom - r + k * r, w, bodyBottom))
+        // The wall itself closes the outline (the
+        // rim's open path ends at F, at the wall).
         if closed {
+            path.addCurve(to: a,
+                          control1: pt(w, bodyBottom - r, w, bodyBottom),
+                          control2: pt(w, bodyTop + r, w, bodyTop))
             path.closeSubpath()
         }
         return path
     }
 
-    /// The rim's wall-side segment at a given flare: the
-    /// straight line between the outline's two wall
-    /// points — the flare tips when docked, the pill's
-    /// straight outer edge when floating.
-    private func wallSegmentPath(flare t: CGFloat) -> CGPath {
+    /// The rim's wall-side segment at a given flare:
+    /// the outline's closing curve on its own — the
+    /// capsule's straight outer edge when floating,
+    /// the wall line itself when docked.
+    private func wallSegmentPath(flare t: CGFloat, depth: CGFloat) -> CGPath {
         let w = bounds.width, h = bounds.height
         let r = pillWidth / 2
         let bodyTop = flareLength
         let bodyBottom = h - flareLength
         func mx(_ x: CGFloat) -> CGFloat { isOnRightSide ? x : w - x }
         func lerp(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a + (b - a) * t }
+        func pt(_ fx: CGFloat, _ fy: CGFloat, _ dx: CGFloat, _ dy: CGFloat) -> CGPoint {
+            CGPoint(x: mx(lerp(fx, dx)), y: lerp(fy, dy))
+        }
         let path = CGMutablePath()
-        path.move(to: CGPoint(x: mx(w), y: lerp(bodyTop + r, 0)))
-        path.addLine(to: CGPoint(x: mx(w), y: lerp(bodyBottom - r, h)))
+        path.move(to: pt(w, bodyBottom - r, w, bodyBottom))
+        path.addCurve(to: pt(w, bodyTop + r, w, bodyTop),
+                      control1: pt(w, bodyBottom - r, w, bodyBottom),
+                      control2: pt(w, bodyTop + r, w, bodyTop))
         return path
     }
 
     /// Morph the outline (mask, rim and shadow together)
-    /// between the pill and the docked silhouette.
+    /// between the capsule and the docked bulge.
     private func animateOutline(toDocked docked: Bool, duration: TimeInterval) {
         guard bounds.width > 0 else { return }
-        let target = outlinePath(flare: docked ? 1 : 0)
-        let rimTarget = outlinePath(flare: docked ? 1 : 0, closed: false)
+        currentDepth = restingDepth
+        let target = outlinePath(flare: docked ? 1 : 0, depth: currentDepth)
+        let rimTarget = outlinePath(flare: docked ? 1 : 0, depth: currentDepth, closed: false)
         func morph(_ layer: CALayer, _ keyPath: String, from: CGPath?, to: CGPath, apply: (CGPath) -> Void) {
             let anim = CABasicAnimation(keyPath: keyPath)
             anim.fromValue = from
@@ -3797,7 +3829,7 @@ private final class LCHiddenDockHandleView: UIView, UIGestureRecognizerDelegate 
         // endpoints follow the flare, and it fades out as
         // the handle docks (its line becomes the wall)
         // and in as it leaves the edge.
-        morph(wallRimLayer, "path", from: (wallRimLayer.presentation() as? CAShapeLayer)?.path ?? wallRimLayer.path, to: wallSegmentPath(flare: docked ? 1 : 0)) { wallRimLayer.path = $0 }
+        morph(wallRimLayer, "path", from: (wallRimLayer.presentation() as? CAShapeLayer)?.path ?? wallRimLayer.path, to: wallSegmentPath(flare: docked ? 1 : 0, depth: currentDepth)) { wallRimLayer.path = $0 }
         let fade = CABasicAnimation(keyPath: "opacity")
         fade.fromValue = wallRimLayer.presentation()?.opacity ?? wallRimLayer.opacity
         fade.toValue = docked ? 0 : 1
@@ -3805,15 +3837,61 @@ private final class LCHiddenDockHandleView: UIView, UIGestureRecognizerDelegate 
         fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
         wallRimLayer.opacity = docked ? 0 : 1
         wallRimLayer.add(fade, forKey: "outlineMorph")
+        // The chevron rides to its spot in the new
+        // silhouette over the same span.
+        UIView.animate(withDuration: duration) {
+            self.chevronView.center = self.chevronCenter(docked: docked)
+        }
     }
 
-    /// The grip: two short segments in a column, breathing
-    /// together inside this container (Ann 2026-11-25) — the
-    /// old orb glyph's two rows, its columns merged by the
-    /// squash.
-    private let gripView = UIView()
-    private let gripTopSegment = UIView()
-    private let gripBottomSegment = UIView()
+    /// Deepen or relax the docked bulge under a
+    /// finger (the bead's press: 10.5 → 15 at its
+    /// 30pt width, 0.22s in, 0.36s back out).
+    private func animateDepth(to depth: CGFloat, duration: TimeInterval) {
+        guard bounds.width > 0, !isFloating else { return }
+        currentDepth = depth
+        let target = outlinePath(flare: 1, depth: depth)
+        let rimTarget = outlinePath(flare: 1, depth: depth, closed: false)
+        func morph(_ layer: CALayer, _ keyPath: String, from: CGPath?, to: CGPath, apply: (CGPath) -> Void) {
+            let anim = CABasicAnimation(keyPath: keyPath)
+            anim.fromValue = from
+            anim.toValue = to
+            anim.duration = duration
+            anim.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            apply(to)
+            layer.add(anim, forKey: "depthMorph")
+        }
+        morph(shapeMask, "path", from: (shapeMask.presentation() as? CAShapeLayer)?.path ?? shapeMask.path, to: target) { shapeMask.path = $0 }
+        morph(rimLayer, "path", from: (rimLayer.presentation() as? CAShapeLayer)?.path ?? rimLayer.path, to: rimTarget) { rimLayer.path = $0 }
+        morph(layer, "shadowPath", from: layer.presentation()?.shadowPath ?? layer.shadowPath, to: target) { layer.shadowPath = $0 }
+        morph(wallRimLayer, "path", from: (wallRimLayer.presentation() as? CAShapeLayer)?.path ?? wallRimLayer.path, to: wallSegmentPath(flare: 1, depth: depth)) { wallRimLayer.path = $0 }
+        UIView.animate(withDuration: duration) {
+            self.chevronView.center = self.chevronCenter(docked: true)
+        }
+    }
+
+    /// Where the chevron rests: centred in the
+    /// bulge's swell when docked, centred in the
+    /// capsule when floating.
+    private func chevronCenter(docked: Bool) -> CGPoint {
+        let x = docked
+            ? (isOnRightSide ? bounds.width - currentDepth * 0.55 : currentDepth * 0.55)
+            : bounds.width / 2
+        return CGPoint(x: x, y: bounds.height / 2)
+    }
+
+    /// The chevron: a small inward-pointing glyph in
+    /// the bulge's swell, breathing like the grip it
+    /// replaced (Jonny 2026-12-13, #65 follow-up —
+    /// the bead's plain swell with the pull
+    /// direction hinted, the breathing-light color
+    /// from Settings still driving it).
+    private let chevronView = UIImageView()
+    private var chevronSideIsRight: Bool?
+    /// A soft top-light sheen over the glass, the
+    /// bezel's highlight: the bulge reads as glass
+    /// swelling out of the edge, not a flat pill.
+    private let sheenLayer = CAGradientLayer()
     private var idleTimer: Timer?
     private var dragStartCenter: CGPoint = .zero
     private var dragMode: Int = 0 // 0 undecided, 2 move, 3 pull-to-open, 4 spent (the pull opened its form)
@@ -3844,19 +3922,25 @@ private final class LCHiddenDockHandleView: UIView, UIGestureRecognizerDelegate 
         super.init(frame: frame)
         backgroundColor = .clear
         layer.shadowColor = UIColor.black.cgColor
-        layer.shadowOpacity = 0.25
-        layer.shadowRadius = 4
-        layer.shadowOffset = CGSize(width: 0, height: 1)
+        layer.shadowOpacity = 0.36
+        layer.shadowRadius = 3.5
+        layer.shadowOffset = CGSize(width: 0, height: 2)
 
         applyMaterial()
         blurView.contentView.addSubview(tintView)
-        for segment in [gripTopSegment, gripBottomSegment] {
-            segment.backgroundColor = UIColor.black.withAlphaComponent(0.4)
-            segment.layer.cornerRadius = 2.5
-            gripView.addSubview(segment)
-        }
-        blurView.contentView.addSubview(gripView)
+        chevronView.contentMode = .center
+        chevronView.tintColor = UIColor.black.withAlphaComponent(0.4)
+        blurView.contentView.addSubview(chevronView)
         clipView.addSubview(blurView)
+        sheenLayer.colors = [
+            UIColor.white.withAlphaComponent(0.20).cgColor,
+            UIColor.white.withAlphaComponent(0.02).cgColor,
+            UIColor.black.withAlphaComponent(0.05).cgColor,
+        ]
+        sheenLayer.locations = [0, 0.55, 1]
+        sheenLayer.startPoint = CGPoint(x: 0.5, y: 0)
+        sheenLayer.endPoint = CGPoint(x: 0.5, y: 1)
+        clipView.layer.addSublayer(sheenLayer)
         clipView.layer.mask = shapeMask
         rimLayer.fillColor = UIColor.clear.cgColor
         rimLayer.strokeColor = UIColor.white.withAlphaComponent(0.35).cgColor
@@ -3916,33 +4000,28 @@ private final class LCHiddenDockHandleView: UIView, UIGestureRecognizerDelegate 
         shapeMask.frame = bounds
         rimLayer.frame = bounds
         wallRimLayer.frame = bounds
-        if shapeMask.animation(forKey: "outlineMorph") == nil {
-            let outline = outlinePath(flare: isFloating ? 0 : 1)
+        if shapeMask.animation(forKey: "outlineMorph") == nil,
+           shapeMask.animation(forKey: "depthMorph") == nil {
+            let outline = outlinePath(flare: isFloating ? 0 : 1, depth: currentDepth)
             shapeMask.path = outline
-            rimLayer.path = outlinePath(flare: isFloating ? 0 : 1, closed: false)
-            wallRimLayer.path = wallSegmentPath(flare: isFloating ? 0 : 1)
+            rimLayer.path = outlinePath(flare: isFloating ? 0 : 1, depth: currentDepth, closed: false)
+            wallRimLayer.path = wallSegmentPath(flare: isFloating ? 0 : 1, depth: currentDepth)
             wallRimLayer.opacity = isFloating ? 1 : 0
             layer.shadowPath = outline
         }
         tintView.frame = bounds
-        // The segments keep the old orb glyph's proportions
-        // (device feedback, Ann 2026-11-25: the first cut —
-        // 38pt span, 8pt gap, 5pt wide — read as two unrelated
-        // dashes, not as the glyph). The glyph spanned 0.375
-        // of the orb's height, its cells took 0.44 of that
-        // span each with a 0.12 gap between them; squashed, a
-        // cell keeps its height and shrinks to a slim
-        // 3.5pt-wide segment (scaled with the dock size),
-        // ends fully rounded.
-        let glyphSpan = bounds.height * 0.375
-        let cellHeight = glyphSpan * 0.44
-        let cellGap = glyphSpan * 0.12
-        let segmentWidth = min(max(3.5 * bounds.height / 90, 2.5), 5)
-        gripView.frame = CGRect(x: (bounds.width - segmentWidth) / 2, y: (bounds.height - glyphSpan) / 2, width: segmentWidth, height: glyphSpan)
-        gripTopSegment.frame = CGRect(x: 0, y: 0, width: segmentWidth, height: cellHeight)
-        gripBottomSegment.frame = CGRect(x: 0, y: cellHeight + cellGap, width: segmentWidth, height: cellHeight)
-        gripTopSegment.layer.cornerRadius = segmentWidth / 2
-        gripBottomSegment.layer.cornerRadius = segmentWidth / 2
+        sheenLayer.frame = bounds
+        // The chevron points inward — the pull
+        // direction — and rests in the bulge's
+        // swell (the capsule's centre while
+        // floating).
+        if chevronSideIsRight != isOnRightSide {
+            chevronSideIsRight = isOnRightSide
+            let config = UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold)
+            chevronView.image = UIImage(systemName: isOnRightSide ? "chevron.left" : "chevron.right", withConfiguration: config)
+        }
+        chevronView.bounds = CGRect(x: 0, y: 0, width: 18, height: 18)
+        chevronView.center = chevronCenter(docked: !isFloating)
     }
 
     /// Fade in to full resting strength (Ann 2026-12-05:
@@ -3954,10 +4033,15 @@ private final class LCHiddenDockHandleView: UIView, UIGestureRecognizerDelegate 
         // A fresh appearance is docked by definition: never
         // come back wearing the floating corners.
         isFloating = false
+        currentDepth = restingDepth
         shapeMask.removeAnimation(forKey: "outlineMorph")
         rimLayer.removeAnimation(forKey: "outlineMorph")
         wallRimLayer.removeAnimation(forKey: "outlineMorph")
         layer.removeAnimation(forKey: "outlineMorph")
+        shapeMask.removeAnimation(forKey: "depthMorph")
+        rimLayer.removeAnimation(forKey: "depthMorph")
+        wallRimLayer.removeAnimation(forKey: "depthMorph")
+        layer.removeAnimation(forKey: "depthMorph")
         setNeedsLayout()
         alpha = 0
         UIView.animate(withDuration: 0.25) { self.alpha = 0.85 }
@@ -3980,14 +4064,13 @@ private final class LCHiddenDockHandleView: UIView, UIGestureRecognizerDelegate 
     }
 
     private func applyGripStyle() {
-        // The color lands on the two segments; the pulse itself
-        // sits on their container, so both segments breathe as
-        // one squashed glyph.
+        // The breathing-light color lands on the
+        // chevron; the pulse sits on its layer, so
+        // the glyph breathes in the bulge.
         let gripColor = LCBreathingLightColor.current.uiColor
             ?? UIColor.black.withAlphaComponent(0.4)
-        gripTopSegment.backgroundColor = gripColor
-        gripBottomSegment.backgroundColor = gripColor
-        gripView.layer.removeAnimation(forKey: "breathing")
+        chevronView.tintColor = gripColor
+        chevronView.layer.removeAnimation(forKey: "breathing")
         let pulse = CABasicAnimation(keyPath: "opacity")
         pulse.fromValue = 0.38
         pulse.toValue = 1.0
@@ -3995,7 +4078,7 @@ private final class LCHiddenDockHandleView: UIView, UIGestureRecognizerDelegate 
         pulse.autoreverses = true
         pulse.repeatCount = .infinity
         pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        gripView.layer.add(pulse, forKey: "breathing")
+        chevronView.layer.add(pulse, forKey: "breathing")
     }
 
     // MARK: Idle dim (bright under the finger, dim when left alone)
@@ -4017,15 +4100,20 @@ private final class LCHiddenDockHandleView: UIView, UIGestureRecognizerDelegate 
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         brighten()
+        // The bulge deepens under the finger, the
+        // bead's press feedback.
+        animateDepth(to: pressedDepth, duration: 0.22)
         super.touchesBegan(touches, with: event)
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        animateDepth(to: restingDepth, duration: 0.36)
         restartIdleTimer()
         super.touchesEnded(touches, with: event)
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        animateDepth(to: restingDepth, duration: 0.36)
         restartIdleTimer()
         super.touchesCancelled(touches, with: event)
     }

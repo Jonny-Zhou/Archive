@@ -191,22 +191,24 @@ struct AltStoreSource: Identifiable, Hashable, Sendable {
         return trimmed
     }
 
-    /// The source capsule's short name (Jonny
-    /// 2026-12-13, #64 follow-up): the capsule
-    /// should show the source whole, never
-    /// truncated — "热门软件合集" as 热门，
-    /// "91Sign官方源…" as 91Sign, "聚合自签源"
-    /// as 聚合. Display only, like lcDisplayName.
-    /// Promotional tails go first, then the
-    /// redundant suffixes sources pad their names
-    /// with （软件合集 / 自签源 / 官方源 / 合集 /
-    /// 源…), repeatedly; what remains is the
-    /// core word. A CJK core longer than six
-    /// characters keeps its first six (the
-    /// capsule's comfortable width at its type
-    /// size); a pure-ASCII name (AltGallery)
-    /// keeps up to twelve, which the card's text
-    /// column fits whole.
+    /// The source capsule's name (Jonny
+    /// 2026-12-13, #65 follow-up): show the
+    /// source's name as whole as the card
+    /// allows — "热门软件合集", "91Sign官方源"
+    /// and "聚合自签源" all in full. The #65
+    /// cut stripped the names down to core
+    /// words （热门 / 91Sign / 聚合） and Jonny
+    /// asked for the fuller names back, so
+    /// only the promotional tails sources pad
+    /// their names with （解锁 / 更好玩 / 推荐…)
+    /// come off; the name itself stays. A name
+    /// still over-long after that is capped
+    /// with an ellipsis, and the capsule
+    /// truncates further only when a narrow
+    /// card leaves it no room. Display only,
+    /// like lcDisplayName. The native card's
+    /// badge shows this same name, so the two
+    /// card forms always agree.
     var lcShortName: String {
         var result = name.trimmingCharacters(in: .whitespacesAndNewlines)
         for tail in ["解锁", "更好玩", "推荐下载", "推荐"] {
@@ -214,24 +216,14 @@ struct AltStoreSource: Identifiable, Hashable, Sendable {
                 result = String(result[..<range.lowerBound])
             }
         }
-        let suffixes = ["软件合集", "自签源", "官方源", "软件源", "合集", "自签", "官方", "源"]
-        var stripped = true
-        while stripped {
-            stripped = false
-            for suffix in suffixes where result.hasSuffix(suffix) && result.count > suffix.count + 1 {
-                result = String(result.dropLast(suffix.count))
-                stripped = true
-            }
-        }
         result = result.trimmingCharacters(in: .whitespacesAndNewlines)
         if result.isEmpty {
             return lcDisplayName
         }
-        let isASCII = result.allSatisfy { $0.isASCII }
-        if isASCII {
-            return result.count > 12 ? String(result.prefix(12)) : result
+        if result.count > 14 {
+            return String(result.prefix(14)) + "…"
         }
-        return result.count > 6 ? String(result.prefix(6)) : result
+        return result
     }
 }
 

@@ -257,7 +257,7 @@ struct LCSourceAppBanner: View {
     /// fixed across cards — nothing shrink-fits
     /// (Jonny's baseline: same sizes on every
     /// card, long versions core-trimmed instead).
-    /// The card is 106pt tall and fixed, so the
+    /// The card is 114pt tall and fixed, so the
     /// lazy grid still computes row offsets
     /// arithmetically instead of measuring cards,
     /// which is what keeps a 23k-card mode swap
@@ -276,29 +276,42 @@ struct LCSourceAppBanner: View {
     /// than their cells, overlapping their
     /// neighbours. Each tier's sizes sum to less
     /// than the column widths it serves, so the
-    /// content always fits its cell: the wide
-    /// tier keeps the App card's 52pt icon and
-    /// the 72pt three-character pill; narrower
-    /// columns step the icon, gaps and pill down
-    /// together, keeping every proportion.
+    /// content always fits its cell. The #65
+    /// follow-up loosened the card (Jonny: the
+    /// contents sat cramped and top-heavy):
+    /// every tier's icon grew 4pt, the card
+    /// gained height, the icon column rests a
+    /// little below centre, and the install
+    /// pill lifted off the bottom edge so the
+    /// two columns end on roughly one line.
+    /// The text column's width is carried too:
+    /// the source capsule may grow to fill it
+    /// (full source names show whole) and
+    /// truncates only past it.
     private struct ListCardMetrics {
         let hPadding: CGFloat
         let iconSize: CGFloat
         let columnWidth: CGFloat
         let columnSpacing: CGFloat
         let installWidth: CGFloat
+        let iconTopOffset: CGFloat
+        let textColumnWidth: CGFloat
 
         init(cardWidth: CGFloat) {
             if cardWidth >= 194 {
-                hPadding = 12; iconSize = 52; columnWidth = 64
-                columnSpacing = 8; installWidth = 72
+                hPadding = 14; iconSize = 56; columnWidth = 68
+                columnSpacing = 10; installWidth = 72
+                iconTopOffset = 12
             } else if cardWidth >= 150 {
-                hPadding = 10; iconSize = 44; columnWidth = 52
-                columnSpacing = 6; installWidth = 64
+                hPadding = 10; iconSize = 48; columnWidth = 56
+                columnSpacing = 8; installWidth = 62
+                iconTopOffset = 16
             } else {
-                hPadding = 8; iconSize = 36; columnWidth = 44
-                columnSpacing = 4; installWidth = 54
+                hPadding = 8; iconSize = 40; columnWidth = 48
+                columnSpacing = 6; installWidth = 54
+                iconTopOffset = 20
             }
+            textColumnWidth = max(cardWidth - 2 * hPadding - columnWidth - columnSpacing, installWidth)
         }
 
         var iconCorner: CGFloat { iconSize * 0.3 }
@@ -316,7 +329,7 @@ struct LCSourceAppBanner: View {
                 // version truncates inside the
                 // column instead of spilling over
                 // the text column.
-                VStack(spacing: 5) {
+                VStack(spacing: 6) {
                     SourceIconView(url: app.iconURL)
                         .frame(width: metrics.iconSize, height: metrics.iconSize)
                         .clipShape(RoundedRectangle(cornerRadius: metrics.iconCorner, style: .continuous))
@@ -329,7 +342,13 @@ struct LCSourceAppBanner: View {
                     }
                 }
                 .frame(width: metrics.columnWidth)
-                VStack(alignment: .leading, spacing: 3) {
+                // The icon column rests a little
+                // below centre instead of hugging
+                // the top edge (Jonny 2026-12-13,
+                // #65 follow-up); the version
+                // rides down with the icon.
+                .padding(.top, metrics.iconTopOffset)
+                VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 5) {
                         nameText
                         if app.isBeta {
@@ -337,23 +356,27 @@ struct LCSourceAppBanner: View {
                         }
                     }
                     dateSizeLine
-                    sourceCapsule
-                        .padding(.top, 1)
-                    Spacer(minLength: 4)
-                    // The install capsule rests in
-                    // the card's bottom-right
-                    // corner (Jonny 2026-12-13,
-                    // #64 follow-up).
+                    sourceCapsule(maxWidth: metrics.textColumnWidth)
+                        .padding(.top, 3)
+                    Spacer(minLength: 6)
+                    // The install capsule sits in
+                    // the bottom-right, lifted a
+                    // little off the bottom edge
+                    // so it ends near the icon
+                    // column's baseline instead of
+                    // glued to the corner (Jonny
+                    // 2026-12-13, #65 follow-up).
                     LCSourceInstallButton(app: app, buttonState: buttonState, tint: primaryColor, compact: true, compactWidth: metrics.installWidth, action: action)
                         .frame(maxWidth: .infinity, alignment: .trailing)
+                        .padding(.bottom, 3)
                 }
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, metrics.hPadding)
-            .padding(.vertical, 8)
+            .padding(.vertical, 10)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         }
-        .frame(height: 106)
+        .frame(height: 114)
         .background { listCardBackground }
         .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         .onTapGesture { showDetail = true }
@@ -419,9 +442,13 @@ struct LCSourceAppBanner: View {
     /// The source capsule: the source's own badge
     /// color as a solid fill (the UIKit banner badge's
     /// treatment), width following the text. The
-    /// name is the short name (lcShortName), so it
-    /// always shows whole — 热门， 91Sign, 聚合 —
-    /// instead of truncating mid-word.
+    /// name is lcShortName — the source's fuller
+    /// name （热门软件合集 / 91Sign官方源 /
+    /// 聚合自签源， Jonny 2026-12-13, #65
+    /// follow-up) — and the capsule may grow
+    /// to the text column's full width to show
+    /// it whole, truncating only on cards too
+    /// narrow for it.
     ///
     /// Text color (Jonny 2026-12-13, device feedback:
     /// unreadable): black or white, whichever gives
@@ -437,17 +464,18 @@ struct LCSourceAppBanner: View {
     /// the capsule (Jonny 2026-12-13: the hairline
     /// added against busy wallpaper read as an ugly
     /// outline on device).
-    private var sourceCapsule: some View {
+    private func sourceCapsule(maxWidth: CGFloat) -> some View {
         let fill = source.badgeColor ?? Color.primary
         let textColor = lcContrastingTextColor(on: fill)
         return Text(source.lcShortName)
             .font(.system(size: 10, weight: .semibold))
             .foregroundStyle(textColor)
             .lineLimit(1)
-            .fixedSize(horizontal: true, vertical: false)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 2)
+            .truncationMode(.tail)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 2.5)
             .background(Capsule().fill(fill))
+            .frame(maxWidth: maxWidth, alignment: .leading)
     }
 
     /// The App card's name size (14 semibold).
@@ -1173,7 +1201,11 @@ final class LCSourceBannerRootView: UIView {
         // by the fill's own luminance — so it reads the
         // same on every card color.
         let badgeFill = configuration.source.badgeColor.map { UIColor($0) } ?? .label
-        sourceBadge.text = configuration.source.lcDisplayName
+        // The same name the list card's capsule
+        // shows (Jonny 2026-12-13, #65 follow-up:
+        // the fuller source names, one rule for
+        // both card forms).
+        sourceBadge.text = configuration.source.lcShortName
         sourceBadge.backgroundColor = badgeFill
         sourceBadge.textColor = Self.badgeTextColor(for: badgeFill)
 
