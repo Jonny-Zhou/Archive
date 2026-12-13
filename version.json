@@ -1,7 +1,7 @@
 {
-  "version": "3.3.1",
-  "sha256": "0b6255641f0d36e43fa68db622ccbb25ea3094cedbb5976918367692fb977918",
+  "version": "3.3.2",
+  "sha256": "a2a48f1b1b68c01e73ece9c44a0050dee29664768bdf113dc8389568a5d436e0",
   "url": "https://cdn.jsdelivr.net/gh/JonnyZhou8/LiveContainer@lchome/LCHome.dylib",
   "url_github": "https://raw.githubusercontent.com/JonnyZhou8/LiveContainer/lchome/LCHome.dylib",
-  "notes": "在线更新面板移到壁纸预览上方，打开设置就能检查更新，不用再滚到底。"
+  "notes": "修复镜像缓存未同步时更新校验失败：下载改为逐个镜像校验，旧缓存文件会被跳过、自动换下一个镜像。"
 }
