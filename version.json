@@ -1,7 +1,7 @@
 {
-  "version": "3.3.0",
-  "sha256": "e7225528c32bb7a1c81f8ff4e8ce520fd54551107afdd1dc5ae0dec740444095",
+  "version": "3.3.1",
+  "sha256": "0b6255641f0d36e43fa68db622ccbb25ea3094cedbb5976918367692fb977918",
   "url": "https://cdn.jsdelivr.net/gh/JonnyZhou8/LiveContainer@lchome/LCHome.dylib",
   "url_github": "https://raw.githubusercontent.com/JonnyZhou8/LiveContainer/lchome/LCHome.dylib",
-  "notes": "新增「锁定竖屏」开关（设置 → 屏幕方向）：LC 主界面锁定竖屏，打开容器内应用后恢复自动旋转；旋转后页面布局自动刷新；更新检查改为多镜像取最高版本；设置里可一键恢复上一版。"
+  "notes": "在线更新面板移到壁纸预览上方，打开设置就能检查更新，不用再滚到底。"
 }
