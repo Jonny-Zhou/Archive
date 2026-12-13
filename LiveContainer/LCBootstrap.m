@@ -340,31 +340,14 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     }
     setenv("LC_GLOBAL_TWEAKS_FOLDER", tweakFolder.UTF8String, 1);
 
-    // Keep a real copy of TweakLoader in the Tweaks folder. As a symlink
-    // it is skipped by tweak signing, stays unsigned, and guest apps lose
-    // tweak injection; a copy is signed with the other tweaks. Replace a
-    // symlink, a missing file, or a copy an update has left stale.
-    NSString *tweakLoaderPath = [tweakFolder stringByAppendingPathComponent:@"TweakLoader.dylib"];
-    {
-        NSString *bundlePath = NSBundle.mainBundle.bundlePath;
-        if([bundlePath hasSuffix:@"PlugIns/LiveProcess.appex"]) {
-            // traverse back to LiveContainer.app
-            bundlePath = bundlePath.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent;
-        }
-        NSString *source = [bundlePath stringByAppendingPathComponent:@"Frameworks/TweakLoader.dylib"];
-        if ([fm fileExistsAtPath:source]) {
-            BOOL isSymlink = [fm destinationOfSymbolicLinkAtPath:tweakLoaderPath error:nil] != nil;
-            BOOL needsCopy = isSymlink || ![fm fileExistsAtPath:tweakLoaderPath];
-            if (!needsCopy) {
-                NSData *destData = [NSData dataWithContentsOfFile:tweakLoaderPath];
-                NSData *sourceData = [NSData dataWithContentsOfFile:source];
-                needsCopy = destData == nil || ![destData isEqualToData:sourceData];
-            }
-            if (needsCopy) {
-                [fm removeItemAtPath:tweakLoaderPath error:nil];
-                [fm copyItemAtPath:source toPath:tweakLoaderPath error:nil];
-            }
-        }
+    // Keep a real, correctly signed copy of TweakLoader in the Tweaks
+    // folder: the guest binary's load command names it, and dyld refuses
+    // the guest outright when its signature fails library validation.
+    // Refresh is keyed to a sidecar hash of the bundle copy (never a byte
+    // compare, which signing would always trip), and a copy whose
+    // signature does not validate is re-signed here, before any dlopen.
+    if(!LCEnsureTweakLoaderSigned(tweakFolder)) {
+        return @"TweakLoader could not be signed, so the app cannot open. Please try opening it again from zContainer's home screen.";
     }
 
     // If JIT is enabled, bypass library validation so we can load arbitrary binaries

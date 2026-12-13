@@ -24,11 +24,13 @@ extension LCUtils {
     }
 
     /// Puts a real copy of the bundle's TweakLoader.dylib in the global
-    /// Tweaks folder, replacing a symlink or a copy that no longer matches
-    /// the bundle's (an update ships a new bundle). Returns whether it
-    /// copied, so the caller signs the fresh copy.
+    /// Tweaks folder, replacing a symlink or a copy an update has left
+    /// stale. Staleness is keyed to a sidecar hash of the bundle copy,
+    /// never to a byte compare against the destination: signing changes
+    /// the destination's bytes, so a byte compare would re-copy the
+    /// bundle's copy over the signed one on every pass. Returns whether
+    /// it copied, so the caller signs the fresh copy.
     private static func materializeTweakLoader(in tweakFolderUrl: URL) -> Bool {
-        let fm = FileManager.default
         // Only the global folders hold TweakLoader; per-app tweak folders
         // are subfolders of them and are left alone.
         let isGlobalFolder = tweakFolderUrl.standardizedFileURL == LCPath.tweakPath.standardizedFileURL
@@ -36,33 +38,7 @@ extension LCUtils {
         guard isGlobalFolder else {
             return false
         }
-        var bundlePath = Bundle.main.bundlePath
-        if bundlePath.hasSuffix("PlugIns/LiveProcess.appex") {
-            bundlePath = ((bundlePath as NSString).deletingLastPathComponent as NSString).deletingLastPathComponent
-        }
-        let source = URL(fileURLWithPath: bundlePath).appendingPathComponent("Frameworks/TweakLoader.dylib")
-        guard fm.fileExists(atPath: source.path) else {
-            return false
-        }
-        let dest = tweakFolderUrl.appendingPathComponent("TweakLoader.dylib")
-        let isSymlink = (try? dest.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == true
-        var needsCopy = isSymlink || !fm.fileExists(atPath: dest.path)
-        if !needsCopy,
-           let destData = try? Data(contentsOf: dest),
-           let sourceData = try? Data(contentsOf: source),
-           destData != sourceData {
-            needsCopy = true
-        }
-        guard needsCopy else {
-            return false
-        }
-        do {
-            try? fm.removeItem(at: dest)
-            try fm.copyItem(at: source, to: dest)
-            return true
-        } catch {
-            return false
-        }
+        return LCRefreshTweakLoaderCopy(tweakFolderUrl.path)
     }
 
     public static func signTweaks(tweakFolderUrl: URL, force : Bool = false, progressHandler : ((Progress) -> Void)? = nil) async throws {

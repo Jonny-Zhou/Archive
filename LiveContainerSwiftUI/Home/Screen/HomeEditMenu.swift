@@ -18,33 +18,46 @@ struct HomeEditMenu: View {
     @Environment(HomeScreenModel.self) private var model
     @Environment(AppLaunchCoordinator.self) private var coordinator
     @State private var isChoosingWallpaper = false
+    @State private var isShowingMenu = false
+    // Set when the long press fires, so the tap that ends the same touch
+    // doesn't also open the menu on its way up.
+    @State private var longPressFiredAt: Date?
 
     var body: some View {
-        Menu {
-            Section {
-                Button("zc.home.addWidget".loc, systemImage: "widget.small.badge.plus", action: addWidget)
-                Button("zc.home.customize".loc, systemImage: "paintbrush", action: customize)
-                Button("zc.home.editWallpaper".loc, systemImage: "camera.macro", action: chooseWallpaper)
+        // A plain button, not a Menu: a Menu runs its own presentation
+        // gestures and swallows an attached long press, so the long press
+        // below never fired while this was a Menu. The button opens the
+        // same items as a dialog on tap, and the simultaneous long press
+        // goes straight to installing from Files.
+        Button {
+            if let longPressFiredAt, Date.now.timeIntervalSince(longPressFiredAt) < 0.6 {
+                return
             }
-            Section {
-                Button("lc.appList.installFromIpa".loc, systemImage: "doc.badge.plus", action: model.chooseIPA)
-                    .disabled(coordinator.isInstalling)
-                Button("lc.appList.installFromUrl".loc, systemImage: "link.badge.plus", action: model.askForInstallURL)
-                    .disabled(coordinator.isInstalling)
-            }
+            isShowingMenu = true
         } label: {
             HomeEditCapsule(title: "zc.home.edit".loc, size: size)
         }
-        // Its items' symbols white, as iOS's are, not in the accent.
-        .tint(.primary)
-        // A long press skips the menu and goes straight to installing from
-        // Files, the menu's IPA item; a tap still opens the menu.
-        .onLongPressGesture(minimumDuration: 0.45) {
-            guard !coordinator.isInstalling else {
-                return
-            }
-            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-            model.chooseIPA()
+        .buttonStyle(.plain)
+        .simultaneousGesture(
+            LongPressGesture(minimumDuration: 0.45)
+                .onEnded { _ in
+                    guard !coordinator.isInstalling else {
+                        return
+                    }
+                    longPressFiredAt = .now
+                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                    model.chooseIPA()
+                }
+        )
+        .confirmationDialog("zc.home.edit".loc, isPresented: $isShowingMenu, titleVisibility: .hidden) {
+            Button("zc.home.addWidget".loc, action: addWidget)
+            Button("zc.home.customize".loc, action: customize)
+            Button("zc.home.editWallpaper".loc, action: chooseWallpaper)
+            Button("lc.appList.installFromIpa".loc, action: model.chooseIPA)
+                .disabled(coordinator.isInstalling)
+            Button("lc.appList.installFromUrl".loc, action: model.askForInstallURL)
+                .disabled(coordinator.isInstalling)
+            Button("lc.common.cancel".loc, role: .cancel) {}
         }
         .wallpaperPicker(isPresented: $isChoosingWallpaper)
     }

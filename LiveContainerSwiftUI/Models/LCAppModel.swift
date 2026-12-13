@@ -495,6 +495,17 @@ class LCAppModel: ObservableObject, Hashable {
                 self.isSigningInProgress = true
             }}
         }
+
+        // A shared app's guest binary loads TweakLoader from the group
+        // Tweaks folder, so that folder's global copy is signed too;
+        // without this pass it would only ever be refreshed, never signed.
+        if appInfo.isShared {
+            try await LCUtils.signTweaks(tweakFolderUrl: LCPath.lcGroupTweakPath, force: force) { p in
+                Task{ await MainActor.run {
+                    self.isSigningInProgress = true
+                }}
+            }
+        }
     }
 
     @MainActor

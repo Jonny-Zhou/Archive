@@ -2,6 +2,7 @@
 @import Foundation;
 @import MachO;
 #import "../litehook/src/litehook.h"
+#import "LCSharedUtils.h"
 #import "LCUtils.h"
 #include "dyld_cache_format.h"
 
@@ -530,6 +531,111 @@ NSString* getEntitlementXML(struct mach_header_64* header, void** entitlementXML
     NSString* ans = [NSString stringWithUTF8String:xmlString];
     free(xmlString);
     return ans;
+}
+
+#include <CommonCrypto/CommonDigest.h>
+#include <objc/message.h>
+
+static NSString *LCSHA256OfFile(NSString *path) {
+    NSFileHandle *handle = [NSFileHandle fileHandleForReadingAtPath:path];
+    if(!handle) {
+        return nil;
+    }
+    CC_SHA256_CTX ctx;
+    CC_SHA256_Init(&ctx);
+    while(true) {
+        NSData *chunk = [handle readDataOfLength:64 * 1024];
+        if(chunk.length == 0) {
+            break;
+        }
+        CC_SHA256_Update(&ctx, chunk.bytes, (CC_LONG)chunk.length);
+    }
+    [handle closeFile];
+    unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256_Final(digest, &ctx);
+    NSMutableString *hex = [NSMutableString stringWithCapacity:CC_SHA256_DIGEST_LENGTH * 2];
+    for(int i = 0; i < CC_SHA256_DIGEST_LENGTH; i++) {
+        [hex appendFormat:@"%02x", digest[i]];
+    }
+    return hex;
+}
+
+static NSString *LCBundleTweakLoaderPath(void) {
+    NSString *bundlePath = NSBundle.mainBundle.bundlePath;
+    if([bundlePath hasSuffix:@"PlugIns/LiveProcess.appex"]) {
+        // traverse back to LiveContainer.app
+        bundlePath = bundlePath.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent;
+    }
+    return [bundlePath stringByAppendingPathComponent:@"Frameworks/TweakLoader.dylib"];
+}
+
+bool LCRefreshTweakLoaderCopy(NSString *tweakFolder) {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSString *source = LCBundleTweakLoaderPath();
+    if(![fm fileExistsAtPath:source]) {
+        return false;
+    }
+    NSString *dest = [tweakFolder stringByAppendingPathComponent:@"TweakLoader.dylib"];
+    NSString *markerPath = [tweakFolder stringByAppendingPathComponent:@".TweakLoader.sourcehash"];
+    NSString *sourceHash = LCSHA256OfFile(source);
+    if(!sourceHash) {
+        return false;
+    }
+
+    BOOL isSymlink = [fm destinationOfSymbolicLinkAtPath:dest error:nil] != nil;
+    NSString *recordedHash = [NSString stringWithContentsOfFile:markerPath encoding:NSUTF8StringEncoding error:nil];
+    recordedHash = [recordedHash stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    BOOL needsCopy = isSymlink || ![fm fileExistsAtPath:dest] || ![recordedHash isEqualToString:sourceHash];
+    if(!needsCopy) {
+        return false;
+    }
+
+    [fm createDirectoryAtPath:tweakFolder withIntermediateDirectories:YES attributes:nil error:nil];
+    NSString *tmpPath = [dest stringByAppendingString:@".lctmp"];
+    [fm removeItemAtPath:tmpPath error:nil];
+    if(![fm copyItemAtPath:source toPath:tmpPath error:nil]) {
+        return false;
+    }
+    [fm removeItemAtPath:dest error:nil];
+    if(![fm moveItemAtPath:tmpPath toPath:dest error:nil]) {
+        [fm removeItemAtPath:tmpPath error:nil];
+        return false;
+    }
+    [sourceHash writeToFile:markerPath atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    return true;
+}
+
+bool LCEnsureTweakLoaderSigned(NSString *tweakFolder) {
+    LCRefreshTweakLoaderCopy(tweakFolder);
+    NSString *dest = [tweakFolder stringByAppendingPathComponent:@"TweakLoader.dylib"];
+    if(![NSFileManager.defaultManager fileExistsAtPath:dest]) {
+        return true;
+    }
+    if(checkCodeSignature(dest.UTF8String)) {
+        return true;
+    }
+    // No signing identity (e.g. a TrollStore install): library validation
+    // is not enforced the same way, and there is nothing to sign with.
+    if(!LCSharedUtils.certificatePassword) {
+        return true;
+    }
+    LCPatchAppBundleFixupARM64eSlice([NSURL fileURLWithPath:dest]);
+    // LCUtils is resolved at runtime: this file also links into
+    // LiveContainerShared, which does not link LCUtils.
+    Class utilsClass = NSClassFromString(@"LCUtils");
+    SEL signSelector = NSSelectorFromString(@"signFilesWithZSignWithURLs:completionHandler:");
+    if(!utilsClass || ![utilsClass respondsToSelector:signSelector]) {
+        return false;
+    }
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    void (^completion)(BOOL, NSError *) = ^(BOOL success, NSError *error) {
+        (void)success;
+        (void)error;
+        dispatch_semaphore_signal(done);
+    };
+    ((void (*)(id, SEL, NSArray *, void (^)(BOOL, NSError *)))objc_msgSend)(utilsClass, signSelector, @[[NSURL fileURLWithPath:dest]], completion);
+    dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 30 * NSEC_PER_SEC));
+    return checkCodeSignature(dest.UTF8String);
 }
 
 bool checkCodeSignature(const char* path) {
