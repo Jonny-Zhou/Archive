@@ -503,15 +503,20 @@ class AppInfoProvider {
 
     // MARK: - App Switcher
 
-    /// The home button's double tap: the running apps as cards over the
-    /// screen, as iOS's app switcher shows them. A card tap switches to
-    /// that app; swiping a card up closes it.
+    /// The home button's double tap: the running apps as iOS's app
+    /// switcher shows them, cards overlapping over the blurred wallpaper,
+    /// the front app first. A card tap switches to that app; swiping a
+    /// card up closes it.
     func presentAppSwitcher() {
         guard !apps.isEmpty, switcherHostingController == nil, let keyWindow = keyWindow else {
             return
         }
         cancelAutoTuck()
-        let switcherView = AnyView(MultitaskSwitcherView()
+        let switcherView = AnyView(MultitaskSwitcherView(
+            orderedApps: switcherOrderedApps,
+            snapshots: captureWindowSnapshots(),
+            wallpaper: switcherWallpaper()
+        )
             .environmentObject(self))
         let controller = UIHostingController(rootView: switcherView)
         controller.view.backgroundColor = .clear
@@ -520,9 +525,46 @@ class AppInfoProvider {
         controller.view.alpha = 0
         keyWindow.addSubview(controller.view)
         switcherHostingController = controller
-        UIView.animate(withDuration: Constants.standardAnimationDuration) {
+        UIView.animate(withDuration: 0.25) {
             controller.view.alpha = 1
         }
+    }
+
+    /// The running apps in the order the switcher shows them: the window
+    /// in front first, then the ones behind it, as iOS orders its cards
+    /// by recency. A window out of sight (minimized, in Picture in
+    /// Picture) keeps its place behind the ones showing.
+    var switcherOrderedApps: [DockAppModel] {
+        let zOrder = hostView.subviews
+        return apps.sorted { lhs, rhs in
+            let lhsIndex = lhs.view.flatMap { zOrder.firstIndex(of: $0) } ?? -1
+            let rhsIndex = rhs.view.flatMap { zOrder.firstIndex(of: $0) } ?? -1
+            return lhsIndex > rhsIndex
+        }
+    }
+
+    /// A picture of each app's window as it stands, taken as the switcher
+    /// comes up. A minimized window has no picture to take; its card shows
+    /// the app's icon instead.
+    private func captureWindowSnapshots() -> [String: UIView] {
+        var captured: [String: UIView] = [:]
+        for app in apps {
+            if let view = app.view, !view.isHidden, view.alpha >= 0.1,
+               let snapshot = view.snapshotView(afterScreenUpdates: false) {
+                captured[app.appUUID] = snapshot
+            }
+        }
+        return captured
+    }
+
+    /// The Home Screen's wallpaper, blurred, for behind the switcher's
+    /// cards, as iOS blurs its wallpaper there.
+    private func switcherWallpaper() -> UIImage? {
+        let isPad = UIDevice.current.userInterfaceIdiom == .pad
+        guard let wallpaper = WallpaperFile.load() ?? WallpaperFile.loadDefault(isPad: isPad) else {
+            return nil
+        }
+        return WallpaperFile.blurred(wallpaper) ?? wallpaper
     }
 
     /// Takes the app switcher down, switching to `uuid`'s app when one is
@@ -1523,51 +1565,72 @@ struct DockHomeButton: View {
 }
 
 // MARK: - App Switcher
-/// The running apps as cards over the screen, as iOS's app switcher shows
-/// them: a card tap switches to that app, swiping a card up (or its cross)
-/// closes it, and a tap on the backdrop goes back.
+/// The running apps as iOS's app switcher shows them: large cards
+/// overlapping in a stack over the blurred wallpaper, each card's app
+/// icon and name centered above it, the front app's card first and whole.
+/// Swiping sideways moves through the stack with the cards scaling and
+/// tucking as they pass the middle; a card tap switches to that app,
+/// swiping a card up closes it, and a tap on the backdrop goes back.
 @available(iOS 16.0, *)
 struct MultitaskSwitcherView: View {
+    let orderedApps: [DockAppModel]
+    let snapshots: [String: UIView]
+    let wallpaper: UIImage?
+
     @EnvironmentObject var dockManager: MultitaskDockManager
-    @State private var snapshots: [String: UIView] = [:]
     @State private var appeared = false
+    @State private var selectedUUID: String?
 
     var body: some View {
         GeometryReader { geometry in
-            let cardWidth = min(280, geometry.size.width * 0.66)
+            let screen = geometry.size
+            let cardWidth = min(screen.width * 0.78, 360)
+            let cardHeight = min(screen.height * 0.72, cardWidth * screen.height / max(screen.width, 1))
+            // How far one card sits from the next: a little over half a
+            // card, so each card peeks out from behind the one in front.
+            let step = cardWidth * 0.54
             ZStack {
-                Rectangle()
-                    .fill(.ultraThinMaterial)
-                    .overlay(Color.black.opacity(0.3))
-                    .ignoresSafeArea()
+                backdrop
                     .onTapGesture {
                         dockManager.dismissAppSwitcher()
                     }
-                    .accessibilityHidden(true)
 
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .center, spacing: 18) {
-                        ForEach(dockManager.apps) { app in
-                            SwitcherCardView(
-                                app: app,
-                                snapshot: snapshots[app.appUUID],
-                                isFrontmost: app.appUUID == dockManager.frontmostAppUUID,
-                                cardWidth: cardWidth
-                            )
-                            .transition(.scale(scale: 0.85).combined(with: .opacity))
+                    HStack(alignment: .center, spacing: step - cardWidth) {
+                        ForEach(orderedApps) { app in
+                            GeometryReader { geometry in
+                                // How far this card's middle sits from the
+                                // stack's middle, in card steps: 0 at the
+                                // middle, 1 a full step away. The card at
+                                // the middle stands over its neighbours.
+                                let centerDistance = (geometry.frame(in: .global).midX - screen.width / 2) / step
+                                SwitcherCardView(
+                                    app: app,
+                                    snapshot: snapshots[app.appUUID],
+                                    cardWidth: cardWidth,
+                                    cardHeight: cardHeight,
+                                    centerDistance: centerDistance,
+                                    isSelected: selectedUUID == app.appUUID,
+                                    isDimmedBySelection: selectedUUID != nil && selectedUUID != app.appUUID,
+                                    onSelect: { select(app) }
+                                )
+                                .zIndex(10 - abs(centerDistance))
+                            }
+                            .frame(width: step, height: cardHeight + 60)
+                            .scrollTargetLayout()
                         }
                     }
-                    .padding(.horizontal, 24)
-                    .frame(minWidth: geometry.size.width, minHeight: geometry.size.height)
+                    .padding(.horizontal, (screen.width - step) / 2)
+                    .frame(minHeight: screen.height)
                 }
-                .scaleEffect(appeared ? 1 : 0.94)
+                .scrollTargetBehavior(.viewAligned)
+                .scaleEffect(appeared ? 1 : 0.9)
                 .opacity(appeared ? 1 : 0)
             }
         }
         .environment(\.colorScheme, .dark)
         .onAppear {
-            captureSnapshots()
-            withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
+            withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) {
                 appeared = true
             }
         }
@@ -1578,131 +1641,113 @@ struct MultitaskSwitcherView: View {
         }
     }
 
-    /// A picture of each app's window as it stands, taken as the switcher
-    /// comes up. A minimized window has no picture to take; its card shows
-    /// the app's icon instead.
-    private func captureSnapshots() {
-        var captured: [String: UIView] = [:]
-        for app in dockManager.apps {
-            if let view = app.view, !view.isHidden, view.alpha >= 0.1,
-               let snapshot = view.snapshotView(afterScreenUpdates: false) {
-                captured[app.appUUID] = snapshot
+    /// The wallpaper blurred and darkened a little, as iOS puts it behind
+    /// its switcher; a material stands in until a wallpaper loads.
+    private var backdrop: some View {
+        ZStack {
+            if let wallpaper {
+                Image(uiImage: wallpaper)
+                    .resizable()
+                    .scaledToFill()
+                    .ignoresSafeArea()
+            } else {
+                Rectangle()
+                    .fill(.ultraThinMaterial)
+                    .ignoresSafeArea()
             }
+            Color.black.opacity(0.22)
+                .ignoresSafeArea()
         }
-        snapshots = captured
+        .accessibilityHidden(true)
+    }
+
+    /// The tapped card grows a touch as the rest fade, then the switcher
+    /// goes down into that app, as iOS zooms into the card it picks.
+    private func select(_ app: DockAppModel) {
+        guard selectedUUID == nil else {
+            return
+        }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        withAnimation(.spring(response: 0.32, dampingFraction: 0.9)) {
+            selectedUUID = app.appUUID
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
+            dockManager.dismissAppSwitcher(switchingTo: app.appUUID)
+        }
     }
 }
 
-/// One app's card in the switcher: its icon and name over a picture of its
-/// window, or its icon large when the window is out of sight.
+/// One app's card in the switcher: its icon and name centered above a
+/// picture of its window, the picture filling the card to its rounded
+/// corners. Away from the middle of the stack the card shrinks a little,
+/// darkens, tucks toward the middle, and its name fades, as iOS's cards
+/// do; swiping it up closes the app.
 @available(iOS 16.0, *)
 struct SwitcherCardView: View {
     let app: DockAppModel
     let snapshot: UIView?
-    let isFrontmost: Bool
     let cardWidth: CGFloat
+    let cardHeight: CGFloat
+    let centerDistance: CGFloat
+    let isSelected: Bool
+    let isDimmedBySelection: Bool
+    let onSelect: () -> Void
 
     @EnvironmentObject var dockManager: MultitaskDockManager
     @State private var appIcon: UIImage?
     @State private var dragOffset: CGFloat = 0
+    @State private var dragAxisLocked: Bool?
     @State private var isClosing = false
     @AppStorage("darkModeIcon", store: LCUtils.appGroupUserDefault) var darkModeIcon = false
 
-    /// How tall the picture area is: the window's own shape, kept within
-    /// reason for very tall or wide windows.
-    private var pictureHeight: CGFloat {
-        guard let bounds = app.view?.bounds, bounds.width > 0, bounds.height > 0 else {
-            return cardWidth * 0.75
-        }
-        return min(max(cardWidth * bounds.height / bounds.width, cardWidth * 0.5), cardWidth * 1.6)
-    }
-
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Group {
-                    if let appIcon {
-                        Image(uiImage: appIcon)
-                            .resizable()
-                            .scaledToFill()
-                    } else {
-                        Color.white.opacity(0.12)
-                    }
-                }
-                .frame(width: 26, height: 26)
-                .clipShape(.rect(cornerRadius: 6))
-
-                Text(app.appName)
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-
-                Spacer()
-
-                Button {
-                    close()
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 22))
-                        .foregroundStyle(.white.opacity(0.55))
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("zc.multitask.closeApp".localizeWithFormat(app.appName))
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-
-            ZStack {
-                Color.white.opacity(0.08)
-                if let snapshot {
-                    WindowSnapshotView(snapshot: snapshot)
-                } else if let appIcon {
-                    Image(uiImage: appIcon)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: cardWidth * 0.4, height: cardWidth * 0.4)
-                        .clipShape(.rect(cornerRadius: cardWidth * 0.09))
-                        .opacity(0.9)
-                }
-            }
-            .frame(width: cardWidth, height: pictureHeight)
-            .clipped()
+        let centrality = min(abs(centerDistance), 1)
+        VStack(spacing: 14) {
+            label
+                .opacity(isDimmedBySelection ? 0 : 1 - centrality * 0.92)
+            card
         }
         .frame(width: cardWidth)
-        .background(.white.opacity(0.1), in: .rect(cornerRadius: 20))
-        .overlay {
-            RoundedRectangle(cornerRadius: 20)
-                .strokeBorder(.white.opacity(isFrontmost ? 0.85 : 0.18), lineWidth: isFrontmost ? 2 : 0.5)
-        }
-        .shadow(color: .black.opacity(0.35), radius: 18, y: 8)
-        .offset(y: dragOffset)
-        .opacity(isClosing ? 0 : 1)
+        .scaleEffect((isSelected ? 1.05 : 1 - centrality * 0.055) * (isClosing ? 0.98 : 1))
+        .offset(x: -centerDistance * cardWidth * 0.05, y: dragOffset)
+        .opacity(isClosing ? 0 : (isDimmedBySelection ? 0.25 : 1 - centrality * 0.18))
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(Rectangle())
         .onTapGesture {
-            guard !isClosing else {
+            guard !isClosing, dragOffset == 0 else {
                 return
             }
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            dockManager.dismissAppSwitcher(switchingTo: app.appUUID)
+            onSelect()
         }
         .simultaneousGesture(
-            DragGesture(minimumDistance: 12)
+            DragGesture(minimumDistance: 14)
                 .onChanged { value in
                     guard !isClosing else {
                         return
                     }
-                    // Up with the finger; down only a little, like iOS.
-                    dragOffset = value.translation.height < 0
-                        ? value.translation.height
-                        : value.translation.height * 0.25
-                }
-                .onEnded { value in
-                    guard !isClosing else {
+                    // The first clear direction decides: up closes, sideways
+                    // scrolls the stack, as in iOS's switcher.
+                    if dragAxisLocked == nil {
+                        dragAxisLocked = abs(value.translation.height) > abs(value.translation.width)
+                    }
+                    guard dragAxisLocked == true else {
                         return
                     }
-                    if value.translation.height < -90 || value.predictedEndTranslation.height < -180 {
+                    // Up with the finger; down only a little.
+                    dragOffset = value.translation.height < 0
+                        ? value.translation.height
+                        : value.translation.height * 0.22
+                }
+                .onEnded { value in
+                    let wasVertical = dragAxisLocked == true
+                    dragAxisLocked = nil
+                    guard !isClosing, wasVertical else {
+                        return
+                    }
+                    if value.translation.height < -110 || value.predictedEndTranslation.height < -220 {
                         close()
                     } else {
-                        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+                        withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
                             dragOffset = 0
                         }
                     }
@@ -1711,6 +1756,63 @@ struct SwitcherCardView: View {
         .onAppear {
             loadAppIcon()
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: app.appName))
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction {
+            onSelect()
+        }
+        .accessibilityAction(named: Text("zc.multitask.closeApp".localizeWithFormat(app.appName))) {
+            close()
+        }
+    }
+
+    /// The app's icon and name, centered over its card.
+    private var label: some View {
+        HStack(spacing: 8) {
+            Group {
+                if let appIcon {
+                    Image(uiImage: appIcon)
+                        .resizable()
+                        .scaledToFill()
+                } else {
+                    Color.white.opacity(0.14)
+                }
+            }
+            .frame(width: 30, height: 30)
+            .clipShape(.rect(cornerRadius: 7))
+
+            Text(app.appName)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+        }
+        .shadow(color: .black.opacity(0.35), radius: 6, y: 1)
+    }
+
+    /// The picture of the app's window, filling the card; a window out of
+    /// sight has no picture, so its card carries the app's icon large on
+    /// a dark ground, as a placeholder until it is opened again.
+    private var card: some View {
+        ZStack {
+            Color(red: 0.09, green: 0.09, blue: 0.11)
+            if let snapshot {
+                WindowSnapshotView(snapshot: snapshot)
+            } else if let appIcon {
+                Image(uiImage: appIcon)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: cardWidth * 0.34, height: cardWidth * 0.34)
+                    .clipShape(.rect(cornerRadius: cardWidth * 0.08))
+            }
+        }
+        .frame(width: cardWidth, height: cardHeight)
+        .clipShape(.rect(cornerRadius: 40, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 40, style: .continuous)
+                .strokeBorder(.white.opacity(0.07), lineWidth: 0.5)
+        }
+        .shadow(color: .black.opacity(0.4), radius: 26, y: 14)
     }
 
     /// The card flies up and the app closes, as in iOS's switcher.
@@ -1721,7 +1823,7 @@ struct SwitcherCardView: View {
         isClosing = true
         UINotificationFeedbackGenerator().notificationOccurred(.warning)
         withAnimation(.easeIn(duration: 0.22)) {
-            dragOffset = -420
+            dragOffset = -(cardHeight + 240)
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
             (app.view?._viewDelegate() as? DecoratedAppSceneViewController)?.closeWindow()
@@ -1757,21 +1859,35 @@ struct SwitcherCardView: View {
     }
 }
 
-/// A snapshot view taken of an app's window, shown in its switcher card.
+/// A snapshot view taken of an app's window, shown in its switcher card,
+/// scaled to fill the card the way iOS fills its cards with the app's
+/// picture, cropping what doesn't fit rather than stretching it.
 struct WindowSnapshotView: UIViewRepresentable {
     let snapshot: UIView
 
     func makeUIView(context: Context) -> UIView {
         let container = UIView()
         container.backgroundColor = .clear
-        snapshot.frame = container.bounds
-        snapshot.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        container.clipsToBounds = true
         container.addSubview(snapshot)
         return container
     }
 
     func updateUIView(_ uiView: UIView, context: Context) {
-        snapshot.frame = uiView.bounds
+        let bounds = uiView.bounds
+        let size = snapshot.bounds.size
+        guard size.width > 0, size.height > 0, bounds.width > 0, bounds.height > 0 else {
+            snapshot.frame = bounds
+            return
+        }
+        let scale = max(bounds.width / size.width, bounds.height / size.height)
+        let scaled = CGSize(width: size.width * scale, height: size.height * scale)
+        snapshot.frame = CGRect(
+            x: (bounds.width - scaled.width) / 2,
+            y: (bounds.height - scaled.height) / 2,
+            width: scaled.width,
+            height: scaled.height
+        )
     }
 }
 
