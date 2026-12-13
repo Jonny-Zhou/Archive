@@ -22,6 +22,11 @@ private struct SourceAppPair: Identifiable {
     let sourceURL: URL
     let source: AltStoreSource
     let app: AltStoreSourceApp
+    /// Other sources offering the same app, best first
+    /// (Jonny 2026-12-13: same app in several sources
+    /// merges into one card; the detail page can switch
+    /// between these). Empty when unmerged.
+    var alternates: [SourceAppPair] = []
 
     init(sourceURL: URL, source: AltStoreSource, app: AltStoreSourceApp) {
         self.id = "\(sourceURL.absoluteString)#\(app.id.uuidString)"
@@ -801,13 +806,13 @@ struct LCSourcesView: View {
         if sourceListMode {
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
                 ForEach(pairs) { pair in
-                    sourceAppBanner(app: pair.app, source: pair.source, inUpdatesTab: inUpdatesTab)
+                    sourceAppBanner(pair: pair, inUpdatesTab: inUpdatesTab)
                 }
             }
             .padding(.horizontal)
         } else {
             ForEach(pairs) { pair in
-                sourceAppBanner(app: pair.app, source: pair.source, inUpdatesTab: inUpdatesTab)
+                sourceAppBanner(pair: pair, inUpdatesTab: inUpdatesTab)
                     .padding(.horizontal)
             }
         }
@@ -840,12 +845,13 @@ struct LCSourcesView: View {
     }
 
     @ViewBuilder
-    private func sourceAppBanner(app: AltStoreSourceApp, source: AltStoreSource, inUpdatesTab: Bool) -> some View {
+    private func sourceAppBanner(pair: SourceAppPair, inUpdatesTab: Bool) -> some View {
+        let app = pair.app
         let update = hasUpdate(for: app, installedByBundle: listMemo.installedByBundle)
         let ignored = LCSourceUpdateIgnore.isIgnored(app: app)
         LCSourceAppBanner(
             app: app,
-            source: source,
+            source: pair.source,
             listMode: sourceListMode,
             buttonState: currentButtonState(for: app, inUpdatesTab: inUpdatesTab),
             // The detail page re-asks with a fresh
@@ -872,7 +878,31 @@ struct LCSourcesView: View {
             sideStoreInstallAction: app.latestVersion?.downloadURL != nil ? { sideStoreSignInstall(app) } : nil,
             ignoreAction: (update && !ignored) ? { ignoreUpdate(for: app) } : nil,
             unignoreAction: (update && ignored) ? { unignoreUpdate(for: app) } : nil,
-            installVersionAction: { version in install(app: app, version: version) }
+            installVersionAction: { version in install(app: app, version: version) },
+            sourceOptions: ([pair] + pair.alternates).map {
+                LCSourceAppSourceOption(app: $0.app, source: $0.source)
+            },
+            detailFactory: { detailApp, detailSource in
+                LCSourceAppDetailView(
+                    app: detailApp,
+                    source: detailSource,
+                    stateProvider: { currentButtonState(for: detailApp, inUpdatesTab: inUpdatesTab, installedByBundle: installedByBundleTable()) },
+                    action: {
+                        switch currentButtonState(for: detailApp, inUpdatesTab: inUpdatesTab) {
+                        case .open:
+                            launchInstalledApp(detailApp)
+                        case .get, .update:
+                            install(app: detailApp)
+                        case .ignored:
+                            unignoreUpdate(for: detailApp)
+                        case .unavailable:
+                            break
+                        }
+                    },
+                    copyAction: { copyLatestDownloadURL(detailApp) },
+                    installVersionAction: { version in install(app: detailApp, version: version) }
+                )
+            }
         )
     }
 
@@ -908,6 +938,75 @@ struct LCSourcesView: View {
         listMemo.badgeCount
     }
 
+    /// Merges the same app offered by several sources
+    /// into one card (Jonny 2026-12-13). Entries with a
+    /// real bundle ID group by that ID; compat entries
+    /// (synthesized `lc.compat.*` IDs, which differ per
+    /// source by construction) group by normalized name,
+    /// and a compat name-group folds into a real-ID
+    /// group of the same name when one exists. Two
+    /// different real IDs never merge by name. The
+    /// representative prefers an installable, unlocked
+    /// offer, then a real bundle ID, then the highest
+    /// version, then the newest date; the rest ride
+    /// along as alternates for the detail page's source
+    /// switcher. Card layout is untouched — the merged
+    /// card is an ordinary card fed by the
+    /// representative.
+    private func mergedPairs(_ pairs: [SourceAppPair]) -> [SourceAppPair] {
+        func normalizedName(_ app: AltStoreSourceApp) -> String {
+            app.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        }
+        func isCompat(_ app: AltStoreSourceApp) -> Bool {
+            app.bundleIdentifier.hasPrefix("lc.compat.")
+        }
+        func key(_ app: AltStoreSourceApp) -> String {
+            isCompat(app) ? "name:\(normalizedName(app))" : "bid:\(app.bundleIdentifier)"
+        }
+        var order: [String] = []
+        var groups: [String: [SourceAppPair]] = [:]
+        for pair in pairs {
+            let k = key(pair.app)
+            if groups[k] == nil { order.append(k) }
+            groups[k, default: []].append(pair)
+        }
+        var nameToBidKey: [String: String] = [:]
+        for k in order where k.hasPrefix("bid:") {
+            if let first = groups[k]?.first {
+                nameToBidKey[normalizedName(first.app)] = k
+            }
+        }
+        var finalOrder: [String] = []
+        var finalGroups: [String: [SourceAppPair]] = [:]
+        for k in order {
+            var target = k
+            if k.hasPrefix("name:"), let bidKey = nameToBidKey[String(k.dropFirst(5))] {
+                target = bidKey
+            }
+            if finalGroups[target] == nil { finalOrder.append(target) }
+            finalGroups[target, default: []].append(contentsOf: groups[k] ?? [])
+        }
+        func better(_ a: SourceAppPair, _ b: SourceAppPair) -> Bool {
+            let aOK = a.app.latestVersion != nil && !a.app.isLocked
+            let bOK = b.app.latestVersion != nil && !b.app.isLocked
+            if aOK != bOK { return aOK }
+            let aReal = !isCompat(a.app), bReal = !isCompat(b.app)
+            if aReal != bReal { return aReal }
+            let av = a.app.latestVersion?.version ?? ""
+            let bv = b.app.latestVersion?.version ?? ""
+            if av != bv { return lcIsVersion(av, newerThan: bv) }
+            return (a.app.latestVersion?.releaseDate ?? .distantPast) >
+                   (b.app.latestVersion?.releaseDate ?? .distantPast)
+        }
+        return finalOrder.compactMap { k in
+            guard let group = finalGroups[k], !group.isEmpty else { return nil }
+            let sorted = group.sorted(by: better)
+            var rep = sorted[0]
+            rep.alternates = Array(sorted.dropFirst())
+            return rep
+        }
+    }
+
     // MARK: - Memoized row lists
 
     /// Rebuilds whichever memoized lists' inputs moved
@@ -936,13 +1035,15 @@ struct LCSourcesView: View {
             for item in viewModel.enabledSources {
                 guard let source = item.source else { continue }
                 let pairs = source.apps.map { SourceAppPair(sourceURL: item.url, source: source, app: $0) }
-                perSource[item.url] = pairs
+                perSource[item.url] = mergedPairs(pairs)
                 flat.append(contentsOf: pairs)
             }
             listMemo.perSourcePairs = perSource
+            // Same app in several sources merges into one
+            // card before the date sort (Jonny 2026-12-13).
             // The sort is stable, so same-date apps keep
             // source order.
-            listMemo.flatDatePairs = flat.sorted { a, b in
+            listMemo.flatDatePairs = mergedPairs(flat).sorted { a, b in
                 (a.app.latestVersion?.releaseDate ?? .distantPast) > (b.app.latestVersion?.releaseDate ?? .distantPast)
             }
             listMemo.chipKey = ""
@@ -979,7 +1080,7 @@ struct LCSourcesView: View {
                         results.append(pair)
                     }
                 }
-                listMemo.searchResults = results
+                listMemo.searchResults = mergedPairs(results)
             }
         }
 

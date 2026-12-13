@@ -68,6 +68,73 @@ private let lcSourceDisplayDateFormatter: DateFormatter = {
     return formatter
 }()
 
+/// One source's offer of an app, for merged cards
+/// (Jonny 2026-12-13): the same app in several sources
+/// shows one card; the detail page switches between
+/// these offers.
+struct LCSourceAppSourceOption: Identifiable {
+    let app: AltStoreSourceApp
+    let source: AltStoreSource
+    var id: String { "\(source.name)#\(app.id.uuidString)" }
+}
+
+/// Detail page for a merged card: a source switcher
+/// header over the ordinary detail view, rebuilt per
+/// selection so install actions target the chosen
+/// source's offer.
+struct LCSourceAppDetailSwitcherView: View {
+    let options: [LCSourceAppSourceOption]
+    let factory: (AltStoreSourceApp, AltStoreSource) -> LCSourceAppDetailView
+    @State private var selectedID: String = ""
+
+    private var selected: LCSourceAppSourceOption {
+        options.first { $0.id == selectedID } ?? options[0]
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Text("来源")
+                    .font(.subheadline.weight(.semibold))
+                Menu {
+                    ForEach(options) { option in
+                        Button {
+                            selectedID = option.id
+                        } label: {
+                            if option.id == selected.id {
+                                Label(optionLabel(option), systemImage: "checkmark")
+                            } else {
+                                Text(optionLabel(option))
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(optionLabel(selected))
+                            .font(.subheadline)
+                            .lineLimit(1)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.caption2)
+                    }
+                }
+                Spacer()
+                Text("\(options.count) 个源")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal)
+            .padding(.vertical, 10)
+            factory(selected.app, selected.source)
+                .id(selected.id)
+        }
+    }
+
+    private func optionLabel(_ option: LCSourceAppSourceOption) -> String {
+        let version = option.app.latestVersion?.version ?? ""
+        return version.isEmpty ? option.source.name : "\(option.source.name) · \(version)"
+    }
+}
+
 struct LCSourceAppBanner: View {
     let app: AltStoreSourceApp
     let source: AltStoreSource
@@ -107,6 +174,12 @@ struct LCSourceAppBanner: View {
     /// offered exactly when ignoreAction is not.
     let unignoreAction: (() -> Void)?
     let installVersionAction: (AltStoreSourceAppVersion) -> Void
+    /// Merged-card plumbing (Jonny 2026-12-13): every
+    /// source offering this app, representative first,
+    /// plus a factory rebuilding the detail page per
+    /// offer. Card layout does not read these.
+    var sourceOptions: [LCSourceAppSourceOption] = []
+    var detailFactory: ((AltStoreSourceApp, AltStoreSource) -> LCSourceAppDetailView)? = nil
 
     @AppStorage("dynamicColors") private var dynamicColors = true
     @EnvironmentObject private var downloadHelper: DownloadHelper
@@ -203,14 +276,18 @@ struct LCSourceAppBanner: View {
         }
         .background {
             NavigationLink(isActive: $showDetail) {
-                LCSourceAppDetailView(
-                    app: app,
-                    source: source,
-                    stateProvider: liveState,
-                    action: action,
-                    copyAction: copyAction,
-                    installVersionAction: installVersionAction
-                )
+                if sourceOptions.count > 1, let detailFactory {
+                    LCSourceAppDetailSwitcherView(options: sourceOptions, factory: detailFactory)
+                } else {
+                    LCSourceAppDetailView(
+                        app: app,
+                        source: source,
+                        stateProvider: liveState,
+                        action: action,
+                        copyAction: copyAction,
+                        installVersionAction: installVersionAction
+                    )
+                }
             } label: {
                 EmptyView()
             }
