@@ -296,11 +296,6 @@ struct LCSourceAppBanner: View {
         let installWidth: CGFloat
         let iconTopOffset: CGFloat
         let textColumnWidth: CGFloat
-        /// Extra inset pulling the install pill
-        /// off the card's right edge (Jonny
-        /// 2026-12-13, #66 follow-up: the pill
-        /// sat too far into the corner).
-        let installTrailingInset: CGFloat
         /// How wide the version line under the
         /// icon may draw. It stays centred on
         /// the icon's centre line but may reach
@@ -321,19 +316,26 @@ struct LCSourceAppBanner: View {
             if cardWidth >= 194 {
                 hPadding = 14; iconSize = 56; columnWidth = 68
                 columnSpacing = 10; installWidth = 72
-                iconTopOffset = 12; installTrailingInset = 7
+                iconTopOffset = 12
             } else if cardWidth >= 150 {
                 hPadding = 10; iconSize = 48; columnWidth = 56
                 columnSpacing = 8; installWidth = 62
-                iconTopOffset = 16; installTrailingInset = 6
+                iconTopOffset = 16
             } else {
                 hPadding = 8; iconSize = 40; columnWidth = 48
                 columnSpacing = 6; installWidth = 54
-                iconTopOffset = 20; installTrailingInset = 5
+                iconTopOffset = 20
             }
             textColumnWidth = max(cardWidth - 2 * hPadding - columnWidth - columnSpacing, installWidth)
             let iconCentre = hPadding + columnWidth / 2
-            let pillLeft = cardWidth - hPadding - installTrailingInset - installWidth
+            // The install pill is centred in the
+            // text column (Jonny 2026-12-13, #67
+            // follow-up: red-ellipse target under
+            // the source capsule), so its left
+            // edge sits at the column's centre
+            // minus half the pill width.
+            let textColumnLeft = hPadding + columnWidth + columnSpacing
+            let pillLeft = textColumnLeft + (textColumnWidth - installWidth) / 2
             let rightHalf = pillLeft - iconCentre - 6
             let leftHalf = iconCentre - 4
             versionWidth = max(columnWidth, 2 * min(leftHalf, rightHalf))
@@ -399,17 +401,15 @@ struct LCSourceAppBanner: View {
                     sourceCapsule(maxWidth: metrics.textColumnWidth)
                         .padding(.top, 3)
                     Spacer(minLength: 6)
-                    // The install capsule sits in
-                    // the bottom-right but pulled
-                    // up and left off the corner so
-                    // it breathes against both
-                    // edges and ends level with the
-                    // icon column's baseline (Jonny
-                    // 2026-12-13, #66 follow-up: it
-                    // sat too far out).
+                    // The install capsule is centred
+                    // in the text column, under the
+                    // source capsule (Jonny
+                    // 2026-12-13, #67 follow-up: he
+                    // marked the target spot with a
+                    // red ellipse — bottom-right was
+                    // still too far out).
                     LCSourceInstallButton(app: app, buttonState: buttonState, tint: primaryColor, compact: true, compactWidth: metrics.installWidth, action: action)
-                        .frame(maxWidth: .infinity, alignment: .trailing)
-                        .padding(.trailing, metrics.installTrailingInset)
+                        .frame(maxWidth: .infinity, alignment: .center)
                         .padding(.bottom, 10)
                 }
                 Spacer(minLength: 0)
