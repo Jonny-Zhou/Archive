@@ -1,7 +1,7 @@
 {
-  "version": "3.3.6",
-  "sha256": "976f41e757c8da7a621d6ed87a02eecb00c3dd1931d05b493164e5598d0c933d",
+  "version": "3.3.7",
+  "sha256": "8c338c9afb99dadc48ec051dcdd2ab282f6e6cd8647d1bb1a33793a62f19d5ae",
   "url": "https://cdn.jsdelivr.net/gh/JonnyZhou8/LiveContainer@lchome/LCHome.dylib",
   "url_github": "https://raw.githubusercontent.com/JonnyZhou8/LiveContainer/lchome/LCHome.dylib",
-  "notes": "更新检查加防缓存参数：新版发布后立刻能查到，不再被 GitHub 边缘缓存挡住。"
+  "notes": "设置页：壁纸预览改为跟随滑动，不再固定遮挡下方选项。"
 }
