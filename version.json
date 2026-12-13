@@ -1,7 +1,7 @@
 {
-  "version": "3.4.1",
-  "sha256": "94ff5ecb49b4ba14ae38c1294ee1a960ec835b92acd9f0d51d0173a49af5732d",
+  "version": "3.4.2",
+  "sha256": "134339f35617e4924976a0d024a549d85442284a63dd7f016b22cbbf98aad5d5",
   "url": "https://cdn.jsdelivr.net/gh/JonnyZhou8/LiveContainer@lchome/LCHome.dylib",
   "url_github": "https://raw.githubusercontent.com/JonnyZhou8/LiveContainer/lchome/LCHome.dylib",
-  "notes": "修复长按二级菜单闪一下就消失：松手时误触发的点按不再收起菜单。"
+  "notes": "壁纸长按菜单改版：点浅色/深色直接切换到对应壁纸（深色未设置时用蒙版方案），浅色未设置才选图；新增跟随系统。点壁纸按当前模式添加。"
 }
