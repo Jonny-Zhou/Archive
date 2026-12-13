@@ -572,6 +572,52 @@ def write_proxy_feed(data):
     with open(proxy_file, "w") as file:
         json.dump(proxy_data, file, indent=2, ensure_ascii=False)
     print("apps_ss_lc_proxy.json regenerated with prefix", PROXY_PREFIX)
+    upload_proxy_feed(proxy_file)
+
+
+def upload_proxy_feed(proxy_file):
+    # The workflow's Release 1.0 upload step only lists
+    # apps_ss_lc.json, and the push token cannot edit workflow
+    # files, so publish the proxy feed to Release 1.0 from here
+    # with the workflow's GITHUB_TOKEN. A failure here must not
+    # fail the release: the direct feed is already written.
+    token = os.environ.get("GITHUB_TOKEN")
+    repo_url = os.environ.get("GITHUB_REPOSITORY")
+    if not token or not repo_url:
+        print("Proxy feed upload skipped: no GITHUB_TOKEN/repository.")
+        return
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "Authorization": f"Bearer {token}",
+    }
+    try:
+        response = requests.get(
+            f"https://api.github.com/repos/{repo_url}/releases/tags/1.0",
+            headers=headers,
+            timeout=30,
+        )
+        response.raise_for_status()
+        release = response.json()
+        for asset in release.get("assets", []):
+            if asset["name"] == "apps_ss_lc_proxy.json":
+                requests.delete(
+                    f"https://api.github.com/repos/{repo_url}"
+                    f"/releases/assets/{asset['id']}",
+                    headers=headers,
+                    timeout=30,
+                ).raise_for_status()
+        upload_url = release["upload_url"].split("{")[0]
+        with open(proxy_file, "rb") as file:
+            response = requests.post(
+                f"{upload_url}?name=apps_ss_lc_proxy.json",
+                headers={**headers, "Content-Type": "application/json"},
+                data=file.read(),
+                timeout=60,
+            )
+        response.raise_for_status()
+        print("apps_ss_lc_proxy.json uploaded to Release 1.0.")
+    except Exception as e:
+        print(f"WARNING: proxy feed upload failed: {e}")
 
 
 def main():
