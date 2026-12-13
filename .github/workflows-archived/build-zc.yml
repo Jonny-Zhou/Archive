@@ -249,8 +249,9 @@ jobs:
           _cur = _src["apps"][0]
           def _vt(v, b):
               # Build number (cumulative count) is the primary key: under the
-              # four-segment scheme 2.0.0.14 must outrank legacy 2.0.6, which a
-              # plain version-tuple compare gets wrong ((2,0,0,14) < (2,0,6)).
+              # four-segment scheme 2.0.6.<build> keeps the version base at the
+              # last three-segment release so SideStore (which compares version
+              # components before build) still sees newer builds as updates.
               try:
                   bi = int(str(b).strip())
               except ValueError:
