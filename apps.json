@@ -17,25 +17,16 @@
       "tintColor": "#CE55A2",
       "screenshotURLs": [],
       "category": "utilities",
-      "version": "2.0.5",
-      "versionDate": "2026-12-13T19:30:17Z",
-      "versionDescription": "云端构建补齐与本地构建一致的包规范化（散装图标、图标键、本地化英文补齐）",
+      "version": "2.0.6",
+      "versionDate": "2026-12-13T19:38:30Z",
+      "versionDescription": "紧急修复 2.0.5 打开应用闪退：TweakLoader 副本改用哈希标记判断过期，不再把已签名的副本覆盖回包内未签名原件，启动前签名无效会自动重签，客体应用恢复正常打开与插件注入；修复主屏编辑按钮长按无法从文件安装 IPA（点按出菜单、长按直达文件选择）。",
       "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
-      "size": 11233158,
+      "size": 11201038,
       "versions": [
-        {
-          "version": "2.0.5",
-          "buildVersion": "12",
-          "date": "2026-12-13T19:30:17Z",
-          "localizedDescription": "云端构建补齐与本地构建一致的包规范化（散装图标、图标键、本地化英文补齐）",
-          "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
-          "size": 11233158,
-          "minOSVersion": "17.0"
-        },
         {
           "version": "2.0.6",
           "buildVersion": "13",
-          "date": "2026-12-13T19:28:34Z",
+          "date": "2026-12-13T19:38:30Z",
           "localizedDescription": "紧急修复 2.0.5 打开应用闪退：TweakLoader 副本改用哈希标记判断过期，不再把已签名的副本覆盖回包内未签名原件，启动前签名无效会自动重签，客体应用恢复正常打开与插件注入；修复主屏编辑按钮长按无法从文件安装 IPA（点按出菜单、长按直达文件选择）。",
           "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
           "size": 11201038,
@@ -44,10 +35,10 @@
         {
           "version": "2.0.5",
           "buildVersion": "12",
-          "date": "2026-12-13T19:00:36Z",
-          "localizedDescription": "修复 TweakLoader 更新后变成链接导致插件注入失效（改为真实文件并参与签名）；应用开启改为从图标缩放的 iOS 式过渡；后台切换器重做：iOS 牌堆布局、每张卡片都有真实画面、图标与名称锚定卡片左上角、壁纸模糊压暗背景、点卡片放大进入应用；主屏编辑模式隐藏状态栏，不再遮挡编辑/完成按钮。",
+          "date": "2026-12-13T19:30:17Z",
+          "localizedDescription": "云端构建补齐与本地构建一致的包规范化（散装图标、图标键、本地化英文补齐）",
           "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
-          "size": 11197887,
+          "size": 11233158,
           "minOSVersion": "17.0"
         },
         {
