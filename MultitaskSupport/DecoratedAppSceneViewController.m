@@ -499,6 +499,11 @@ static NSNotificationName const LCWindowTouchedNotification = @"LCWindowTouchedN
 /// The picture of the window on its way into the multitask dock, while it
 /// goes.
 @property(nonatomic, weak) UIView *dockFlyer;
+/// Whether the scene's first settings have landed. Until they have, the
+/// window is still arriving: its frame and constraints settle at once,
+/// with no animation, so the app's first frame is already at the size
+/// it keeps instead of stretching into it.
+@property(nonatomic) BOOL hasAppliedInitialSettings;
 @end
 
 @implementation DecoratedAppSceneViewController
@@ -570,7 +575,9 @@ static NSNotificationName const LCWindowTouchedNotification = @"LCWindowTouchedN
         // The window stands at its full-screen frame from the start, rather
         // than jumping there when the scene's settings first come back, so
         // nothing placed by its frame (the window controls) flies across
-        // the screen on the way in.
+        // the screen on the way in. updateVerticalConstraints, below, moves
+        // it the last step to the frame the scene's settings compute —
+        // at once, before anything renders, so the app never stretches.
         self.view.frame = maxFrame;
         // save origin as normalized coordinates
         frame.origin.x /= maxFrame.size.width;
@@ -578,6 +585,9 @@ static NSNotificationName const LCWindowTouchedNotification = @"LCWindowTouchedN
         self.originalFrame = frame;
     } else {
         self.view.frame = frame;
+        // Remember where it floats, so the scene's first settings pass
+        // recomputes this same frame instead of animating to another.
+        [self updateOriginalFrameFromFrame:frame];
     }
     
     // Navigation bar
@@ -844,9 +854,6 @@ static NSNotificationName const LCWindowTouchedNotification = @"LCWindowTouchedN
 /// Hides the window as it goes into the dock, and sends it behind the
 /// others, so the dock brings it back in front.
 - (void)hideInDock {
-    // Keep a picture of the window for the app switcher: once hidden, it
-    // has none to take.
-    [MultitaskDockManager.shared cacheWindowSnapshotForAppUUID:self.dataUUID view:self.view];
     self.view.hidden = YES;
     [self.view.superview sendSubviewToBack:self.view];
     // A tucked-away window comes back out while it's hidden, so it shows on
@@ -858,46 +865,13 @@ static NSNotificationName const LCWindowTouchedNotification = @"LCWindowTouchedN
 
 - (void)restoreFromDock {
     // A window brought back before its picture reached the dock comes
-    // straight back out.
+    // straight back out. It is simply there, at the frame it already
+    // has: growing out of its icon stretched the app on the way in.
     [self.dockFlyer removeFromSuperview];
     [self.view.layer removeAllAnimations];
     self.view.transform = CGAffineTransformIdentity;
-    UIView *hostView = self.view.superview;
-    CGRect icon = hostView ? [MultitaskDockManager.shared iconFrameForAppUUID:self.dataUUID in:hostView] : CGRectNull;
-    BOOL reduceMotion = UIAccessibilityIsReduceMotionEnabled();
-    UIViewAnimationOptions options = UIViewAnimationOptionAllowUserInteraction;
-    if (CGRectIsNull(icon) || reduceMotion) {
-        // With no dock showing, or with Reduce Motion on, it fades in where
-        // it is.
-        self.view.alpha = 0;
-        if (!reduceMotion) {
-            self.view.transform = CGAffineTransformMakeScale(0.85, 0.85);
-        }
-        self.view.hidden = NO;
-        [UIView animateWithDuration:0.25 delay:0 options:options | UIViewAnimationOptionCurveEaseOut animations:^{
-            self.view.alpha = 1;
-            self.view.transform = CGAffineTransformIdentity;
-        } completion:nil];
-        return;
-    }
-    // Out of its app's icon, the way it went in: it leaves the icon small
-    // and grows as it gets back to where it was. Its size stays as it is, so
-    // the app isn't resized on the way.
-    CGPoint center = self.view.center;
-    self.view.center = CGPointMake(CGRectGetMidX(icon), CGRectGetMidY(icon));
-    CGFloat scale = [self scaleIntoRect:icon];
-    self.view.transform = CGAffineTransformMakeScale(scale, scale);
-    self.view.alpha = 0;
+    self.view.alpha = 1;
     self.view.hidden = NO;
-    [UIView animateWithDuration:LCDockAnimationDuration delay:0 options:options | UIViewAnimationOptionCurveEaseInOut animations:^{
-        self.view.center = center;
-    } completion:nil];
-    [UIView animateWithDuration:LCDockAnimationDuration delay:0 options:options | UIViewAnimationOptionCurveEaseIn animations:^{
-        self.view.transform = CGAffineTransformIdentity;
-    } completion:nil];
-    [UIView animateWithDuration:LCDockAnimationDuration * LCDockFadeShare delay:0 options:options | UIViewAnimationOptionCurveEaseOut animations:^{
-        self.view.alpha = 1;
-    } completion:nil];
 }
 
 /// How much to shrink the window for it to fit in `rect`.
@@ -907,7 +881,6 @@ static NSNotificationName const LCWindowTouchedNotification = @"LCWindowTouchedN
 }
 
 - (void)minimizeWindowPiP {
-    [MultitaskDockManager.shared cacheWindowSnapshotForAppUUID:self.dataUUID view:self.view];
     [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
         self.view.alpha = 0;
     } completion:^(BOOL finished) {
@@ -1216,6 +1189,9 @@ static NSNotificationName const LCWindowTouchedNotification = @"LCWindowTouchedN
             settings.frame = CGRectMake(0, 0, newFrame.size.width, newFrame.size.height);
         }
     }];
+    // The scene's first settings have landed and the window stands where
+    // it belongs; from here on, frame changes may animate.
+    self.hasAppliedInitialSettings = YES;
 }
 
 - (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
@@ -1423,7 +1399,11 @@ static NSNotificationName const LCWindowTouchedNotification = @"LCWindowTouchedN
 
 - (void)updateVerticalConstraints {
     [self.view layoutIfNeeded];
-    [UIView animateWithDuration:0.3 animations:^{
+    // A window still arriving settles at once: animating its frame and
+    // constraints here would stretch the app's first frame into place.
+    // Once its scene's settings have landed, later changes animate.
+    NSTimeInterval duration = self.hasAppliedInitialSettings ? 0.3 : 0;
+    [UIView animateWithDuration:duration animations:^{
         BOOL bottomWindowBar = [NSUserDefaults.lcSharedDefaults boolForKey:@"LCMultitaskBottomWindowBar"];
         // As iPadOS 26's windows, a window has no title bar: the app fills
         // it to its rounded corners, under the window controls floating over
@@ -1560,8 +1540,6 @@ static NSNotificationName const LCWindowTouchedNotification = @"LCWindowTouchedN
 
 /// Tucks the window into a side, as macOS tucks away Picture in Picture.
 - (void)stashIntoLeftSide:(BOOL)left {
-    // The switcher shows the window whole, not tucked into the side.
-    [MultitaskDockManager.shared cacheWindowSnapshotForAppUUID:self.dataUUID view:self.view];
     self.isStashed = YES;
     self.stashesLeft = left;
     [self showStashTab];
@@ -2161,9 +2139,15 @@ static NSNotificationName const LCWindowTouchedNotification = @"LCWindowTouchedN
         placed = [self stashedFrameIntoLeftSide:self.stashesLeft fromFrame:self.view.frame];
     }
     if (!CGRectIsNull(placed)) {
-        [UIView animateWithDuration:0.3 animations:^{
+        // A window still arriving takes its place at once; one already
+        // on screen glides there.
+        if (self.hasAppliedInitialSettings) {
+            [UIView animateWithDuration:0.3 animations:^{
+                self.view.frame = placed;
+            }];
+        } else {
             self.view.frame = placed;
-        }];
+        }
         return;
     }
     
@@ -2182,9 +2166,15 @@ static NSNotificationName const LCWindowTouchedNotification = @"LCWindowTouchedN
     if (CGRectEqualToRect(frame, self.view.frame)) {
         return;
     }
-    [UIView animateWithDuration:0.3 animations:^{
+    // The first settings pass puts the window where it belongs at once:
+    // animating there would stretch the app's first frame into place.
+    if (self.hasAppliedInitialSettings) {
+        [UIView animateWithDuration:0.3 animations:^{
+            self.view.frame = frame;
+        }];
+    } else {
         self.view.frame = frame;
-    }];
+    }
 }
 
 - (void)updateOriginalFrame {

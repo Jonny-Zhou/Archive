@@ -87,7 +87,10 @@
         // Wire PID callback
         launcherView.pidAvailableHandler = completionHandler;
         launcherView.view.autoresizingMask = UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin | UIViewAutoresizingFlexibleBottomMargin;
-        launcherView.view.center = rootVC.view.center;
+        // The window already stands where its setup put it — full screen,
+        // or floating clear of the others. Recentering it here would move
+        // it off that frame, and the scene's first settings would move it
+        // back, stretching the app on the way in.
         // On iPhone it may be opening into a half of the split screen.
         [LCWindowSnapManager.shared claimPhoneSplitRequestForWindow:launcherView];
     });
