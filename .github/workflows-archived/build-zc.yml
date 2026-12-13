@@ -236,3 +236,5 @@ jobs:
           git push origin zc-release
 
 # 重新触发构建：组织 Actions 权限修复后验证 Mac 构建机分配（2026-12-14）
+
+# 并行重试：macOS arm64 构建机容量紧张时多路抢占（2026-12-14）
