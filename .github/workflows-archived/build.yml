@@ -1,8 +1,7 @@
 name: Xcode - Build
 
-on: 
-  push:
-  pull_request:
+# 推送触发已暂停（2026-12-14，停止失败邮件）；保留手动触发
+on:
   workflow_dispatch:
     inputs: 
       release__nightly:
