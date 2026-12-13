@@ -1,7 +1,7 @@
 {
-  "version": "3.3.7",
-  "sha256": "8c338c9afb99dadc48ec051dcdd2ab282f6e6cd8647d1bb1a33793a62f19d5ae",
+  "version": "3.4.0",
+  "sha256": "3f85047d399d7b192bfc4ac6798070e6edc1ec2e0671282fe3e6f6de1236e6f6",
   "url": "https://cdn.jsdelivr.net/gh/JonnyZhou8/LiveContainer@lchome/LCHome.dylib",
   "url_github": "https://raw.githubusercontent.com/JonnyZhou8/LiveContainer/lchome/LCHome.dylib",
-  "notes": "设置页：壁纸预览改为跟随滑动，不再固定遮挡下方选项。"
+  "notes": "胶囊长按二级菜单：列表选列数、网格选列数、动画选效果、壁纸选浅色/深色；设置页排版优化，壁纸操作移到预览下方。"
 }
