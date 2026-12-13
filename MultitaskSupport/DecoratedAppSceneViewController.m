@@ -500,22 +500,33 @@ static NSNotificationName const LCWindowTouchedNotification = @"LCWindowTouchedN
 /// The picture of the window on its way into the multitask dock, while it
 /// goes.
 @property(nonatomic, weak) UIView *dockFlyer;
-/// The launch cover over the app while it starts: its icon on a plain
-/// background, as a launch screen holds, so the window never shows black
-/// or empty on its way in. It fades out as the app's scene activates.
-@property(nonatomic) UIView *launchCoverView;
-/// Whether the window's entrance animation has finished, so the window
+/// The picture zooming in over the window while it opens: the app's icon
+/// (or its last picture) growing from the tapped icon's frame into the
+/// window's frame, as iOS zooms an app open. It fades out as the app's
+/// first frame arrives.
+@property(nonatomic) UIView *openZoomView;
+/// Whether the open zoom's frame animation has finished, so the window
 /// controls of a full-screen window show only once it stands still.
 @property(nonatomic) BOOL didFinishEntrance;
+/// Whether the app's scene has activated, so the zoom picture can give
+/// way to the app's first frame.
+@property(nonatomic) BOOL sceneActivated;
+/// The tapped icon's frame the window zooms in from, or CGRectNull.
+@property(nonatomic) CGRect openSourceRect;
 @end
 
 @implementation DecoratedAppSceneViewController
 - (instancetype)initWindowName:(NSString*)windowName bundleId:(NSString*)bundleId dataUUID:(NSString*)dataUUID rootVC:(UIViewController*)rootVC {
+    return [self initWindowName:windowName bundleId:bundleId dataUUID:dataUUID rootVC:rootVC sourceRect:CGRectNull];
+}
+
+- (instancetype)initWindowName:(NSString*)windowName bundleId:(NSString*)bundleId dataUUID:(NSString*)dataUUID rootVC:(UIViewController*)rootVC sourceRect:(CGRect)sourceRect {
     self = [super initWithNibName:nil bundle:nil];
     self.view = [[LCWindowView alloc] initWithFrame:self.view.frame];
-    // Invisible until setup gives it its final frame and the entrance
-    // animation brings it in, so no half-placed window flashes on screen.
+    // Invisible until setup gives it its final frame and the open zoom
+    // brings it in, so no half-placed window flashes on screen.
     self.view.alpha = 0;
+    _openSourceRect = sourceRect;
     [MultitaskDockManager.shared.windowHostingView addSubview:self.view];
     [rootVC addChildViewController:self];
     
@@ -709,84 +720,87 @@ static NSNotificationName const LCWindowTouchedNotification = @"LCWindowTouchedN
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(dismissWindowControls) name:LCVirtualWindowsTouchedOutsideNotification object:nil];
     [self updateOriginalFrame];
 
-    [self showLaunchCover];
-    [self playEntranceAnimation];
-}
-
-/// The launch cover: the app's icon centered on a plain background, over
-/// the app while its scene starts, so the window opens on something
-/// finished-looking instead of black. It fades out as the scene activates.
-- (void)showLaunchCover {
-    UIView *cover = [[UIView alloc] initWithFrame:self.view.bounds];
-    cover.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    cover.backgroundColor = UIColor.systemBackgroundColor;
-    cover.layer.cornerRadius = self.view.layer.cornerRadius;
-    cover.layer.cornerCurve = kCACornerCurveContinuous;
-    cover.layer.masksToBounds = YES;
-    cover.userInteractionEnabled = NO;
-
-    UIImageView *iconView = [[UIImageView alloc] initWithFrame:CGRectMake(0, 0, 88, 88)];
-    iconView.contentMode = UIViewContentModeScaleAspectFit;
-    iconView.layer.cornerRadius = 20;
-    iconView.layer.cornerCurve = kCACornerCurveContinuous;
-    iconView.layer.masksToBounds = YES;
-    iconView.autoresizingMask = UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleBottomMargin | UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin;
-    iconView.center = CGPointMake(CGRectGetMidX(cover.bounds), CGRectGetMidY(cover.bounds));
-    [cover addSubview:iconView];
-
-    NSString *documents = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
-    NSString *bundlePath = [[documents stringByAppendingPathComponent:@"Applications"] stringByAppendingPathComponent:_appSceneVC.bundleId];
-    LCAppInfo *appInfo = [[LCAppInfo alloc] initWithBundlePath:bundlePath];
-    BOOL dark = self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
-    UIImage *icon = [appInfo cachedHomeScreenIconIsDarkIcon:dark];
-    if (icon) {
-        iconView.image = icon;
+    if (!CGRectIsNull(self.openSourceRect) && !CGRectIsEmpty(self.openSourceRect)) {
+        [self playOpenZoomFromRect:self.openSourceRect snapshot:nil];
     } else {
-        __weak UIImageView *weakIconView = iconView;
-        [appInfo drawHomeScreenIconIsDarkIcon:dark completion:^{
-            weakIconView.image = [appInfo cachedHomeScreenIconIsDarkIcon:dark];
-        }];
+        self.view.alpha = 1;
+        self.didFinishEntrance = YES;
+        [self placeWindowControls];
+        if (self.isMaximized || self.isPhoneSplit) {
+            [self revealFloatingControlsFor:4.0];
+        }
     }
-
-    [self.view insertSubview:cover aboveSubview:self.borderView];
-    [self.view bringSubviewToFront:self.topStrip];
-    [self.view bringSubviewToFront:self.capsule];
-    [self.view bringSubviewToFront:self.resizeHandle];
-    self.launchCoverView = cover;
-
-    // However the scene's start goes, the cover never outstays it.
-    __weak typeof(self) weakSelf = self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        [weakSelf dismissLaunchCover];
-    });
 }
 
-/// Fades the launch cover out, once, as the app's first frame is on its way.
-- (void)dismissLaunchCover {
-    UIView *cover = self.launchCoverView;
-    if (!cover) {
+/// Zooms the window in from the tapped icon's frame, as iOS zooms an app
+/// open: a picture of the window (its last one, or its icon while it has
+/// none) grows from the icon's frame into the window's frame on a spring,
+/// its corners opening from the icon's to the window's, and gives way to
+/// the app as its first frame arrives. The window itself stands at its
+/// final frame throughout, so nothing placed by it (the window controls)
+/// travels; its controls show once the zoom has settled.
+- (void)playOpenZoomFromRect:(CGRect)rect snapshot:(UIView *)snapshot {
+    // A window zoomed back in leaves the dock and the side at once.
+    [self.dockFlyer removeFromSuperview];
+    self.dockFlyer = nil;
+    [self.view.layer removeAllAnimations];
+    self.view.transform = CGAffineTransformIdentity;
+    self.view.hidden = NO;
+    if (self.isStashed) {
+        [self unstashAnimated:NO];
+    }
+    UIView *hostView = self.view.superview;
+    if (!hostView || CGRectIsEmpty(rect)) {
+        self.view.alpha = 1;
+        self.didFinishEntrance = YES;
+        [self placeWindowControls];
         return;
     }
-    self.launchCoverView = nil;
-    [UIView animateWithDuration:0.25 delay:0.1 options:UIViewAnimationOptionCurveEaseOut animations:^{
-        cover.alpha = 0;
-    } completion:^(BOOL finished) {
-        [cover removeFromSuperview];
-    }];
-}
+    [self.openZoomView removeFromSuperview];
 
-/// Brings the window in as iOS brings an app in: it grows from a little
-/// under its final size while fading in, on a spring, and settles where it
-/// stands. The frame itself never moves, so nothing placed by it (the
-/// window controls) travels. A full-screen window's controls show once it
-/// has settled, for the usual few seconds.
-- (void)playEntranceAnimation {
-    self.view.transform = CGAffineTransformMakeScale(0.92, 0.92);
+    UIView *zoom = [[UIView alloc] initWithFrame:rect];
+    zoom.userInteractionEnabled = NO;
+    zoom.backgroundColor = UIColor.systemBackgroundColor;
+    zoom.layer.cornerRadius = rect.size.width * 0.225;
+    zoom.layer.cornerCurve = kCACornerCurveContinuous;
+    zoom.layer.masksToBounds = YES;
+    if (snapshot) {
+        snapshot.frame = zoom.bounds;
+        snapshot.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        [zoom addSubview:snapshot];
+    } else {
+        UIImageView *iconView = [[UIImageView alloc] initWithFrame:zoom.bounds];
+        iconView.contentMode = UIViewContentModeScaleAspectFill;
+        iconView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        [zoom addSubview:iconView];
+        NSString *documents = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+        NSString *bundlePath = [[documents stringByAppendingPathComponent:@"Applications"] stringByAppendingPathComponent:_appSceneVC.bundleId];
+        LCAppInfo *appInfo = [[LCAppInfo alloc] initWithBundlePath:bundlePath];
+        BOOL dark = self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
+        UIImage *icon = [appInfo cachedHomeScreenIconIsDarkIcon:dark];
+        if (icon) {
+            iconView.image = icon;
+        } else {
+            __weak UIImageView *weakIconView = iconView;
+            [appInfo drawHomeScreenIconIsDarkIcon:dark completion:^{
+                weakIconView.image = [appInfo cachedHomeScreenIconIsDarkIcon:dark];
+            }];
+        }
+    }
+    [hostView addSubview:zoom];
+    self.openZoomView = zoom;
+    // A window zoomed in from its picture is already running: its first
+    // frame is the picture itself.
+    if (snapshot) {
+        self.sceneActivated = YES;
+    }
+    // The window stands behind its picture at full strength; the picture
+    // covers it until the app's first frame takes over.
+    self.view.alpha = 1;
+
+    BOOL reduceMotion = UIAccessibilityIsReduceMotionEnabled();
     __weak typeof(self) weakSelf = self;
-    [UIView animateWithDuration:0.45 delay:0 usingSpringWithDamping:0.85 initialSpringVelocity:0 options:UIViewAnimationOptionAllowUserInteraction animations:^{
-        self.view.alpha = 1;
-        self.view.transform = CGAffineTransformIdentity;
-    } completion:^(BOOL finished) {
+    void (^settled)(BOOL) = ^(BOOL finished) {
         typeof(self) self = weakSelf;
         if (!self) {
             return;
@@ -796,6 +810,50 @@ static NSNotificationName const LCWindowTouchedNotification = @"LCWindowTouchedN
         if (self.isMaximized || self.isPhoneSplit) {
             [self revealFloatingControlsFor:4.0];
         }
+        [self finishOpenZoomIfReady];
+    };
+    if (reduceMotion) {
+        zoom.frame = self.view.frame;
+        zoom.alpha = 0;
+        [UIView animateWithDuration:0.25 delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
+            zoom.alpha = 1;
+        } completion:settled];
+    } else {
+        [UIView animateWithDuration:0.42 delay:0 usingSpringWithDamping:0.86 initialSpringVelocity:0 options:UIViewAnimationOptionAllowUserInteraction animations:^{
+            zoom.frame = self.view.frame;
+            zoom.layer.cornerRadius = self.view.layer.cornerRadius;
+        } completion:settled];
+    }
+    // However the scene's start goes, the picture never outstays it.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [weakSelf finishOpenZoom];
+    });
+}
+
+/// The app's scene activated: its first frame is on its way, so the zoom
+/// picture can give way once the zoom has settled.
+- (void)openZoomSceneActivated {
+    self.sceneActivated = YES;
+    [self finishOpenZoomIfReady];
+}
+
+- (void)finishOpenZoomIfReady {
+    if (self.didFinishEntrance && self.sceneActivated) {
+        [self finishOpenZoom];
+    }
+}
+
+/// Fades the zoom picture out over the app, once.
+- (void)finishOpenZoom {
+    UIView *zoom = self.openZoomView;
+    if (!zoom) {
+        return;
+    }
+    self.openZoomView = nil;
+    [UIView animateWithDuration:0.18 delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
+        zoom.alpha = 0;
+    } completion:^(BOOL finished) {
+        [zoom removeFromSuperview];
     }];
 }
 
@@ -944,6 +1002,9 @@ static NSNotificationName const LCWindowTouchedNotification = @"LCWindowTouchedN
 /// Hides the window as it goes into the dock, and sends it behind the
 /// others, so the dock brings it back in front.
 - (void)hideInDock {
+    // Keep a picture of the window for the app switcher: once hidden, it
+    // has none to take.
+    [MultitaskDockManager.shared cacheWindowSnapshotForAppUUID:self.dataUUID view:self.view];
     self.view.hidden = YES;
     [self.view.superview sendSubviewToBack:self.view];
     // A tucked-away window comes back out while it's hidden, so it shows on
@@ -1004,6 +1065,7 @@ static NSNotificationName const LCWindowTouchedNotification = @"LCWindowTouchedN
 }
 
 - (void)minimizeWindowPiP {
+    [MultitaskDockManager.shared cacheWindowSnapshotForAppUUID:self.dataUUID view:self.view];
     [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
         self.view.alpha = 0;
     } completion:^(BOOL finished) {
@@ -1261,7 +1323,7 @@ static NSNotificationName const LCWindowTouchedNotification = @"LCWindowTouchedN
 - (void)appSceneVC:(AppSceneViewController*)vc didInitializeWithError:(NSError *)error {
     dispatch_async(dispatch_get_main_queue(), ^{
         if(error) {
-            [self dismissLaunchCover];
+            [self finishOpenZoom];
             [vc appTerminationCleanUp];
             // The launch waiting on this window ends with the error, rather
             // than waiting forever and leaving the app marked as running.
@@ -1280,7 +1342,6 @@ static NSNotificationName const LCWindowTouchedNotification = @"LCWindowTouchedN
         } else {
             self.pid = vc.pid;
             [self updateOriginalFrame];
-            [self dismissLaunchCover];
             if (self.pidAvailableHandler) {
                 self.pidAvailableHandler(@(self.pid), nil);
                 self.pidAvailableHandler = nil;
@@ -1292,8 +1353,8 @@ static NSNotificationName const LCWindowTouchedNotification = @"LCWindowTouchedN
 - (void)appSceneVCWillActivateScene:(AppSceneViewController *)vc {
     // Set up initial settings such as frame, safe area, etc
     [self appSceneVC:vc didUpdateFromSettings:vc.presenter.scene.settings.mutableCopy transitionContext:nil lifecycleActionType:0];
-    // The app's first frame is on its way; the launch cover can go.
-    [self dismissLaunchCover];
+    // The app's first frame is on its way; the zoom picture can go.
+    [self openZoomSceneActivated];
 }
 
 - (void)appSceneVC:(AppSceneViewController*)vc didUpdateFromSettings:(UIMutableApplicationSceneSettings *)baseSettings transitionContext:(id)newContext lifecycleActionType:(uint32_t)actionType {
@@ -1660,6 +1721,8 @@ static NSNotificationName const LCWindowTouchedNotification = @"LCWindowTouchedN
 
 /// Tucks the window into a side, as macOS tucks away Picture in Picture.
 - (void)stashIntoLeftSide:(BOOL)left {
+    // The switcher shows the window whole, not tucked into the side.
+    [MultitaskDockManager.shared cacheWindowSnapshotForAppUUID:self.dataUUID view:self.view];
     self.isStashed = YES;
     self.stashesLeft = left;
     [self showStashTab];

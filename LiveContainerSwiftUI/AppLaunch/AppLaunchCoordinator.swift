@@ -761,7 +761,7 @@ final class AppLaunchCoordinator {
     /// opened or came forward, which it doesn't when Face ID is cancelled or
     /// running it fails.
     @discardableResult
-    func open(_ app: LCAppModel, forceJIT: Bool? = nil, multitask: Bool? = nil, willLaunch: (@MainActor () async -> Void)? = nil) async -> Bool {
+    func open(_ app: LCAppModel, forceJIT: Bool? = nil, multitask: Bool? = nil, sourceRect: CGRect = .null, willLaunch: (@MainActor () async -> Void)? = nil) async -> Bool {
         if #available(iOS 16.0, *),
            let folderName = app.uiSelectedContainer?.folderName,
            MultitaskManager.isUsing(container: folderName) {
@@ -770,7 +770,7 @@ final class AppLaunchCoordinator {
                 found = MultitaskWindowManager.openExistingAppWindow(dataUUID: folderName)
             }
             if !found {
-                found = MultitaskDockManager.shared.bringMultitaskViewToFront(uuid: folderName)
+                found = MultitaskDockManager.shared.bringMultitaskViewToFront(uuid: folderName, sourceRect: sourceRect)
             }
             if found {
                 return true
@@ -796,7 +796,7 @@ final class AppLaunchCoordinator {
         }
 
         do {
-            try await app.runApp(multitask: multitask, forceJIT: forceJIT, willLaunch: willLaunch)
+            try await app.runApp(multitask: multitask, forceJIT: forceJIT, sourceRect: sourceRect, willLaunch: willLaunch)
             return true
         } catch {
             errorMessage = error.localizedDescription

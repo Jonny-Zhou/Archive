@@ -340,17 +340,31 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     }
     setenv("LC_GLOBAL_TWEAKS_FOLDER", tweakFolder.UTF8String, 1);
 
-    // Update TweakLoader symlink
+    // Keep a real copy of TweakLoader in the Tweaks folder. As a symlink
+    // it is skipped by tweak signing, stays unsigned, and guest apps lose
+    // tweak injection; a copy is signed with the other tweaks. Replace a
+    // symlink, a missing file, or a copy an update has left stale.
     NSString *tweakLoaderPath = [tweakFolder stringByAppendingPathComponent:@"TweakLoader.dylib"];
-    if (![fm fileExistsAtPath:tweakLoaderPath]) {
-        remove(tweakLoaderPath.UTF8String);
+    {
         NSString *bundlePath = NSBundle.mainBundle.bundlePath;
         if([bundlePath hasSuffix:@"PlugIns/LiveProcess.appex"]) {
             // traverse back to LiveContainer.app
             bundlePath = bundlePath.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent;
         }
-        NSString *target = [bundlePath stringByAppendingPathComponent:@"Frameworks/TweakLoader.dylib"];
-        symlink(target.UTF8String, tweakLoaderPath.UTF8String);
+        NSString *source = [bundlePath stringByAppendingPathComponent:@"Frameworks/TweakLoader.dylib"];
+        if ([fm fileExistsAtPath:source]) {
+            BOOL isSymlink = [fm destinationOfSymbolicLinkAtPath:tweakLoaderPath error:nil] != nil;
+            BOOL needsCopy = isSymlink || ![fm fileExistsAtPath:tweakLoaderPath];
+            if (!needsCopy) {
+                NSData *destData = [NSData dataWithContentsOfFile:tweakLoaderPath];
+                NSData *sourceData = [NSData dataWithContentsOfFile:source];
+                needsCopy = destData == nil || ![destData isEqualToData:sourceData];
+            }
+            if (needsCopy) {
+                [fm removeItemAtPath:tweakLoaderPath error:nil];
+                [fm copyItemAtPath:source toPath:tweakLoaderPath error:nil];
+            }
+        }
     }
 
     // If JIT is enabled, bypass library validation so we can load arbitrary binaries

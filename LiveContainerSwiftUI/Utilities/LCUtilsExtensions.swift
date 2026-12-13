@@ -23,6 +23,48 @@ extension LCUtils {
         )
     }
 
+    /// Puts a real copy of the bundle's TweakLoader.dylib in the global
+    /// Tweaks folder, replacing a symlink or a copy that no longer matches
+    /// the bundle's (an update ships a new bundle). Returns whether it
+    /// copied, so the caller signs the fresh copy.
+    private static func materializeTweakLoader(in tweakFolderUrl: URL) -> Bool {
+        let fm = FileManager.default
+        // Only the global folders hold TweakLoader; per-app tweak folders
+        // are subfolders of them and are left alone.
+        let isGlobalFolder = tweakFolderUrl.standardizedFileURL == LCPath.tweakPath.standardizedFileURL
+            || tweakFolderUrl.standardizedFileURL == LCPath.lcGroupTweakPath.standardizedFileURL
+        guard isGlobalFolder else {
+            return false
+        }
+        var bundlePath = Bundle.main.bundlePath
+        if bundlePath.hasSuffix("PlugIns/LiveProcess.appex") {
+            bundlePath = ((bundlePath as NSString).deletingLastPathComponent as NSString).deletingLastPathComponent
+        }
+        let source = URL(fileURLWithPath: bundlePath).appendingPathComponent("Frameworks/TweakLoader.dylib")
+        guard fm.fileExists(atPath: source.path) else {
+            return false
+        }
+        let dest = tweakFolderUrl.appendingPathComponent("TweakLoader.dylib")
+        let isSymlink = (try? dest.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == true
+        var needsCopy = isSymlink || !fm.fileExists(atPath: dest.path)
+        if !needsCopy,
+           let destData = try? Data(contentsOf: dest),
+           let sourceData = try? Data(contentsOf: source),
+           destData != sourceData {
+            needsCopy = true
+        }
+        guard needsCopy else {
+            return false
+        }
+        do {
+            try? fm.removeItem(at: dest)
+            try fm.copyItem(at: source, to: dest)
+            return true
+        } catch {
+            return false
+        }
+    }
+
     public static func signTweaks(tweakFolderUrl: URL, force : Bool = false, progressHandler : ((Progress) -> Void)? = nil) async throws {
         guard LCSharedUtils.certificatePassword() != nil else {
             return
@@ -38,7 +80,13 @@ extension LCUtils {
         if(fm.fileExists(atPath: tweakFolderUrl.path, isDirectory: &isFolder) && !isFolder.boolValue) {
             return
         }
-        
+
+        // TweakLoader.dylib must be a real file in the global Tweaks folder:
+        // as a symlink it is skipped below, stays unsigned, and guest apps
+        // lose tweak injection. Replace a symlink (or a stale copy) with a
+        // fresh copy from the bundle so this pass signs it.
+        let materializedTweakLoader = materializeTweakLoader(in: tweakFolderUrl)
+
         // check if re-sign is needed
         // if signature is invalid, we need to re-sign. dylib and framework's main binary are supported
         let fileURLs = try fm.contentsOfDirectory(at: tweakFolderUrl, includingPropertiesForKeys: nil)
@@ -66,7 +114,11 @@ extension LCUtils {
                 continue
             }
 
-            if !force, checkCodeSignature((fileURL.path as NSString).utf8String) {
+            // A just-materialized TweakLoader copy carries the bundle's
+            // signature, not the tweaks', so it is signed here even when
+            // that signature checks out.
+            let needsSign = materializedTweakLoader && name == "TweakLoader.dylib"
+            if !force, !needsSign, checkCodeSignature((fileURL.path as NSString).utf8String) {
                 continue;
             }
             

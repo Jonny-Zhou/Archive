@@ -549,7 +549,8 @@ class AppInfoProvider {
 
     /// Keeps a picture of a window on its way out of sight, for its
     /// switcher card.
-    @objc func cacheWindowSnapshot(appUUID: String, view: UIView) {
+    @objc(cacheWindowSnapshotForAppUUID:view:)
+    func cacheWindowSnapshot(appUUID: String, view: UIView) {
         guard !view.isHidden, view.alpha >= 0.1,
               let snapshot = view.snapshotView(afterScreenUpdates: false) else {
             return
