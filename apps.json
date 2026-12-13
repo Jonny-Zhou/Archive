@@ -1,0 +1,39 @@
+{
+  "name": "zContainer（Jonny）",
+  "identifier": "com.jonnylabs.zcontainer.source",
+  "website": "https://github.com/Jonny-Labs/zContainer",
+  "subtitle": "zContainer 自用构建源",
+  "description": "Jonny 的 zContainer 构建源。zContainer 是基于 LiveContainer 的容器应用，带桌面式主屏、文件夹、多任务窗口等功能。",
+  "tintColor": "#CE55A2",
+  "iconURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zc-icon.png",
+  "apps": [
+    {
+      "name": "zContainer",
+      "bundleIdentifier": "app.reiko.zcontainer",
+      "developerName": "Jonny",
+      "subtitle": "桌面式容器应用",
+      "localizedDescription": "zContainer：基于 LiveContainer 的容器应用，桌面式主屏、原生文件夹、多任务窗口，支持在容器内运行其他应用并注入插件。原版构建，未做改动。",
+      "iconURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zc-icon.png",
+      "tintColor": "#CE55A2",
+      "screenshotURLs": [],
+      "category": "utilities",
+      "version": "1.1",
+      "versionDate": "2026-12-13T13:02:37Z",
+      "versionDescription": "原版首个构建（zcontainer 分支 d166a95，Linux 构建脚本）。",
+      "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
+      "size": 8169520,
+      "versions": [
+        {
+          "version": "1.1",
+          "buildVersion": "7",
+          "date": "2026-12-13T13:02:37Z",
+          "localizedDescription": "原版首个构建（zcontainer 分支 d166a95，Linux 构建脚本）。",
+          "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
+          "size": 8169520,
+          "minOSVersion": "17.0"
+        }
+      ]
+    }
+  ],
+  "news": []
+}
