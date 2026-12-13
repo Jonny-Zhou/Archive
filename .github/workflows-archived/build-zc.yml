@@ -8,9 +8,8 @@ name: Build zContainer
 # semantics. Binaries record SDK 26.2 (ZC_RECORDED_SDK), like the official
 # build, so Xcode 26.2 is selected when the runner image has it.
 
+# 推送触发已暂停（2026-12-14，Jonny 要求停止失败邮件）；验证时手动触发
 on:
-  push:
-    branches: [zcontainer]
   workflow_dispatch:
 
 permissions:
