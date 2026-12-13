@@ -179,7 +179,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     @State private var helpPresent = false
     
 
-    @State private var gridSettingsPresent = false
+    @State private var layoutSettingsPresent = false
     @State private var runningAppsTick = 0
     // Last grid tap outcome per app, for double-fire
     // dedupe (Ann 2026-12-13 review).
@@ -193,9 +193,28 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     @State private var renameFolderTarget: LCFolder?
     @State private var renameFolderName = ""
 
+    // Unified app layout (Ann 2026-12-13): one column
+    // count, 1 = list, 2 = two-column cards, 3-5 = grid.
+    // Fork note (Jonny 2026-12-14): the LCHome capsule
+    // writes LCAppListGridMode / LCAppGridColumns /
+    // LCAppListColumns directly, so layoutColumns
+    // derives from gridMode + gridColumns (the layout
+    // settings keep LCAppLayoutMigrated written and
+    // gridMode in sync, so both writers agree). At
+    // layoutColumns == 1 the fork's 1/2-column banner
+    // list (LCAppListColumns) still applies.
     @AppStorage("LCAppListGridMode", store: LCUtils.appGroupUserDefault) private var gridMode = false
     @AppStorage("LCAppGridColumns", store: LCUtils.appGroupUserDefault) private var gridColumns = 5
+    @AppStorage("LCAppLayoutMigrated", store: LCUtils.appGroupUserDefault) private var layoutMigrated = false
     @AppStorage("LCAppListColumns", store: LCUtils.appGroupUserDefault) private var listColumns = 1
+
+    var layoutColumns: Int {
+        // A stored 6 from before the option was removed
+        // clamps to 5 (Ann 2026-11-24). Fresh installs
+        // default to list, as before.
+        return gridMode ? min(max(gridColumns, 2), 5) : 1
+    }
+
     @AppStorage("LCAppGridIconSize", store: LCUtils.appGroupUserDefault) private var gridIconSize = 0
 
     @EnvironmentObject private var sharedModel : SharedModel
@@ -333,10 +352,10 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                             }
                             if sharedModel.isHiddenAppUnlocked {
                                 appCollection(apps: filteredHiddenApps)
-                            } else if gridMode {
+                            } else if layoutColumns > 1 {
                                 LazyVGrid(columns: gridLayoutColumns, spacing: 12) {
                                     ForEach(filteredHiddenApps, id: \.self) { _ in
-                                        LCAppGridSkeletonCell(cardStyle: effectiveGridColumns == 2)
+                                        LCAppGridSkeletonCell(cardStyle: layoutColumns == 2)
                                     }
                                 }
                                 .onTapGesture {
@@ -462,16 +481,9 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                         Divider()
 
                         Button {
-                            gridMode.toggle()
+                            layoutSettingsPresent = true
                         } label: {
-                            Label(gridMode ? "lc.appList.layout.list".loc : "lc.appList.layout.grid".loc, systemImage: gridMode ? "list.bullet" : "square.grid.2x2")
-                        }
-                        if gridMode {
-                            Button {
-                                gridSettingsPresent = true
-                            } label: {
-                                Label("lc.appList.gridSettings".loc, systemImage: "square.grid.3x3.square")
-                            }
+                            Label("lc.appList.appLayout".loc, systemImage: "square.grid.2x2")
                         }
                         Divider()
 
@@ -624,8 +636,9 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         .sheet(isPresented: $helpPresent) {
             LCHelpView(isPresent: $helpPresent)
         }
-        .sheet(isPresented: $gridSettingsPresent) {
-            LCAppGridSettingsView()
+        .sheet(isPresented: $layoutSettingsPresent) {
+            LCAppLayoutSettingsView()
+        }
         }
         .onAppear() {
             if !isViewAppeared {
@@ -800,11 +813,12 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
 
     // MARK: - List / Grid shared content
 
-    // The 6-column option was removed from the grid settings
-    // (Ann 2026-11-24); a stored 6 from before clamps to 5.
-    // 2 is the two-column card layout (Ann 2026-12-13).
+    // Grid column count in grid layouts (2-5); the
+    // unified layoutColumns drives it (Ann 2026-12-13).
+    // Clamped to >= 2 so folder-cell icon sizing keeps
+    // its pre-unification basis in list mode.
     var effectiveGridColumns: Int {
-        min(max(gridColumns, 2), 5)
+        min(max(layoutColumns, 2), 5)
     }
 
     /// Live width of the list container, tracked via a
@@ -840,10 +854,10 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     /// scroll gesture.
     @ViewBuilder
     func appCollection(apps: [LCAppModel]) -> some View {
-        if gridMode {
+        if layoutColumns > 1 {
             LCAppGridView(
                 apps: apps,
-                columns: effectiveGridColumns,
+                columns: layoutColumns,
                 iconSize: gridIconSize,
                 darkModeIcon: darkModeIcon,
                 containerWidth: containerWidth,
