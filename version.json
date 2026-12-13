@@ -1,0 +1,7 @@
+{
+  "version": "3.2.0",
+  "sha256": "cfdfa3ef76a49087d0965335c366e42220bf970243f461cb5f11d8ed394f4c60",
+  "url": "https://cdn.jsdelivr.net/gh/JonnyZhou8/LiveContainer@lchome/LCHome.dylib",
+  "url_github": "https://raw.githubusercontent.com/JonnyZhou8/LiveContainer/lchome/LCHome.dylib",
+  "notes": "新增在线更新：自动检查、手动检查、下载后自动覆盖安装（免翻代理）。胶囊顺序调整为 列表/网格/动画/壁纸/设置。"
+}
