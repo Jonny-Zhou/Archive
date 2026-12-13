@@ -17,12 +17,21 @@
       "tintColor": "#CE55A2",
       "screenshotURLs": [],
       "category": "utilities",
-      "version": "2.0.2",
-      "versionDate": "2026-12-13T13:50:04Z",
-      "versionDescription": "深色模式图标跟随系统：浅色为默认玫红图标，深色自动切换为黑色图标（另带染色图标变体）。",
+      "version": "2.0.3",
+      "versionDate": "2026-12-13T16:35:29Z",
+      "versionDescription": "小窗浮动窗口：多任务窗口可在 iPhone 上浮动（绿钮全屏↔小窗、拖拽缩放、边缘吸附半屏、甩边缘收纳、排列菜单）；快捷栏加号单击开应用、长按分屏；快捷栏 5 秒自动吸附、长按图标直接关应用、主页按钮与后台切换、快捷栏透明度与液态玻璃、摇一摇隐藏快捷栏；编辑长按直达 IPA 安装；默认壁纸换新图。",
       "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
-      "size": 8349574,
+      "size": 11188559,
       "versions": [
+        {
+          "version": "2.0.3",
+          "buildVersion": "10",
+          "date": "2026-12-13T16:35:29Z",
+          "localizedDescription": "小窗浮动窗口：多任务窗口可在 iPhone 上浮动（绿钮全屏↔小窗、拖拽缩放、边缘吸附半屏、甩边缘收纳、排列菜单）；快捷栏加号单击开应用、长按分屏；快捷栏 5 秒自动吸附、长按图标直接关应用、主页按钮与后台切换、快捷栏透明度与液态玻璃、摇一摇隐藏快捷栏；编辑长按直达 IPA 安装；默认壁纸换新图。",
+          "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
+          "size": 11188559,
+          "minOSVersion": "17.0"
+        },
         {
           "version": "2.0.2",
           "buildVersion": "9",
