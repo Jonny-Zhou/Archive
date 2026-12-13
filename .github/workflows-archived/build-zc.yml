@@ -248,7 +248,15 @@ jobs:
               _src = json.load(f)
           _cur = _src["apps"][0]
           def _vt(v, b):
-              return (tuple(int(x) for x in str(v).split(".")), int(b))
+              # Build number (cumulative count) is the primary key: under the
+              # four-segment scheme 2.0.0.14 must outrank legacy 2.0.6, which a
+              # plain version-tuple compare gets wrong ((2,0,0,14) < (2,0,6)).
+              try:
+                  bi = int(str(b).strip())
+              except ValueError:
+                  bi = 0
+              vt = tuple(int(x) for x in str(v).split(".") if x.isdigit())
+              return (bi, vt + (0,) * (4 - len(vt)))
           if _vt(version, build) < _vt(_cur.get("version", "0"), _cur.get("versions", [{}])[0].get("buildVersion", 0)):
               print(f"::warning::Built {version} ({build}) is older than published {_cur.get('version')}; skipping publish to avoid downgrade.")
               sys.exit(0)
