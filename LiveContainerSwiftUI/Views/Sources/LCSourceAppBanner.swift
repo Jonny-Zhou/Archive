@@ -316,15 +316,15 @@ struct LCSourceAppBanner: View {
             if cardWidth >= 194 {
                 hPadding = 14; iconSize = 56; columnWidth = 68
                 columnSpacing = 10; installWidth = 72
-                iconTopOffset = 12
+                iconTopOffset = 16
             } else if cardWidth >= 150 {
                 hPadding = 10; iconSize = 48; columnWidth = 56
                 columnSpacing = 8; installWidth = 62
-                iconTopOffset = 16
+                iconTopOffset = 20
             } else {
                 hPadding = 8; iconSize = 40; columnWidth = 48
                 columnSpacing = 6; installWidth = 54
-                iconTopOffset = 20
+                iconTopOffset = 24
             }
             textColumnWidth = max(cardWidth - 2 * hPadding - columnWidth - columnSpacing, installWidth)
             let iconCentre = hPadding + columnWidth / 2
@@ -401,16 +401,25 @@ struct LCSourceAppBanner: View {
                     sourceCapsule(maxWidth: metrics.textColumnWidth)
                         .padding(.top, 3)
                     Spacer(minLength: 6)
-                    // The install capsule is centred
-                    // in the text column, under the
-                    // source capsule (Jonny
-                    // 2026-12-13, #67 follow-up: he
-                    // marked the target spot with a
-                    // red ellipse — bottom-right was
-                    // still too far out).
+                }
+                // The install capsule is centred in
+                // the text column, under the source
+                // capsule (Jonny 2026-12-13, #67
+                // follow-up: red-ellipse target).
+                // It is an overlay pinned 14pt above
+                // the card's bottom edge rather than
+                // a stack item with bottom padding:
+                // the column's content is taller
+                // than the card, so stack padding
+                // was squeezed out and the pill
+                // stayed glued to the bottom edge
+                // no matter the padding (#68/#69
+                // follow-up). The card grew 114→122
+                // so the pill clears the source
+                // capsule above it.
+                .overlay(alignment: .bottom) {
                     LCSourceInstallButton(app: app, buttonState: buttonState, tint: primaryColor, compact: true, compactWidth: metrics.installWidth, action: action)
-                        .frame(maxWidth: .infinity, alignment: .center)
-                        .padding(.bottom, 16)
+                        .padding(.bottom, 14)
                 }
                 Spacer(minLength: 0)
             }
@@ -418,7 +427,7 @@ struct LCSourceAppBanner: View {
             .padding(.vertical, 10)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         }
-        .frame(height: 114)
+        .frame(height: 122)
         .background { listCardBackground }
         .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         .onTapGesture { showDetail = true }
