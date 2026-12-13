@@ -12,6 +12,7 @@
 #import <objc/runtime.h>
 @import UserNotifications;
 @import UIKit;
+@import CoreData;
 
 @interface LCAuthorizedNotificationSettings : UNNotificationSettings
 @end
@@ -97,6 +98,7 @@ NSURL* SideStoreSource_hook_altStoreSourceURL(id self, SEL cmd) {
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wundeclared-selector"
 static __weak id SSLastMyAppsViewController = nil;
+static void SSSetupAppsTabUpdateCards(UIViewController* myApps);
 void (*SideStoreMyAppsViewController_orig_viewDidload)(UICollectionViewController* self, SEL cmd) = nil;
 void SideStoreMyAppsViewController_hook_viewDidload(UICollectionViewController* self, SEL cmd) {
     if(!SideStoreMyAppsViewController_orig_viewDidload) return;
@@ -125,6 +127,9 @@ void SideStoreMyAppsViewController_hook_viewDidload(UICollectionViewController* 
     if (keeperImp) {
         ((void (*)(id, SEL))keeperImp)(keeperClass, keeperSelector);
     }
+
+    // Classic-style update cards at the top of the page.
+    SSSetupAppsTabUpdateCards(self);
 }
 
 void SideStoreMyAppsViewController_hook_escapeButtonTapped(UICollectionViewController* self, SEL cmd, id target) {
@@ -273,29 +278,50 @@ void SideStoreSettingsViewController_hook_copyVersionLabelTapped(id self, SEL cm
 }
 
 
-/// MARK: - Apps tab: update marker placement + inline update capsule
+/// MARK: - Apps tab: Classic-style update cards at the top
 ///
 /// SideStore's UI ships as a prebuilt framework (the LC build
 /// downloads vaeann's SideStore nightly and embeds it as
 /// SideStoreApp.framework), so there is no SideStore UI source
 /// in this repo to edit. Everything below is a runtime patch
-/// against the installed-app cards on the Apps tab:
+/// against the Apps tab, mirroring AltStore Classic's update
+/// presentation:
 ///
-/// 1. The inline update marker (red dot + "可更新到 x.y (n)")
-///    that SideStore pins beside the app name is moved below
-///    the name/version line (under the subtitle label).
-/// 2. When an update is available, an extra "更新" capsule
-///    appears immediately left of the expiry capsule. Tapping
-///    it runs SideStore's own update flow in place: a hidden
-///    AppViewController is built through MyApps' own showApp
-///    segue preparation (which wires the StoreApp) and its
-///    performAppAction: — the exact action the detail page's
-///    update button fires, ending in AppManager.update — so
-///    the download/sign/install pipeline, row progress, and
-///    failure states are SideStore's own. The capsule hides
-///    as soon as the update starts (the expiry capsule
-///    already shows the row's percent); it only comes back
-///    if the job ends with the update still available.
+/// 1. When installed apps have updates, one update card per
+///    app appears at the very top of the page (icon, name,
+///    "Version x", an 更新 capsule, and the update's What's
+///    New text below). The cards live in section 0's header
+///    supplementary view — that section is permanently empty
+///    in this SideStore fork (its header size is .zero), so
+///    hosting the cards there needs no data-source surgery
+///    and cannot disturb the composite data source's section
+///    mapping. When no update is available the header is
+///    zero-height again and the page is stock.
+/// 2. Tapping 更新 runs SideStore's own update flow: a
+///    hidden AppViewController is wired to the app's
+///    StoreApp and its performAppAction: fired — the exact
+///    action the detail page's update button uses, ending
+///    in AppManager.update — so the download/sign/install
+///    pipeline, row progress, and failure states are
+///    SideStore's own. While the job runs, the card's
+///    capsule becomes a progress bar (fill tracks the row's
+///    percent; spinner while indeterminate). The Active
+///    row keeps its native progress display untouched.
+/// 3. When the update finishes the card disappears (the
+///    app no longer hasUpdate); on failure the card stays
+///    with its 更新 capsule for retry, and the row carries
+///    SideStore's native failure mark.
+/// 4. The fork's inline row marker (red dot + "可更新到")
+///    is suppressed so Active rows return to their stock
+///    appearance — the top cards are the one place updates
+///    are offered, as in Classic.
+///
+/// Update data comes from Core Data (InstalledApp.hasUpdate
+/// + storeApp.latestVersion) reached through the page's
+/// own fetched-results controller; if that path ever
+/// breaks, the cards fall back to what the visible rows
+/// themselves report (captured marker version, icon,
+/// tint), minus the What's New text.
 ///
 /// Every lookup is guarded and fails soft: if a future
 /// SideStore binary renames a class or outlet, the patch
@@ -324,14 +350,13 @@ static Class SSInstalledAppCellClass(void)
     return cls;
 }
 
-static Class SSAppBannerViewClass(void)
+static Class SSPillButtonClass(void)
 {
     static Class cls = Nil;
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
-        cls = SSClassByNames(@[@"SideStore.AppBannerView",
-                               @"AppBannerView",
-                               @"_TtC9SideStore13AppBannerView"]);
+        cls = SSClassByNames(@[@"SideStore.PillButton", @"PillButton",
+                               @"_TtC9SideStore10PillButton"]);
     });
     return cls;
 }
@@ -346,6 +371,66 @@ static id SSKVCValue(id object, NSString* key)
     } @catch (NSException* exception) {
         return nil;
     }
+}
+
+/// Swift stored properties on NSObject subclasses live in
+/// ObjC ivars but are not always KVC-visible; read them
+/// through the runtime directly. Lazy vars get a
+/// $__lazy_storage_$_ prefixed ivar, so try that too.
+static id SSGetIvarObject(id object, NSString* name)
+{
+    if (!object) {
+        return nil;
+    }
+    Class cls = [object class];
+    while (cls) {
+        for (NSString* candidate in @[name, [@"$__lazy_storage_$_" stringByAppendingString:name]]) {
+            Ivar ivar = class_getInstanceVariable(cls, candidate.UTF8String);
+            if (ivar) {
+                const char* type = ivar_getTypeEncoding(ivar);
+                if (type && type[0] == '@') {
+                    return object_getIvar(object, ivar);
+                }
+            }
+        }
+        cls = class_getSuperclass(cls);
+    }
+    return nil;
+}
+
+static id SSGetPropertyObject(id object, NSString* name)
+{
+    id value = SSKVCValue(object, name);
+    return value ?: SSGetIvarObject(object, name);
+}
+
+static BOOL SSSetIvarObject(id object, NSString* name, id value)
+{
+    if (!object) {
+        return NO;
+    }
+    // KVC first: its direct-ivar fallback sets Swift stored
+    // properties with correct retain semantics.
+    @try {
+        [object setValue:value forKey:name];
+        if (SSKVCValue(object, name) == value) {
+            return YES;
+        }
+    } @catch (NSException* exception) {
+    }
+    Class cls = [object class];
+    while (cls) {
+        Ivar ivar = class_getInstanceVariable(cls, name.UTF8String);
+        if (ivar) {
+            const char* type = ivar_getTypeEncoding(ivar);
+            if (type && type[0] == '@') {
+                object_setIvar(object, ivar, value);
+                return object_getIvar(object, ivar) == value;
+            }
+        }
+        cls = class_getSuperclass(cls);
+    }
+    return NO;
 }
 
 static UIView* SSCellBannerView(UICollectionViewCell* cell)
@@ -366,15 +451,10 @@ static UILabel* SSBannerLabel(UIView* banner, NSString* key)
     return [label isKindOfClass:UILabel.class] ? label : nil;
 }
 
-static UIStackView* SSBannerStackView(UIView* banner)
-{
-    UIStackView* stack = SSKVCValue(banner, @"stackView");
-    return [stack isKindOfClass:UIStackView.class] ? stack : nil;
-}
-
-/// The update marker is a horizontal stack (red dot + label)
-/// added directly to the cell in awakeFromNib. Find it by its
-/// label text so a rename of the Swift property cannot break us.
+/// The inline update marker is a horizontal stack (red dot
+/// + label) added directly to the cell in awakeFromNib.
+/// Find it by its label text so a rename of the Swift
+/// property cannot break us.
 static UIStackView* SSFindUpdateMarker(UIView* view, NSUInteger depth)
 {
     if (depth > 3) {
@@ -397,24 +477,6 @@ static UIStackView* SSFindUpdateMarker(UIView* view, NSUInteger depth)
     return nil;
 }
 
-static UILabel* SSUpdateMarkerLabel(UIStackView* marker)
-{
-    for (UIView* subview in marker.subviews) {
-        if ([subview isKindOfClass:UILabel.class]) {
-            return (UILabel*)subview;
-        }
-    }
-    return nil;
-}
-
-static BOOL SSMarkerShowsUpdate(UIStackView* marker)
-{
-    if (!marker || marker.hidden) {
-        return NO;
-    }
-    return [SSUpdateMarkerLabel(marker).text hasPrefix:@"可更新到"];
-}
-
 static BOOL SSIsPercentTitle(NSString* title)
 {
     if (![title hasSuffix:@"%"] || title.length < 2) {
@@ -425,8 +487,8 @@ static BOOL SSIsPercentTitle(NSString* title)
 }
 
 /// Row progress (install/update/refresh) paints the expiry
-/// capsule with a percent and the label above it with a stage
-/// word. Either one means a job is running on this row.
+/// capsule with a percent and the label above it with a
+/// stage word. Either one means a job is running.
 static BOOL SSRowProgressActive(UIView* banner)
 {
     UIButton* button = SSBannerButton(banner);
@@ -443,148 +505,688 @@ static BOOL SSRowProgressActive(UIView* banner)
     return stageText && [stageTexts containsObject:stageText];
 }
 
-static const void* kSSUpdateCapsuleKey = &kSSUpdateCapsuleKey;
-static const void* kSSMarkerMovedKey = &kSSMarkerMovedKey;
-static const void* kSSMarkerTrailingKey = &kSSMarkerTrailingKey;
-static const void* kSSLayoutGuardKey = &kSSLayoutGuardKey;
-
-/// Defined with SSUpdateSession below.
-static BOOL SSUpdateSessionActiveForCell(UICollectionViewCell* cell);
-
-static UIButton* SSUpdateCapsule(UICollectionViewCell* cell, BOOL create)
+/// 0...1 from the row's percent title, or -1 when the row
+/// shows no percent (idle, or a stage without a number).
+static CGFloat SSRowProgressFraction(UIView* banner)
 {
-    UIButton* capsule = objc_getAssociatedObject(cell, kSSUpdateCapsuleKey);
-    if (capsule || !create) {
-        return capsule;
+    NSString* title = [SSBannerButton(banner) titleForState:UIControlStateNormal];
+    if (!SSIsPercentTitle(title)) {
+        return -1;
     }
-    UIView* banner = SSCellBannerView(cell);
-    UIStackView* stack = SSBannerStackView(banner);
-    UIButton* expiryButton = SSBannerButton(banner);
-    if (!banner || !stack || !expiryButton) {
+    return MIN(MAX(title.doubleValue / 100.0, 0), 1);
+}
+
+/// A failed row job paints the capsule with ✗ on red.
+static BOOL SSRowProgressFailed(UIView* banner)
+{
+    UIButton* button = SSBannerButton(banner);
+    return [[button titleForState:UIControlStateNormal] isEqualToString:@"✗"];
+}
+
+static UICollectionView* SSMyAppsCollectionView(UIViewController* myApps)
+{
+    if ([myApps isKindOfClass:UICollectionViewController.class]) {
+        return ((UICollectionViewController*)myApps).collectionView;
+    }
+    return nil;
+}
+
+/// The banner button of the Active row for a bundle ID,
+/// plus its cell — matched by the cell's bundleIdentifier
+/// ivar, falling back to the visible title.
+static UICollectionViewCell* SSFindInstalledAppCell(UIViewController* myApps, NSString* bundleID, NSString* appName)
+{
+    Class cellClass = SSInstalledAppCellClass();
+    if (!cellClass) {
+        return nil;
+    }
+    UICollectionViewCell* titleMatch = nil;
+    for (UICollectionViewCell* cell in SSMyAppsCollectionView(myApps).visibleCells) {
+        if (![cell isKindOfClass:cellClass]) {
+            continue;
+        }
+        NSString* cellBundleID = SSGetPropertyObject(cell, @"bundleIdentifier");
+        if ([cellBundleID isEqualToString:bundleID]) {
+            return cell;
+        }
+        if (!titleMatch && appName.length &&
+            [SSBannerLabel(SSCellBannerView(cell), @"titleLabel").text isEqualToString:appName]) {
+            titleMatch = cell;
+        }
+    }
+    return titleMatch;
+}
+
+static NSManagedObjectContext* SSGetManagedObjectContext(UIViewController* myApps)
+{
+    // MyApps -> activeAppsDataSource -> fetchedResultsController
+    id dataSource = SSGetPropertyObject(myApps, @"activeAppsDataSource");
+    id frc = SSGetPropertyObject(dataSource, @"fetchedResultsController");
+    NSManagedObjectContext* context = SSKVCValue(frc, @"managedObjectContext");
+    if ([context isKindOfClass:NSManagedObjectContext.class]) {
+        return context;
+    }
+    // MyApps -> composite dataSource -> children
+    id composite = SSGetPropertyObject(myApps, @"dataSource");
+    NSArray* children = SSGetPropertyObject(composite, @"dataSources");
+    if ([children isKindOfClass:NSArray.class]) {
+        for (id child in children) {
+            id childFRC = SSGetPropertyObject(child, @"fetchedResultsController");
+            context = SSKVCValue(childFRC, @"managedObjectContext");
+            if ([context isKindOfClass:NSManagedObjectContext.class]) {
+                return context;
+            }
+        }
+    }
+    // Any visible row's storeApp would do, but rows do not
+    // link back to their managed objects; give up soft.
+    return nil;
+}
+
+static UIColor* SSAdjustedTintColor(UIColor* tintColor)
+{
+    if (!tintColor) {
+        return UIColor.systemBlueColor;
+    }
+    // Mirror SideStore's adjustedForDisplay closely enough:
+    // lift dark tints so version text stays readable on
+    // the tinted card in dark mode.
+    CGFloat hue = 0, saturation = 0, brightness = 0, alpha = 0;
+    if ([tintColor getHue:&hue saturation:&saturation brightness:&brightness alpha:&alpha]) {
+        BOOL darkMode = UITraitCollection.currentTraitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
+        if (darkMode && brightness < 0.65) {
+            return [UIColor colorWithHue:hue
+                              saturation:MIN(saturation, 0.75)
+                              brightness:0.85
+                                   alpha:alpha];
+        }
+    }
+    return tintColor;
+}
+
+static NSString* SSLocalizedString(UIViewController* myApps, NSString* key)
+{
+    NSBundle* bundle = myApps ? [NSBundle bundleForClass:myApps.class] : NSBundle.mainBundle;
+    return [bundle localizedStringForKey:key value:key table:nil];
+}
+
+@interface SSUpdateInfo : NSObject
+@property (nonatomic, copy) NSString* bundleID;
+@property (nonatomic, copy) NSString* name;
+@property (nonatomic, copy) NSString* versionText;
+@property (nonatomic, copy) NSString* notes;
+@property (nonatomic, strong) NSURL* iconURL;
+@property (nonatomic, strong) UIColor* tintColor;
+@property (nonatomic, strong) id installedApp;
+@property (nonatomic, strong) id storeApp;
+@property (nonatomic) NSTimeInterval versionDate;
+@end
+
+@implementation SSUpdateInfo
+@end
+
+static NSArray<SSUpdateInfo*>* SSCurrentUpdateInfos = nil;
+static NSString* SSCurrentUpdateSignature = nil;
+static NSCache<NSString*, UIImage*>* SSIconCache = nil;
+
+static NSString* SSUpdateSignatureForInfos(NSArray<SSUpdateInfo*>* infos)
+{
+    NSMutableString* signature = [NSMutableString string];
+    for (SSUpdateInfo* info in infos) {
+        [signature appendFormat:@"%@|%@|%lu;", info.bundleID, info.versionText,
+         (unsigned long)info.notes.length];
+    }
+    return signature;
+}
+
+static NSArray<SSUpdateInfo*>* SSFetchUpdateInfos(UIViewController* myApps)
+{
+    NSManagedObjectContext* context = SSGetManagedObjectContext(myApps);
+    if (!context) {
+        return nil;
+    }
+    NSFetchRequest* request = [NSFetchRequest fetchRequestWithEntityName:@"InstalledApp"];
+    request.predicate = [NSPredicate predicateWithFormat:@"isActive == YES"];
+    request.returnsObjectsAsFaults = NO;
+    NSArray* installedApps = nil;
+    @try {
+        installedApps = [context executeFetchRequest:request error:nil];
+    } @catch (NSException* exception) {
+        return nil;
+    }
+    if (!installedApps) {
         return nil;
     }
 
-    Class pillClass = SSClassByNames(@[@"SideStore.PillButton", @"PillButton",
-                                       @"_TtC9SideStore10PillButton"]);
-    if (pillClass && [pillClass isSubclassOfClass:UIButton.class]) {
-        capsule = [[pillClass alloc] initWithFrame:CGRectZero];
-    } else {
-        capsule = [UIButton buttonWithType:UIButtonTypeSystem];
-        capsule.titleLabel.font = [UIFont boldSystemFontOfSize:14];
-        [capsule setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
-        capsule.backgroundColor = cell.tintColor ?: UIColor.systemBlueColor;
-        capsule.layer.cornerRadius = 15.5;
-        capsule.layer.masksToBounds = YES;
-        UIButtonConfiguration* config = [UIButtonConfiguration plainButtonConfiguration];
-        config.contentInsets = NSDirectionalEdgeInsetsMake(0, 12, 0, 12);
-        capsule.configuration = config;
+    NSMutableArray<SSUpdateInfo*>* infos = [NSMutableArray array];
+    for (id installedApp in installedApps) {
+        NSNumber* hasUpdate = SSKVCValue(installedApp, @"hasUpdate");
+        if (![hasUpdate boolValue]) {
+            continue;
+        }
+        id storeApp = SSKVCValue(installedApp, @"storeApp");
+        id latestVersion = SSKVCValue(storeApp, @"latestVersion");
+        if (!storeApp || !latestVersion) {
+            continue;
+        }
+        SSUpdateInfo* info = [SSUpdateInfo new];
+        info.bundleID = SSKVCValue(installedApp, @"bundleIdentifier") ?: SSKVCValue(storeApp, @"bundleIdentifier");
+        info.name = SSKVCValue(storeApp, @"name") ?: SSKVCValue(installedApp, @"name");
+        NSString* version = SSKVCValue(latestVersion, @"version") ?: @"";
+        NSString* buildVersion = SSKVCValue(latestVersion, @"buildVersion");
+        BOOL buildAlreadyInVersion = buildVersion.length &&
+            [version hasSuffix:[@"." stringByAppendingString:buildVersion]];
+        info.versionText = (buildVersion.length && !buildAlreadyInVersion)
+            ? [NSString stringWithFormat:@"%@ (%@)", version, buildVersion]
+            : version;
+        info.notes = SSKVCValue(latestVersion, @"localizedDescription") ?: @"";
+        info.iconURL = SSKVCValue(storeApp, @"iconURL");
+        UIColor* tint = SSKVCValue(storeApp, @"tintColor");
+        info.tintColor = [tint isKindOfClass:UIColor.class] ? tint : UIColor.systemBlueColor;
+        NSDate* date = SSKVCValue(latestVersion, @"date");
+        info.versionDate = date ? date.timeIntervalSince1970 : 0;
+        info.installedApp = installedApp;
+        info.storeApp = storeApp;
+        if (info.bundleID.length && info.name.length) {
+            [infos addObject:info];
+        }
     }
-    capsule.translatesAutoresizingMaskIntoConstraints = NO;
-    [capsule setTitle:@"更新" forState:UIControlStateNormal];
-    capsule.tintColor = cell.tintColor;
-    capsule.accessibilityLabel = @"更新";
-    [capsule addTarget:cell action:@selector(ss_updateCapsuleTapped:)
-      forControlEvents:UIControlEventPrimaryActionTriggered];
-    [capsule.heightAnchor constraintEqualToConstant:31].active = YES;
-    [capsule.widthAnchor constraintGreaterThanOrEqualToConstant:56].active = YES;
-
-    NSUInteger buttonIndex = [stack.arrangedSubviews indexOfObject:expiryButton];
-    if (buttonIndex == NSNotFound) {
-        [stack addArrangedSubview:capsule];
-    } else {
-        [stack insertArrangedSubview:capsule atIndex:buttonIndex];
-    }
-    if ([stack respondsToSelector:@selector(setCustomSpacing:afterView:)]) {
-        [stack setCustomSpacing:8 afterView:capsule];
-    }
-    objc_setAssociatedObject(cell, kSSUpdateCapsuleKey, capsule, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    return capsule;
+    [infos sortUsingComparator:^NSComparisonResult(SSUpdateInfo* a, SSUpdateInfo* b) {
+        if (a.versionDate != b.versionDate) {
+            return a.versionDate > b.versionDate ? NSOrderedAscending : NSOrderedDescending;
+        }
+        return [a.name localizedStandardCompare:b.name];
+    }];
+    return infos;
 }
 
-static void SSUpdateMarkerTrailing(UICollectionViewCell* cell, UIStackView* marker, UIView* targetView)
+static const void* kSSCapturedMarkerVersionKey = &kSSCapturedMarkerVersionKey;
+
+/// Fallback when Core Data is unreachable: build the list
+/// from what visible rows report (the marker version the
+/// setUpdateMarker hook captured, the row's icon/tint).
+/// No What's New text on this path.
+static NSArray<SSUpdateInfo*>* SSFallbackUpdateInfos(UIViewController* myApps)
 {
-    NSLayoutConstraint* trailing = objc_getAssociatedObject(cell, kSSMarkerTrailingKey);
-    if (trailing && trailing.secondItem == targetView) {
-        return;
+    Class cellClass = SSInstalledAppCellClass();
+    if (!cellClass) {
+        return @[];
     }
-    trailing.active = NO;
-    NSLayoutConstraint* newTrailing =
-        [marker.trailingAnchor constraintLessThanOrEqualToAnchor:targetView.leadingAnchor constant:-8];
-    newTrailing.active = YES;
-    objc_setAssociatedObject(cell, kSSMarkerTrailingKey, newTrailing, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    NSMutableArray<SSUpdateInfo*>* infos = [NSMutableArray array];
+    for (UICollectionViewCell* cell in SSMyAppsCollectionView(myApps).visibleCells) {
+        if (![cell isKindOfClass:cellClass]) {
+            continue;
+        }
+        NSString* version = objc_getAssociatedObject(cell, kSSCapturedMarkerVersionKey);
+        if (!version.length) {
+            continue;
+        }
+        UIView* banner = SSCellBannerView(cell);
+        SSUpdateInfo* info = [SSUpdateInfo new];
+        info.bundleID = SSGetPropertyObject(cell, @"bundleIdentifier") ?: @"";
+        info.name = SSBannerLabel(banner, @"titleLabel").text ?: @"";
+        info.versionText = version;
+        info.notes = @"";
+        info.tintColor = cell.tintColor ?: UIColor.systemBlueColor;
+        if (info.name.length) {
+            [infos addObject:info];
+        }
+    }
+    return infos;
 }
 
-static void SSLayoutInstalledAppCell(UICollectionViewCell* cell)
+/// The capsule: 更新 when idle; a progress bar while the
+/// update runs (fill tracks the row percent, spinner
+/// while indeterminate).
+@interface SSUpdateCapsuleView : UIControl
+@property (nonatomic, strong) UIColor* tintColorValue;
+- (void)setIdleWithTitle:(NSString*)title;
+- (void)setProgressFraction:(CGFloat)fraction;
+@end
+
+@implementation SSUpdateCapsuleView {
+    BOOL _isIdle;
+    UIView* _trackView;
+    UIView* _fillView;
+    NSLayoutConstraint* _fillWidthConstraint;
+    UILabel* _label;
+    UIActivityIndicatorView* _spinner;
+}
+
+- (instancetype)initWithFrame:(CGRect)frame
 {
-    UIView* banner = SSCellBannerView(cell);
-    if (!banner) {
+    self = [super initWithFrame:frame];
+    if (self) {
+        _trackView = [UIView new];
+        _trackView.translatesAutoresizingMaskIntoConstraints = NO;
+        _trackView.userInteractionEnabled = NO;
+        _trackView.clipsToBounds = YES;
+        [self addSubview:_trackView];
+
+        _fillView = [UIView new];
+        _fillView.translatesAutoresizingMaskIntoConstraints = NO;
+        _fillView.userInteractionEnabled = NO;
+        [_trackView addSubview:_fillView];
+
+        _label = [UILabel new];
+        _label.translatesAutoresizingMaskIntoConstraints = NO;
+        _label.font = [UIFont boldSystemFontOfSize:14];
+        _label.textColor = UIColor.whiteColor;
+        _label.textAlignment = NSTextAlignmentCenter;
+        [self addSubview:_label];
+
+        _spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
+        _spinner.translatesAutoresizingMaskIntoConstraints = NO;
+        _spinner.color = UIColor.whiteColor;
+        _spinner.hidesWhenStopped = YES;
+        [self addSubview:_spinner];
+
+        _fillWidthConstraint = [_fillView.widthAnchor constraintEqualToConstant:0];
+        [NSLayoutConstraint activateConstraints:@[
+            [_trackView.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
+            [_trackView.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
+            [_trackView.topAnchor constraintEqualToAnchor:self.topAnchor],
+            [_trackView.bottomAnchor constraintEqualToAnchor:self.bottomAnchor],
+            [_fillView.leadingAnchor constraintEqualToAnchor:_trackView.leadingAnchor],
+            [_fillView.topAnchor constraintEqualToAnchor:_trackView.topAnchor],
+            [_fillView.bottomAnchor constraintEqualToAnchor:_trackView.bottomAnchor],
+            _fillWidthConstraint,
+            [_label.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:8],
+            [_label.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-8],
+            [_label.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+            [_spinner.centerXAnchor constraintEqualToAnchor:self.centerXAnchor],
+            [_spinner.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+            [self.heightAnchor constraintEqualToConstant:31],
+            [self.widthAnchor constraintEqualToConstant:84],
+        ]];
+        self.accessibilityTraits |= UIAccessibilityTraitButton;
+    }
+    return self;
+}
+
+- (void)setTintColorValue:(UIColor*)tintColorValue
+{
+    _tintColorValue = tintColorValue ?: UIColor.systemBlueColor;
+    _trackView.backgroundColor = [_tintColorValue colorWithAlphaComponent:0.35];
+    _fillView.backgroundColor = _tintColorValue;
+}
+
+- (void)layoutSubviews
+{
+    [super layoutSubviews];
+    _trackView.layer.cornerRadius = CGRectGetHeight(self.bounds) / 2;
+    _trackView.layer.cornerCurve = kCACornerCurveContinuous;
+    if (_isIdle) {
+        _fillWidthConstraint.constant = CGRectGetWidth(_trackView.bounds);
+    }
+}
+
+- (void)setIdleWithTitle:(NSString*)title
+{
+    _isIdle = YES;
+    self.enabled = YES;
+    [_spinner stopAnimating];
+    _label.hidden = NO;
+    _label.text = title;
+    self.accessibilityLabel = title;
+    [UIView animateWithDuration:0.25 animations:^{
+        self->_fillWidthConstraint.constant = CGRectGetWidth(self->_trackView.bounds);
+        [self->_trackView layoutIfNeeded];
+    }];
+}
+
+- (void)setProgressFraction:(CGFloat)fraction
+{
+    _isIdle = NO;
+    self.enabled = NO;
+    if (fraction < 0) {
+        _label.hidden = YES;
+        [_spinner startAnimating];
+        _fillWidthConstraint.constant = 0;
+    } else {
+        [_spinner stopAnimating];
+        _label.hidden = NO;
+        _label.text = [NSString stringWithFormat:@"%d%%", (int)lround(fraction * 100)];
+        self.accessibilityLabel = _label.text;
+        CGFloat width = CGRectGetWidth(_trackView.bounds) * fraction;
+        [UIView animateWithDuration:0.3 delay:0
+                            options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState
+                         animations:^{
+            self->_fillWidthConstraint.constant = width;
+            [self->_trackView layoutIfNeeded];
+        } completion:nil];
+    }
+}
+
+@end
+
+static UIFont* SSNotesFont(void)
+{
+    return [UIFont systemFontOfSize:15];
+}
+
+static CGFloat SSNotesHeight(NSString* notes, CGFloat width)
+{
+    if (!notes.length || width <= 0) {
+        return 0;
+    }
+    CGRect rect = [notes boundingRectWithSize:CGSizeMake(width, CGFLOAT_MAX)
+                                      options:NSStringDrawingUsesLineFragmentOrigin
+                                   attributes:@{NSFontAttributeName: SSNotesFont()}
+                                      context:nil];
+    return ceil(CGRectGetHeight(rect));
+}
+
+/// Card metrics shared by the height calculation and the
+/// card's own layout so the two can never drift apart.
+static const CGFloat SSCardPadding = 16;
+static const CGFloat SSCardIconSize = 60;
+static const CGFloat SSCardNotesSpacing = 12;
+
+static CGFloat SSUpdateCardHeight(SSUpdateInfo* info, CGFloat cardWidth)
+{
+    CGFloat innerWidth = cardWidth - SSCardPadding * 2;
+    CGFloat notesHeight = SSNotesHeight(info.notes, innerWidth);
+    CGFloat height = SSCardPadding + SSCardIconSize + SSCardPadding;
+    if (notesHeight > 0) {
+        height += SSCardNotesSpacing + notesHeight;
+    }
+    return height;
+}
+
+@interface SSUpdateCardView : UIView <UIGestureRecognizerDelegate>
+@property (nonatomic, strong) SSUpdateInfo* info;
+@property (nonatomic, strong) SSUpdateCapsuleView* capsule;
+@property (nonatomic, copy) void (^onCapsuleTap)(SSUpdateInfo* info);
+@property (nonatomic, copy) void (^onCardTap)(SSUpdateInfo* info);
+- (void)configureWithInfo:(SSUpdateInfo*)info updateTitle:(NSString*)updateTitle versionTitle:(NSString*)versionTitle;
+- (void)setIconImage:(UIImage*)image;
+@end
+
+@implementation SSUpdateCardView {
+    UIImageView* _iconView;
+    UILabel* _nameLabel;
+    UILabel* _versionLabel;
+    UILabel* _notesLabel;
+}
+
+- (instancetype)initWithFrame:(CGRect)frame
+{
+    self = [super initWithFrame:frame];
+    if (self) {
+        self.layer.cornerRadius = 22;
+        self.layer.cornerCurve = kCACornerCurveContinuous;
+        self.clipsToBounds = YES;
+
+        _iconView = [UIImageView new];
+        _iconView.translatesAutoresizingMaskIntoConstraints = NO;
+        _iconView.contentMode = UIViewContentModeScaleAspectFill;
+        _iconView.clipsToBounds = YES;
+        _iconView.layer.cornerRadius = SSCardIconSize * 0.225;
+        _iconView.layer.cornerCurve = kCACornerCurveContinuous;
+        [self addSubview:_iconView];
+
+        _nameLabel = [UILabel new];
+        _nameLabel.translatesAutoresizingMaskIntoConstraints = NO;
+        _nameLabel.font = [UIFont systemFontOfSize:20 weight:UIFontWeightSemibold];
+        _nameLabel.textColor = UIColor.labelColor;
+        _nameLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+        [self addSubview:_nameLabel];
+
+        _versionLabel = [UILabel new];
+        _versionLabel.translatesAutoresizingMaskIntoConstraints = NO;
+        _versionLabel.font = [UIFont systemFontOfSize:15];
+        _versionLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+        [self addSubview:_versionLabel];
+
+        _capsule = [SSUpdateCapsuleView new];
+        _capsule.translatesAutoresizingMaskIntoConstraints = NO;
+        [_capsule addTarget:self action:@selector(capsuleTapped)
+           forControlEvents:UIControlEventPrimaryActionTriggered];
+        [self addSubview:_capsule];
+
+        _notesLabel = [UILabel new];
+        _notesLabel.translatesAutoresizingMaskIntoConstraints = NO;
+        _notesLabel.font = SSNotesFont();
+        _notesLabel.textColor = UIColor.secondaryLabelColor;
+        _notesLabel.numberOfLines = 0;
+        [self addSubview:_notesLabel];
+
+        UITapGestureRecognizer* tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(cardTapped)];
+        tap.delegate = self;
+        [self addGestureRecognizer:tap];
+
+        [NSLayoutConstraint activateConstraints:@[
+            [_iconView.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:SSCardPadding],
+            [_iconView.topAnchor constraintEqualToAnchor:self.topAnchor constant:SSCardPadding],
+            [_iconView.widthAnchor constraintEqualToConstant:SSCardIconSize],
+            [_iconView.heightAnchor constraintEqualToConstant:SSCardIconSize],
+
+            [_capsule.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-SSCardPadding],
+            [_capsule.centerYAnchor constraintEqualToAnchor:_iconView.centerYAnchor],
+
+            [_nameLabel.leadingAnchor constraintEqualToAnchor:_iconView.trailingAnchor constant:12],
+            [_nameLabel.trailingAnchor constraintLessThanOrEqualToAnchor:_capsule.leadingAnchor constant:-8],
+            [_nameLabel.topAnchor constraintEqualToAnchor:_iconView.topAnchor constant:6],
+
+            [_versionLabel.leadingAnchor constraintEqualToAnchor:_nameLabel.leadingAnchor],
+            [_versionLabel.trailingAnchor constraintLessThanOrEqualToAnchor:_capsule.leadingAnchor constant:-8],
+            [_versionLabel.topAnchor constraintEqualToAnchor:_nameLabel.bottomAnchor constant:2],
+
+            [_notesLabel.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:SSCardPadding],
+            [_notesLabel.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-SSCardPadding],
+            [_notesLabel.topAnchor constraintEqualToAnchor:_iconView.bottomAnchor constant:SSCardNotesSpacing],
+            [_notesLabel.bottomAnchor constraintLessThanOrEqualToAnchor:self.bottomAnchor constant:-SSCardPadding],
+        ]];
+    }
+    return self;
+}
+
+- (void)configureWithInfo:(SSUpdateInfo*)info updateTitle:(NSString*)updateTitle versionTitle:(NSString*)versionTitle
+{
+    self.info = info;
+    self.backgroundColor = [info.tintColor colorWithAlphaComponent:0.5];
+    _iconView.backgroundColor = [info.tintColor colorWithAlphaComponent:0.35];
+    _nameLabel.text = info.name;
+    _versionLabel.text = versionTitle;
+    _versionLabel.textColor = SSAdjustedTintColor(info.tintColor);
+    _notesLabel.text = info.notes;
+    _notesLabel.hidden = !info.notes.length;
+    _capsule.tintColorValue = info.tintColor;
+    [_capsule setIdleWithTitle:updateTitle];
+    self.accessibilityLabel = [NSString stringWithFormat:@"%@ %@", info.name, versionTitle];
+}
+
+- (void)setIconImage:(UIImage*)image
+{
+    if (image) {
+        _iconView.image = image;
+    }
+}
+
+- (void)capsuleTapped
+{
+    if (self.onCapsuleTap && self.info) {
+        self.onCapsuleTap(self.info);
+    }
+}
+
+- (BOOL)gestureRecognizer:(UIGestureRecognizer*)gestureRecognizer shouldReceiveTouch:(UITouch*)touch
+{
+    UIView* view = touch.view;
+    while (view && view != self) {
+        if (view == _capsule) {
+            return NO;
+        }
+        view = view.superview;
+    }
+    return YES;
+}
+
+- (void)cardTapped
+{
+    if (self.onCardTap && self.info) {
+        self.onCardTap(self.info);
+    }
+}
+
+@end
+
+@interface SSUpdatesHeaderView : UICollectionReusableView
+@property (nonatomic, copy) void (^onCapsuleTap)(SSUpdateInfo* info);
+@property (nonatomic, copy) void (^onCardTap)(SSUpdateInfo* info);
+- (void)configureWithInfos:(NSArray<SSUpdateInfo*>*)infos
+               updateTitle:(NSString*)updateTitle
+            versionTitleFor:(NSString* (^)(SSUpdateInfo* info))versionTitleFor
+                     width:(CGFloat)width
+               marginLeft:(CGFloat)marginLeft
+              marginRight:(CGFloat)marginRight;
+- (SSUpdateCardView*)cardForBundleID:(NSString*)bundleID;
+@end
+
+@implementation SSUpdatesHeaderView {
+    NSMutableDictionary<NSString*, SSUpdateCardView*>* _cardsByBundleID;
+    NSString* _configuredSignature;
+    CGFloat _configuredWidth;
+}
+
+- (instancetype)initWithFrame:(CGRect)frame
+{
+    self = [super initWithFrame:frame];
+    if (self) {
+        _cardsByBundleID = [NSMutableDictionary dictionary];
+    }
+    return self;
+}
+
+- (SSUpdateCardView*)cardForBundleID:(NSString*)bundleID
+{
+    return _cardsByBundleID[bundleID];
+}
+
+- (void)configureWithInfos:(NSArray<SSUpdateInfo*>*)infos
+               updateTitle:(NSString*)updateTitle
+            versionTitleFor:(NSString* (^)(SSUpdateInfo* info))versionTitleFor
+                     width:(CGFloat)width
+               marginLeft:(CGFloat)marginLeft
+              marginRight:(CGFloat)marginRight
+{
+    NSString* signature = SSUpdateSignatureForInfos(infos);
+    BOOL rebuild = ![signature isEqualToString:_configuredSignature] || fabs(width - _configuredWidth) > 0.5;
+    _configuredSignature = signature;
+    _configuredWidth = width;
+    if (!rebuild) {
         return;
     }
-    // Changing capsule visibility relayouts the stack, which
-    // re-enters here through the layout hooks; the guard
-    // keeps one pass from recursing into itself.
-    if (objc_getAssociatedObject(cell, kSSLayoutGuardKey)) {
+
+    for (SSUpdateCardView* card in _cardsByBundleID.allValues) {
+        [card removeFromSuperview];
+    }
+    [_cardsByBundleID removeAllObjects];
+
+    CGFloat cardWidth = width - marginLeft - marginRight;
+    CGFloat y = 12;
+    for (SSUpdateInfo* info in infos) {
+        SSUpdateCardView* card = [SSUpdateCardView new];
+        CGFloat height = SSUpdateCardHeight(info, cardWidth);
+        card.frame = CGRectMake(marginLeft, y, cardWidth, height);
+        card.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+        [card configureWithInfo:info updateTitle:updateTitle versionTitle:versionTitleFor(info)];
+        __weak typeof(self) weakSelf = self;
+        card.onCapsuleTap = ^(SSUpdateInfo* tappedInfo) {
+            if (weakSelf.onCapsuleTap) {
+                weakSelf.onCapsuleTap(tappedInfo);
+            }
+        };
+        card.onCardTap = ^(SSUpdateInfo* tappedInfo) {
+            if (weakSelf.onCardTap) {
+                weakSelf.onCardTap(tappedInfo);
+            }
+        };
+        [self addSubview:card];
+        if (info.bundleID.length) {
+            _cardsByBundleID[info.bundleID] = card;
+        }
+        y += height + 12;
+    }
+}
+
+- (void)prepareForReuse
+{
+    [super prepareForReuse];
+    _configuredSignature = nil;
+}
+
+@end
+
+static CGFloat SSUpdatesHeaderHeight(UIViewController* myApps)
+{
+    if (!SSCurrentUpdateInfos.count) {
+        return 0;
+    }
+    UICollectionView* collectionView = SSMyAppsCollectionView(myApps);
+    CGFloat width = CGRectGetWidth(collectionView.bounds);
+    CGFloat marginLeft = myApps.view.layoutMargins.left;
+    CGFloat marginRight = myApps.view.layoutMargins.right;
+    CGFloat cardWidth = width - marginLeft - marginRight;
+    CGFloat height = 12;
+    for (SSUpdateInfo* info in SSCurrentUpdateInfos) {
+        height += SSUpdateCardHeight(info, cardWidth) + 12;
+    }
+    return height - 8;
+}
+
+static SSUpdatesHeaderView* SSVisibleUpdatesHeader(UIViewController* myApps)
+{
+    UICollectionView* collectionView = SSMyAppsCollectionView(myApps);
+    UICollectionReusableView* header = [collectionView supplementaryViewForElementKind:UICollectionElementKindSectionHeader
+                                                                           atIndexPath:[NSIndexPath indexPathForItem:0 inSection:0]];
+    return [header isKindOfClass:SSUpdatesHeaderView.class] ? (SSUpdatesHeaderView*)header : nil;
+}
+
+static void SSLoadIconForInfo(SSUpdateInfo* info, UIViewController* myApps)
+{
+    if (!info.bundleID.length) {
         return;
     }
-    objc_setAssociatedObject(cell, kSSLayoutGuardKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-
-    UIStackView* marker = SSFindUpdateMarker(cell, 0);
-    BOOL hasUpdate = SSMarkerShowsUpdate(marker);
-
-    // The capsule is purely an update button: it shows only
-    // while an update is available and no job is running on
-    // the row. Once an update starts it disappears (the
-    // expiry capsule already carries the progress percent),
-    // and it returns only if the job ends with the update
-    // still available.
-    UIButton* capsule = SSUpdateCapsule(cell, hasUpdate);
-    BOOL showCapsule = hasUpdate && !SSRowProgressActive(banner) &&
-                       !SSUpdateSessionActiveForCell(cell);
-    if (capsule) {
-        capsule.hidden = !showCapsule;
-        if (showCapsule) {
-            [capsule setTitle:@"更新" forState:UIControlStateNormal];
-            capsule.enabled = YES;
-            capsule.alpha = 1.0;
-            capsule.tintColor = cell.tintColor;
-        }
+    if (!SSIconCache) {
+        SSIconCache = [NSCache new];
     }
-
-    if (marker) {
-        UILabel* subtitleLabel = SSBannerLabel(banner, @"subtitleLabel");
-        UILabel* titleLabel = SSBannerLabel(banner, @"titleLabel");
-        UIView* anchorLabel = subtitleLabel ?: titleLabel;
-        if (anchorLabel && !objc_getAssociatedObject(cell, kSSMarkerMovedKey)) {
-            // Drop SideStore's beside-the-name placement, then
-            // pin the marker under the name/version line.
-            NSMutableArray<NSLayoutConstraint*>* stale = [NSMutableArray array];
-            for (UIView* owner in @[cell, cell.contentView, banner, marker.superview ?: cell]) {
-                for (NSLayoutConstraint* constraint in owner.constraints) {
-                    if (constraint.firstItem == marker || constraint.secondItem == marker) {
-                        [stale addObject:constraint];
-                    }
-                }
-            }
-            [NSLayoutConstraint deactivateConstraints:stale];
-            [marker.leadingAnchor constraintEqualToAnchor:anchorLabel.leadingAnchor].active = YES;
-            [marker.topAnchor constraintEqualToAnchor:anchorLabel.bottomAnchor constant:2].active = YES;
-            objc_setAssociatedObject(cell, kSSMarkerMovedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        }
-        if (objc_getAssociatedObject(cell, kSSMarkerMovedKey)) {
-            UIView* target = (showCapsule && capsule) ? (UIView*)capsule : (UIView*)SSBannerButton(banner);
-            if (target) {
-                SSUpdateMarkerTrailing(cell, marker, target);
-            }
-        }
+    UIImage* cached = [SSIconCache objectForKey:info.bundleID];
+    if (cached) {
+        [[SSVisibleUpdatesHeader(myApps) cardForBundleID:info.bundleID] setIconImage:cached];
+        return;
     }
-
-    objc_setAssociatedObject(cell, kSSLayoutGuardKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    // The Active row already holds the icon when visible.
+    UICollectionViewCell* cell = SSFindInstalledAppCell(myApps, info.bundleID, info.name);
+    UIImageView* iconView = SSKVCValue(SSCellBannerView(cell), @"iconImageView");
+    if ([iconView isKindOfClass:UIImageView.class] && iconView.image) {
+        [SSIconCache setObject:iconView.image forKey:info.bundleID];
+        [[SSVisibleUpdatesHeader(myApps) cardForBundleID:info.bundleID] setIconImage:iconView.image];
+        return;
+    }
+    if (!info.iconURL) {
+        return;
+    }
+    NSString* bundleID = info.bundleID;
+    __weak UIViewController* weakMyApps = myApps;
+    [[[NSURLSession sharedSession] dataTaskWithURL:info.iconURL
+                                 completionHandler:^(NSData* data, NSURLResponse* response, NSError* error) {
+        UIImage* image = data ? [UIImage imageWithData:data] : nil;
+        if (!image) {
+            return;
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [SSIconCache setObject:image forKey:bundleID];
+            [[SSVisibleUpdatesHeader(weakMyApps) cardForBundleID:bundleID] setIconImage:image];
+        });
+    }] resume];
 }
 
 @interface SSUpdateSession : NSObject
-@property (nonatomic, weak) UICollectionViewCell* cell;
+@property (nonatomic, copy) NSString* bundleID;
+@property (nonatomic, weak) UIViewController* myApps;
 @property (nonatomic, strong) UIViewController* appViewController;
-@property (nonatomic, strong) NSTimer* timer;
 @property (nonatomic) NSUInteger ticks;
 @property (nonatomic) NSUInteger inactiveTicks;
 @end
@@ -599,90 +1201,84 @@ static NSMutableArray<SSUpdateSession*>* SSActiveUpdateSessions(void)
     return sessions;
 }
 
-static BOOL SSUpdateSessionActiveForCell(UICollectionViewCell* cell)
+static SSUpdateSession* SSSessionForBundleID(NSString* bundleID)
 {
     for (SSUpdateSession* session in SSActiveUpdateSessions()) {
-        if (session.cell == cell) {
-            return YES;
+        if ([session.bundleID isEqualToString:bundleID]) {
+            return session;
         }
     }
-    return NO;
+    return nil;
 }
+
+static void SSRefreshUpdateInfos(UIViewController* myApps, BOOL forceReload);
+static void SSUpdateCardStates(UIViewController* myApps);
+static void SSConfigureUpdatesHeader(SSUpdatesHeaderView* header, UIViewController* myApps);
 
 @implementation SSUpdateSession
 
 - (void)finish
 {
-    [self.timer invalidate];
-    self.timer = nil;
     UIViewController* appViewController = self.appViewController;
     [appViewController willMoveToParentViewController:nil];
     [appViewController.view removeFromSuperview];
     [appViewController removeFromParentViewController];
     self.appViewController = nil;
     [SSActiveUpdateSessions() removeObject:self];
-    if (self.cell) {
-        SSLayoutInstalledAppCell(self.cell);
-    }
-}
-
-- (void)tick
-{
-    self.ticks++;
-    UICollectionViewCell* cell = self.cell;
-    if (!cell || !self.appViewController.parentViewController) {
-        [self finish];
-        return;
-    }
-    UIView* banner = SSCellBannerView(cell);
-    if (SSRowProgressActive(banner)) {
-        self.inactiveTicks = 0;
-    } else {
-        self.inactiveTicks++;
-    }
-    // Give the pipeline a few seconds to book its progress,
-    // then retire once the row is idle again (finished or
-    // failed — the row itself carries the failure state).
-    if ((self.ticks > 3 && self.inactiveTicks >= 2) || self.ticks > 900) {
-        [self finish];
+    if (self.myApps) {
+        // Success drops the card (no longer hasUpdate);
+        // failure keeps it with its 更新 capsule for retry.
+        SSRefreshUpdateInfos(self.myApps, YES);
     }
 }
 
 @end
 
-static UIViewController* SSFindMyAppsViewController(UICollectionViewCell* cell)
+/// Card state for one app: updating (with the row's
+/// fraction, -1 indeterminate) when our session or the
+/// row's own job is active; idle otherwise (including
+/// after a failure — the capsule offers retry).
+static void SSApplyCardState(SSUpdateCardView* card, SSUpdateInfo* info, UIViewController* myApps, NSString* updateTitle)
 {
-    Class myAppsClass = NSClassFromString(@"MyAppsViewController");
-    UIResponder* responder = cell.nextResponder;
-    while (responder) {
-        if (myAppsClass && [responder isKindOfClass:myAppsClass]) {
-            return (UIViewController*)responder;
-        }
-        responder = responder.nextResponder;
+    UICollectionViewCell* cell = SSFindInstalledAppCell(myApps, info.bundleID, info.name);
+    UIView* banner = SSCellBannerView(cell);
+    BOOL sessionActive = SSSessionForBundleID(info.bundleID) != nil;
+    BOOL rowActive = banner && SSRowProgressActive(banner) && !SSRowProgressFailed(banner);
+    if (sessionActive || rowActive) {
+        [card.capsule setProgressFraction:banner ? SSRowProgressFraction(banner) : -1];
+    } else {
+        [card.capsule setIdleWithTitle:updateTitle];
     }
-    if ([SSLastMyAppsViewController isKindOfClass:UIViewController.class]) {
-        return SSLastMyAppsViewController;
-    }
-    return nil;
 }
 
-static void SSStartUpdate(UICollectionViewCell* cell)
+static void SSUpdateCardStates(UIViewController* myApps)
 {
-    UIView* banner = SSCellBannerView(cell);
-    UIStackView* marker = SSFindUpdateMarker(cell, 0);
-    if (!banner || !SSMarkerShowsUpdate(marker) || SSRowProgressActive(banner)) {
+    SSUpdatesHeaderView* header = SSVisibleUpdatesHeader(myApps);
+    if (!header) {
         return;
     }
-    for (SSUpdateSession* session in SSActiveUpdateSessions()) {
-        if (session.cell == cell) {
+    // Rotation/resize: rebuild card frames for the new width.
+    static const void* kSSHeaderWidthKey = &kSSHeaderWidthKey;
+    CGFloat width = CGRectGetWidth(header.bounds);
+    NSNumber* lastWidth = objc_getAssociatedObject(header, kSSHeaderWidthKey);
+    if (width > 0 && (!lastWidth || fabs(lastWidth.doubleValue - width) > 0.5)) {
+        objc_setAssociatedObject(header, kSSHeaderWidthKey, @(width), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (lastWidth) {
+            SSConfigureUpdatesHeader(header, myApps);
             return;
         }
     }
-    UIViewController* myApps = SSFindMyAppsViewController(cell);
-    if (!myApps) {
-        return;
+    NSString* updateTitle = SSLocalizedString(myApps, @"Update");
+    for (SSUpdateInfo* info in SSCurrentUpdateInfos) {
+        SSUpdateCardView* card = [header cardForBundleID:info.bundleID];
+        if (card) {
+            SSApplyCardState(card, info, myApps, updateTitle);
+        }
     }
+}
 
+static UIViewController* SSBuildAppViewController(UIViewController* myApps, SSUpdateInfo* info)
+{
     UIViewController* appViewController = nil;
     @try {
         NSBundle* bundle = [NSBundle bundleForClass:myApps.class];
@@ -695,25 +1291,50 @@ static void SSStartUpdate(UICollectionViewCell* cell)
     if (!appViewController ||
         ![NSStringFromClass(appViewController.class) containsString:@"AppViewController"] ||
         ![appViewController respondsToSelector:performAction]) {
+        return nil;
+    }
+    if (info.storeApp) {
+        if (!SSSetIvarObject(appViewController, @"app", info.storeApp)) {
+            return nil;
+        }
+    } else {
+        // Fallback data path: let MyApps' own segue
+        // preparation wire the StoreApp from the row cell.
+        UICollectionViewCell* cell = SSFindInstalledAppCell(myApps, info.bundleID, info.name);
+        if (!cell) {
+            return nil;
+        }
+        @try {
+            UIStoryboardSegue* segue = [[UIStoryboardSegue alloc] initWithIdentifier:@"showApp"
+                                                                                source:myApps
+                                                                           destination:appViewController];
+            [myApps prepareForSegue:segue sender:cell];
+        } @catch (NSException* exception) {
+            return nil;
+        }
+    }
+    return appViewController;
+}
+
+static void SSStartUpdateForInfo(SSUpdateInfo* info, UIViewController* myApps)
+{
+    if (!info || !myApps || SSSessionForBundleID(info.bundleID)) {
         return;
     }
-
-    // Let MyApps' own segue preparation wire the StoreApp
-    // (it resolves the installed app from the sender cell),
-    // exactly as tapping the card would.
-    @try {
-        UIStoryboardSegue* segue = [[UIStoryboardSegue alloc] initWithIdentifier:@"showApp"
-                                                                            source:myApps
-                                                                       destination:appViewController];
-        [myApps prepareForSegue:segue sender:cell];
-    } @catch (NSException* exception) {
+    UICollectionViewCell* cell = SSFindInstalledAppCell(myApps, info.bundleID, info.name);
+    UIView* banner = SSCellBannerView(cell);
+    if (banner && SSRowProgressActive(banner) && !SSRowProgressFailed(banner)) {
+        return;
+    }
+    UIViewController* appViewController = SSBuildAppViewController(myApps, info);
+    if (!appViewController) {
         return;
     }
 
     // Host the detail controller invisibly so the update
-    // pipeline gets a presenting controller inside the window
-    // hierarchy (sign-in sheets, permission alerts) while the
-    // user stays on the Apps tab watching the row progress.
+    // pipeline gets a presenting controller inside the
+    // window hierarchy (sign-in sheets, permission
+    // alerts) while the user stays on the Apps tab.
     [myApps addChildViewController:appViewController];
     appViewController.view.frame = myApps.view.bounds;
     appViewController.view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
@@ -724,33 +1345,277 @@ static void SSStartUpdate(UICollectionViewCell* cell)
     [appViewController loadViewIfNeeded];
 
     SSUpdateSession* session = [SSUpdateSession new];
-    session.cell = cell;
+    session.bundleID = info.bundleID;
+    session.myApps = myApps;
     session.appViewController = appViewController;
     [SSActiveUpdateSessions() addObject:session];
-    session.timer = [NSTimer scheduledTimerWithTimeInterval:1.0
-                                                       target:session
-                                                     selector:@selector(tick)
-                                                     userInfo:nil
-                                                      repeats:YES];
 
-    UIButton* capsule = SSUpdateCapsule(cell, NO);
-    // Hide the capsule the moment the update starts; the
-    // expiry capsule already carries the row progress. It
-    // reappears only if the job ends with the update still
-    // available (session finish re-runs the cell layout).
-    capsule.hidden = YES;
-    UIButton* sender = SSBannerButton(banner) ?: capsule;
+    // performAppAction: expects the detail page's
+    // PillButton as sender; the row's banner button is
+    // one, and a fresh PillButton stands in when the row
+    // is off-screen.
+    UIButton* sender = SSBannerButton(banner);
+    if (!sender) {
+        Class pillClass = SSPillButtonClass();
+        if (pillClass && [pillClass isSubclassOfClass:UIButton.class]) {
+            sender = [[pillClass alloc] initWithFrame:CGRectZero];
+        }
+    }
+    SEL performAction = NSSelectorFromString(@"performAppAction:");
     IMP performImp = [appViewController methodForSelector:performAction];
     if (performImp) {
         ((void (*)(id, SEL, id))performImp)(appViewController, performAction, sender);
     }
-    SSLayoutInstalledAppCell(cell);
+    SSUpdateCardStates(myApps);
 }
 
-void SSUpdateCapsuleTapped(id self, SEL cmd, id sender)
+static void SSOpenDetailForInfo(SSUpdateInfo* info, UIViewController* myApps)
 {
-    if ([self isKindOfClass:UICollectionViewCell.class]) {
-        SSStartUpdate((UICollectionViewCell*)self);
+    UIViewController* appViewController = SSBuildAppViewController(myApps, info);
+    if (appViewController && myApps.navigationController) {
+        [myApps.navigationController pushViewController:appViewController animated:YES];
+    }
+}
+
+static void SSRefreshUpdateInfos(UIViewController* myApps, BOOL forceReload)
+{
+    if (!myApps || !SSMyAppsCollectionView(myApps)) {
+        return;
+    }
+    NSArray<SSUpdateInfo*>* infos = SSFetchUpdateInfos(myApps);
+    if (!infos) {
+        infos = SSFallbackUpdateInfos(myApps);
+    }
+    NSString* signature = SSUpdateSignatureForInfos(infos);
+    BOOL changed = ![signature isEqualToString:SSCurrentUpdateSignature];
+    SSCurrentUpdateInfos = infos;
+    SSCurrentUpdateSignature = signature;
+
+    if (changed || forceReload) {
+        UICollectionView* collectionView = SSMyAppsCollectionView(myApps);
+        @try {
+            [collectionView reloadSections:[NSIndexSet indexSetWithIndex:0]];
+        } @catch (NSException* exception) {
+            [collectionView reloadData];
+        }
+        [collectionView.collectionViewLayout invalidateLayout];
+    }
+    for (SSUpdateInfo* info in infos) {
+        SSLoadIconForInfo(info, myApps);
+    }
+    SSUpdateCardStates(myApps);
+}
+
+static const void* kSSTickTimerKey = &kSSTickTimerKey;
+static const void* kSSObserversKey = &kSSObserversKey;
+
+static void SSUpdateTick(UIViewController* myApps)
+{
+    if (!myApps.view.window) {
+        return;
+    }
+    // Retire sessions whose job has ended.
+    for (SSUpdateSession* session in [SSActiveUpdateSessions() copy]) {
+        session.ticks++;
+        BOOL stillOffered = NO;
+        for (SSUpdateInfo* info in SSCurrentUpdateInfos) {
+            if ([info.bundleID isEqualToString:session.bundleID]) {
+                stillOffered = YES;
+                break;
+            }
+        }
+        if (!stillOffered && session.ticks > 12) {
+            [session finish];
+            continue;
+        }
+        UICollectionViewCell* cell = SSFindInstalledAppCell(myApps, session.bundleID, nil);
+        UIView* banner = SSCellBannerView(cell);
+        if (banner) {
+            BOOL rowActive = SSRowProgressActive(banner) && !SSRowProgressFailed(banner);
+            if (rowActive) {
+                session.inactiveTicks = 0;
+            } else {
+                session.inactiveTicks++;
+            }
+        }
+        // Grace period for the pipeline to book its
+        // progress, then retire once the row is idle
+        // (finished or failed — the row carries the
+        // failure state, the card offers retry). An
+        // off-screen row never counts as idle.
+        if ((session.ticks > 12 && session.inactiveTicks >= 3) || session.ticks > 3600) {
+            [session finish];
+        }
+    }
+    SSUpdateCardStates(myApps);
+
+    // Catch source refreshes and completions that no
+    // notification reached us about.
+    static NSUInteger tickCount = 0;
+    if (++tickCount % 6 == 0) {
+        SSRefreshUpdateInfos(myApps, NO);
+    }
+}
+
+static void SSStartUpdateTicking(UIViewController* myApps)
+{
+    if (objc_getAssociatedObject(myApps, kSSTickTimerKey)) {
+        return;
+    }
+    __weak UIViewController* weakMyApps = myApps;
+    NSTimer* timer = [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer* t) {
+        if (weakMyApps) {
+            SSUpdateTick(weakMyApps);
+        }
+    }];
+    objc_setAssociatedObject(myApps, kSSTickTimerKey, timer, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+static void SSStopUpdateTicking(UIViewController* myApps)
+{
+    NSTimer* timer = objc_getAssociatedObject(myApps, kSSTickTimerKey);
+    [timer invalidate];
+    objc_setAssociatedObject(myApps, kSSTickTimerKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+static void SSInstallUpdateObservers(UIViewController* myApps)
+{
+    if (objc_getAssociatedObject(myApps, kSSObserversKey)) {
+        return;
+    }
+    objc_setAssociatedObject(myApps, kSSObserversKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    __weak UIViewController* weakMyApps = myApps;
+    [[NSNotificationCenter defaultCenter] addObserverForName:@"io.sidestore.AppManager.didFetchSource"
+                                                      object:nil
+                                                       queue:NSOperationQueue.mainQueue
+                                                  usingBlock:^(NSNotification* note) {
+        if (weakMyApps) {
+            SSRefreshUpdateInfos(weakMyApps, NO);
+        }
+    }];
+    NSManagedObjectContext* context = SSGetManagedObjectContext(myApps);
+    if (context) {
+        [[NSNotificationCenter defaultCenter] addObserverForName:NSManagedObjectContextObjectsDidChangeNotification
+                                                          object:context
+                                                           queue:NSOperationQueue.mainQueue
+                                                      usingBlock:^(NSNotification* note) {
+            if (weakMyApps) {
+                SSRefreshUpdateInfos(weakMyApps, NO);
+            }
+        }];
+    }
+}
+
+static NSString* SSVersionTitleForInfo(UIViewController* myApps, SSUpdateInfo* info)
+{
+    NSString* format = SSLocalizedString(myApps, @"Version %@");
+    return [NSString stringWithFormat:format, info.versionText];
+}
+
+static void SSConfigureUpdatesHeader(SSUpdatesHeaderView* header, UIViewController* myApps)
+{
+    UICollectionView* collectionView = SSMyAppsCollectionView(myApps);
+    __weak UIViewController* weakMyApps = myApps;
+    header.onCapsuleTap = ^(SSUpdateInfo* info) {
+        SSStartUpdateForInfo(info, weakMyApps);
+    };
+    header.onCardTap = ^(SSUpdateInfo* info) {
+        SSOpenDetailForInfo(info, weakMyApps);
+    };
+    [header configureWithInfos:SSCurrentUpdateInfos ?: @[]
+                   updateTitle:SSLocalizedString(myApps, @"Update")
+                versionTitleFor:^NSString*(SSUpdateInfo* info) {
+        return SSVersionTitleForInfo(weakMyApps, info);
+    }
+                         width:CGRectGetWidth(collectionView.bounds)
+                   marginLeft:myApps.view.layoutMargins.left
+                  marginRight:myApps.view.layoutMargins.right];
+    NSString* updateTitle = SSLocalizedString(myApps, @"Update");
+    for (SSUpdateInfo* info in SSCurrentUpdateInfos) {
+        SSLoadIconForInfo(info, myApps);
+        SSUpdateCardView* card = [header cardForBundleID:info.bundleID];
+        if (card) {
+            UIImage* icon = info.bundleID.length ? [SSIconCache objectForKey:info.bundleID] : nil;
+            [card setIconImage:icon];
+            SSApplyCardState(card, info, myApps, updateTitle);
+        }
+    }
+}
+
+// MARK: Hooks
+
+void (*SSMyApps_orig_viewDidAppear)(id self, SEL cmd, BOOL animated) = nil;
+void SSMyApps_hook_viewDidAppear(id self, SEL cmd, BOOL animated)
+{
+    if (SSMyApps_orig_viewDidAppear) {
+        SSMyApps_orig_viewDidAppear(self, cmd, animated);
+    }
+    @try {
+        SSInstallUpdateObservers((UIViewController*)self);
+        SSRefreshUpdateInfos((UIViewController*)self, NO);
+        SSStartUpdateTicking((UIViewController*)self);
+    } @catch (NSException* exception) {
+    }
+}
+
+void (*SSMyApps_orig_viewWillDisappear)(id self, SEL cmd, BOOL animated) = nil;
+void SSMyApps_hook_viewWillDisappear(id self, SEL cmd, BOOL animated)
+{
+    if (SSMyApps_orig_viewWillDisappear) {
+        SSMyApps_orig_viewWillDisappear(self, cmd, animated);
+    }
+    @try {
+        SSStopUpdateTicking((UIViewController*)self);
+    } @catch (NSException* exception) {
+    }
+}
+
+CGSize (*SSMyApps_orig_referenceSizeForHeader)(id self, SEL cmd, UICollectionView* cv, UICollectionViewLayout* layout, NSInteger section) = nil;
+CGSize SSMyApps_hook_referenceSizeForHeader(id self, SEL cmd, UICollectionView* cv, UICollectionViewLayout* layout, NSInteger section)
+{
+    if (section == 0 && SSCurrentUpdateInfos.count) {
+        @try {
+            return CGSizeMake(CGRectGetWidth(cv.bounds), SSUpdatesHeaderHeight((UIViewController*)self));
+        } @catch (NSException* exception) {
+        }
+    }
+    if (SSMyApps_orig_referenceSizeForHeader) {
+        return SSMyApps_orig_referenceSizeForHeader(self, cmd, cv, layout, section);
+    }
+    return CGSizeZero;
+}
+
+UICollectionReusableView* (*SSMyApps_orig_viewForSupplementary)(id self, SEL cmd, UICollectionView* cv, NSString* kind, NSIndexPath* indexPath) = nil;
+UICollectionReusableView* SSMyApps_hook_viewForSupplementary(id self, SEL cmd, UICollectionView* cv, NSString* kind, NSIndexPath* indexPath)
+{
+    if (indexPath.section == 0 &&
+        [kind isEqualToString:UICollectionElementKindSectionHeader] &&
+        SSCurrentUpdateInfos.count) {
+        @try {
+            SSUpdatesHeaderView* header = [cv dequeueReusableSupplementaryViewOfKind:kind
+                                                                    withReuseIdentifier:@"SSUpdatesHeader"
+                                                                           forIndexPath:indexPath];
+            SSConfigureUpdatesHeader(header, (UIViewController*)self);
+            return header;
+        } @catch (NSException* exception) {
+        }
+    }
+    if (SSMyApps_orig_viewForSupplementary) {
+        return SSMyApps_orig_viewForSupplementary(self, cmd, cv, kind, indexPath);
+    }
+    return [UICollectionReusableView new];
+}
+
+/// Suppress the fork's inline row marker: capture the
+/// version it would have shown (the fallback data path
+/// reads it), then let the original run with nil so the
+/// row stays stock.
+void (*SSInstalledAppCell_orig_setUpdateMarker)(id self, SEL cmd, NSString* version) = nil;
+void SSInstalledAppCell_hook_setUpdateMarker(id self, SEL cmd, NSString* version)
+{
+    objc_setAssociatedObject(self, kSSCapturedMarkerVersionKey, version, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (SSInstalledAppCell_orig_setUpdateMarker) {
+        SSInstalledAppCell_orig_setUpdateMarker(self, cmd, nil);
     }
 }
 
@@ -761,39 +1626,11 @@ void SSInstalledAppCell_hook_layoutSubviews(id self, SEL cmd)
         SSInstalledAppCell_orig_layoutSubviews(self, cmd);
     }
     @try {
-        SSLayoutInstalledAppCell((UICollectionViewCell*)self);
-    } @catch (NSException* exception) {
-    }
-}
-
-void (*SSInstalledAppCell_orig_prepareForReuse)(id self, SEL cmd) = nil;
-void SSInstalledAppCell_hook_prepareForReuse(id self, SEL cmd)
-{
-    if (SSInstalledAppCell_orig_prepareForReuse) {
-        SSInstalledAppCell_orig_prepareForReuse(self, cmd);
-    }
-    UIButton* capsule = SSUpdateCapsule((UICollectionViewCell*)self, NO);
-    capsule.hidden = YES;
-    [capsule setTitle:@"更新" forState:UIControlStateNormal];
-    capsule.enabled = YES;
-    capsule.alpha = 1.0;
-}
-
-void (*SSAppBannerView_orig_layoutSubviews)(id self, SEL cmd) = nil;
-void SSAppBannerView_hook_layoutSubviews(id self, SEL cmd)
-{
-    if (SSAppBannerView_orig_layoutSubviews) {
-        SSAppBannerView_orig_layoutSubviews(self, cmd);
-    }
-    @try {
-        Class cellClass = SSInstalledAppCellClass();
-        UIView* view = (UIView*)self;
-        while (view) {
-            if (cellClass && [view isKindOfClass:cellClass]) {
-                SSLayoutInstalledAppCell((UICollectionViewCell*)view);
-                break;
-            }
-            view = view.superview;
+        // Belt and braces: if the marker hook ever misses
+        // (selector renamed), still keep the row stock.
+        UIStackView* marker = SSFindUpdateMarker((UIView*)self, 0);
+        if (marker && !marker.hidden) {
+            marker.hidden = YES;
         }
     } @catch (NSException* exception) {
     }
@@ -801,31 +1638,71 @@ void SSAppBannerView_hook_layoutSubviews(id self, SEL cmd)
 
 static void SSInstallAppsTabUpdateHooks(void)
 {
+    Class myAppsClass = NSClassFromString(@"MyAppsViewController");
+    if (myAppsClass) {
+        Method appearMethod = class_getInstanceMethod(myAppsClass, @selector(viewDidAppear:));
+        if (appearMethod) {
+            SSMyApps_orig_viewDidAppear =
+                (void (*)(id, SEL, BOOL))method_getImplementation(appearMethod);
+            method_setImplementation(appearMethod, (IMP)SSMyApps_hook_viewDidAppear);
+        }
+        Method disappearMethod = class_getInstanceMethod(myAppsClass, @selector(viewWillDisappear:));
+        if (disappearMethod) {
+            SSMyApps_orig_viewWillDisappear =
+                (void (*)(id, SEL, BOOL))method_getImplementation(disappearMethod);
+            method_setImplementation(disappearMethod, (IMP)SSMyApps_hook_viewWillDisappear);
+        }
+        Method headerSizeMethod = class_getInstanceMethod(myAppsClass,
+            @selector(collectionView:layout:referenceSizeForHeaderInSection:));
+        if (headerSizeMethod) {
+            SSMyApps_orig_referenceSizeForHeader =
+                (CGSize (*)(id, SEL, UICollectionView*, UICollectionViewLayout*, NSInteger))method_getImplementation(headerSizeMethod);
+            method_setImplementation(headerSizeMethod, (IMP)SSMyApps_hook_referenceSizeForHeader);
+        }
+        Method supplementaryMethod = class_getInstanceMethod(myAppsClass,
+            @selector(collectionView:viewForSupplementaryElementOfKind:atIndexPath:));
+        if (supplementaryMethod) {
+            SSMyApps_orig_viewForSupplementary =
+                (UICollectionReusableView* (*)(id, SEL, UICollectionView*, NSString*, NSIndexPath*))method_getImplementation(supplementaryMethod);
+            method_setImplementation(supplementaryMethod, (IMP)SSMyApps_hook_viewForSupplementary);
+        }
+    }
     Class cellClass = SSInstalledAppCellClass();
     if (cellClass) {
+        SEL markerSelector = NSSelectorFromString(@"setUpdateMarkerWithVersion:");
+        Method markerMethod = class_getInstanceMethod(cellClass, markerSelector);
+        if (markerMethod) {
+            SSInstalledAppCell_orig_setUpdateMarker =
+                (void (*)(id, SEL, NSString*))method_getImplementation(markerMethod);
+            method_setImplementation(markerMethod, (IMP)SSInstalledAppCell_hook_setUpdateMarker);
+        }
         Method layoutMethod = class_getInstanceMethod(cellClass, @selector(layoutSubviews));
         if (layoutMethod) {
             SSInstalledAppCell_orig_layoutSubviews =
                 (void (*)(id, SEL))method_getImplementation(layoutMethod);
             method_setImplementation(layoutMethod, (IMP)SSInstalledAppCell_hook_layoutSubviews);
         }
-        Method reuseMethod = class_getInstanceMethod(cellClass, @selector(prepareForReuse));
-        if (reuseMethod) {
-            SSInstalledAppCell_orig_prepareForReuse =
-                (void (*)(id, SEL))method_getImplementation(reuseMethod);
-            method_setImplementation(reuseMethod, (IMP)SSInstalledAppCell_hook_prepareForReuse);
-        }
-        class_addMethod(cellClass, @selector(ss_updateCapsuleTapped:),
-                        (IMP)SSUpdateCapsuleTapped, "v@:@");
     }
-    Class bannerClass = SSAppBannerViewClass();
-    if (bannerClass) {
-        Method bannerLayoutMethod = class_getInstanceMethod(bannerClass, @selector(layoutSubviews));
-        if (bannerLayoutMethod) {
-            SSAppBannerView_orig_layoutSubviews =
-                (void (*)(id, SEL))method_getImplementation(bannerLayoutMethod);
-            method_setImplementation(bannerLayoutMethod, (IMP)SSAppBannerView_hook_layoutSubviews);
-        }
+}
+
+/// Called from the MyApps viewDidLoad hook: register the
+/// updates header and do a first data pass once the page's
+/// own data sources are up.
+static void SSSetupAppsTabUpdateCards(UIViewController* myApps)
+{
+    @try {
+        UICollectionView* collectionView = SSMyAppsCollectionView(myApps);
+        [collectionView registerClass:SSUpdatesHeaderView.class
+            forSupplementaryViewOfKind:UICollectionElementKindSectionHeader
+                   withReuseIdentifier:@"SSUpdatesHeader"];
+        SSInstallUpdateObservers(myApps);
+        __weak UIViewController* weakMyApps = myApps;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (weakMyApps) {
+                SSRefreshUpdateInfos(weakMyApps, NO);
+            }
+        });
+    } @catch (NSException* exception) {
     }
 }
 
@@ -848,8 +1725,8 @@ void installSideStoreHooks(void) {
         method_setImplementation(viewDidLoadMethod, (IMP)SideStoreMyAppsViewController_hook_viewDidload);
         class_addMethod(PrivClass(MyAppsViewController), @selector(escapeButtonTapped:), (IMP)SideStoreMyAppsViewController_hook_escapeButtonTapped, "v@:@");
 
-        // Apps tab: update marker below the name/version line
-        // plus an inline 更新 capsule (see SSInstallAppsTabUpdateHooks).
+        // Apps tab: Classic-style update cards at the top
+        // (see SSInstallAppsTabUpdateHooks).
         SSInstallAppsTabUpdateHooks();
         
         // name both builds in the settings page's own
