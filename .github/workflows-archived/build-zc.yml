@@ -18,7 +18,7 @@ permissions:
 jobs:
   build:
     name: Build IPA (Xcode)
-    runs-on: xcode-27
+    runs-on: macos-26
     outputs:
       version: ${{ steps.meta.outputs.version }}
       build: ${{ steps.meta.outputs.build }}
@@ -96,6 +96,61 @@ jobs:
           mkdir -p Payload
           cp -R "$APP_SRC" Payload/LiveContainer.app
           ls Payload/LiveContainer.app
+
+
+      - name: Normalize bundle like the Linux build
+        run: |
+          APP=Payload/LiveContainer.app
+          SRC=$(python3 - <<'PY'
+          import json, os
+          for root, dirs, files in os.walk('.'):
+              if root.endswith('AppIcon.appiconset') and 'Contents.json' in files:
+                  data = json.load(open(os.path.join(root, 'Contents.json')))
+                  for im in data['images']:
+                      if im.get('filename') and not im.get('appearances') and im.get('idiom') in ('universal', 'ios-marketing'):
+                          print(os.path.join(root, im['filename'])); raise SystemExit
+          PY
+          )
+          echo "icon source: $SRC"
+          for spec in "AppIcon60x60@2x.png 120" "AppIcon60x60@3x.png 180" "AppIcon76x76@2x~ipad.png 152" "AppIcon83.5x83.5@2x~ipad.png 167" "AppIcon.png 1024"; do
+            set -- $spec; sips -z $2 $2 "$SRC" --out "$APP/$1" >/dev/null
+          done
+          python3 - <<'PY'
+          import plistlib, os
+          app = 'Payload/LiveContainer.app'
+          pp = f'{app}/Info.plist'
+          with open(pp, 'rb') as f: info = plistlib.load(f)
+          info.pop('CFBundleIconName', None)
+          for key, files in (('CFBundleIcons', ['AppIcon60x60']),
+                             ('CFBundleIcons~ipad', ['AppIcon60x60', 'AppIcon76x76', 'AppIcon83.5x83.5'])):
+              entry = info.setdefault(key, {})
+              primary = entry.setdefault('CFBundlePrimaryIcon', {})
+              primary['CFBundleIconFiles'] = files
+              primary['CFBundleIconName'] = 'AppIcon'
+          info['CFBundleIconFile'] = 'AppIcon'
+          with open(pp, 'wb') as f: plistlib.dump(info, f, fmt=plistlib.FMT_BINARY)
+          def load(p):
+              with open(p, 'rb') as f: return plistlib.load(f)
+          en_s = load(f'{app}/en.lproj/Localizable.strings')
+          en_d_path = f'{app}/en.lproj/Localizable.stringsdict'
+          en_d = load(en_d_path) if os.path.exists(en_d_path) else {}
+          for entry in sorted(os.listdir(app)):
+              if not entry.endswith('.lproj') or entry == 'en.lproj': continue
+              sp = f'{app}/{entry}/Localizable.strings'
+              if not os.path.exists(sp): continue
+              table = load(sp); added = 0
+              for k, v in en_s.items():
+                  if k not in table: table[k] = v; added += 1
+              with open(sp, 'wb') as f: plistlib.dump(table, f, fmt=plistlib.FMT_BINARY)
+              dp = f'{app}/{entry}/Localizable.stringsdict'
+              dtable = load(dp) if os.path.exists(dp) else {}
+              dadded = 0
+              for k, v in en_d.items():
+                  if k not in dtable and k not in table: dtable[k] = v; dadded += 1
+              if dadded or os.path.exists(dp):
+                  with open(dp, 'wb') as f: plistlib.dump(dtable, f, fmt=plistlib.FMT_BINARY)
+              print(entry, 'strings+', added, 'dict+', dadded)
+          PY
 
       - name: Ad-hoc sign (same signer as the Linux build)
         env:
