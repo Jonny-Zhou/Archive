@@ -292,8 +292,10 @@ void SideStoreSettingsViewController_hook_copyVersionLabelTapped(id self, SEL cm
 ///    performAppAction: — the exact action the detail page's
 ///    update button fires, ending in AppManager.update — so
 ///    the download/sign/install pipeline, row progress, and
-///    failure states are SideStore's own. The capsule mirrors
-///    the row's percent while the job runs.
+///    failure states are SideStore's own. The capsule hides
+///    as soon as the update starts (the expiry capsule
+///    already shows the row's percent); it only comes back
+///    if the job ends with the update still available.
 ///
 /// Every lookup is guarded and fails soft: if a future
 /// SideStore binary renames a class or outlet, the patch
@@ -444,7 +446,10 @@ static BOOL SSRowProgressActive(UIView* banner)
 static const void* kSSUpdateCapsuleKey = &kSSUpdateCapsuleKey;
 static const void* kSSMarkerMovedKey = &kSSMarkerMovedKey;
 static const void* kSSMarkerTrailingKey = &kSSMarkerTrailingKey;
-static const void* kSSMirroringKey = &kSSMirroringKey;
+static const void* kSSLayoutGuardKey = &kSSLayoutGuardKey;
+
+/// Defined with SSUpdateSession below.
+static BOOL SSUpdateSessionActiveForCell(UICollectionViewCell* cell);
 
 static UIButton* SSUpdateCapsule(UICollectionViewCell* cell, BOOL create)
 {
@@ -496,34 +501,6 @@ static UIButton* SSUpdateCapsule(UICollectionViewCell* cell, BOOL create)
     return capsule;
 }
 
-static void SSMirrorCapsuleProgress(UICollectionViewCell* cell)
-{
-    UIButton* capsule = SSUpdateCapsule(cell, NO);
-    if (!capsule || capsule.hidden) {
-        return;
-    }
-    if (objc_getAssociatedObject(cell, kSSMirroringKey)) {
-        return;
-    }
-    objc_setAssociatedObject(cell, kSSMirroringKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    UIView* banner = SSCellBannerView(cell);
-    UIButton* expiryButton = SSBannerButton(banner);
-    NSString* expiryTitle = [expiryButton titleForState:UIControlStateNormal];
-    if (SSIsPercentTitle(expiryTitle)) {
-        [capsule setTitle:expiryTitle forState:UIControlStateNormal];
-        capsule.enabled = NO;
-        capsule.alpha = 0.9;
-    } else if (SSRowProgressActive(banner)) {
-        capsule.enabled = NO;
-        capsule.alpha = 0.9;
-    } else {
-        [capsule setTitle:@"更新" forState:UIControlStateNormal];
-        capsule.enabled = YES;
-        capsule.alpha = 1.0;
-    }
-    objc_setAssociatedObject(cell, kSSMirroringKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-}
-
 static void SSUpdateMarkerTrailing(UICollectionViewCell* cell, UIStackView* marker, UIView* targetView)
 {
     NSLayoutConstraint* trailing = objc_getAssociatedObject(cell, kSSMarkerTrailingKey);
@@ -543,13 +520,32 @@ static void SSLayoutInstalledAppCell(UICollectionViewCell* cell)
     if (!banner) {
         return;
     }
+    // Changing capsule visibility relayouts the stack, which
+    // re-enters here through the layout hooks; the guard
+    // keeps one pass from recursing into itself.
+    if (objc_getAssociatedObject(cell, kSSLayoutGuardKey)) {
+        return;
+    }
+    objc_setAssociatedObject(cell, kSSLayoutGuardKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+
     UIStackView* marker = SSFindUpdateMarker(cell, 0);
     BOOL hasUpdate = SSMarkerShowsUpdate(marker);
 
+    // The capsule is purely an update button: it shows only
+    // while an update is available and no job is running on
+    // the row. Once an update starts it disappears (the
+    // expiry capsule already carries the progress percent),
+    // and it returns only if the job ends with the update
+    // still available.
     UIButton* capsule = SSUpdateCapsule(cell, hasUpdate);
+    BOOL showCapsule = hasUpdate && !SSRowProgressActive(banner) &&
+                       !SSUpdateSessionActiveForCell(cell);
     if (capsule) {
-        capsule.hidden = !hasUpdate;
-        if (hasUpdate) {
+        capsule.hidden = !showCapsule;
+        if (showCapsule) {
+            [capsule setTitle:@"更新" forState:UIControlStateNormal];
+            capsule.enabled = YES;
+            capsule.alpha = 1.0;
             capsule.tintColor = cell.tintColor;
         }
     }
@@ -575,14 +571,14 @@ static void SSLayoutInstalledAppCell(UICollectionViewCell* cell)
             objc_setAssociatedObject(cell, kSSMarkerMovedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
         if (objc_getAssociatedObject(cell, kSSMarkerMovedKey)) {
-            UIView* target = (hasUpdate && capsule) ? (UIView*)capsule : (UIView*)SSBannerButton(banner);
+            UIView* target = (showCapsule && capsule) ? (UIView*)capsule : (UIView*)SSBannerButton(banner);
             if (target) {
                 SSUpdateMarkerTrailing(cell, marker, target);
             }
         }
     }
 
-    SSMirrorCapsuleProgress(cell);
+    objc_setAssociatedObject(cell, kSSLayoutGuardKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 @interface SSUpdateSession : NSObject
@@ -601,6 +597,16 @@ static NSMutableArray<SSUpdateSession*>* SSActiveUpdateSessions(void)
         sessions = [NSMutableArray array];
     });
     return sessions;
+}
+
+static BOOL SSUpdateSessionActiveForCell(UICollectionViewCell* cell)
+{
+    for (SSUpdateSession* session in SSActiveUpdateSessions()) {
+        if (session.cell == cell) {
+            return YES;
+        }
+    }
+    return NO;
 }
 
 @implementation SSUpdateSession
@@ -728,13 +734,17 @@ static void SSStartUpdate(UICollectionViewCell* cell)
                                                       repeats:YES];
 
     UIButton* capsule = SSUpdateCapsule(cell, NO);
-    capsule.enabled = NO;
+    // Hide the capsule the moment the update starts; the
+    // expiry capsule already carries the row progress. It
+    // reappears only if the job ends with the update still
+    // available (session finish re-runs the cell layout).
+    capsule.hidden = YES;
     UIButton* sender = SSBannerButton(banner) ?: capsule;
     IMP performImp = [appViewController methodForSelector:performAction];
     if (performImp) {
         ((void (*)(id, SEL, id))performImp)(appViewController, performAction, sender);
     }
-    SSMirrorCapsuleProgress(cell);
+    SSLayoutInstalledAppCell(cell);
 }
 
 void SSUpdateCapsuleTapped(id self, SEL cmd, id sender)
@@ -780,7 +790,7 @@ void SSAppBannerView_hook_layoutSubviews(id self, SEL cmd)
         UIView* view = (UIView*)self;
         while (view) {
             if (cellClass && [view isKindOfClass:cellClass]) {
-                SSMirrorCapsuleProgress((UICollectionViewCell*)view);
+                SSLayoutInstalledAppCell((UICollectionViewCell*)view);
                 break;
             }
             view = view.superview;
