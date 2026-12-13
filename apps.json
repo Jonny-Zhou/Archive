@@ -19,7 +19,7 @@
       "category": "utilities",
       "version": "2.0.6.18",
       "versionDate": "2026-12-13T22:39:52Z",
-      "versionDescription": "移除双击主页键切换器，修复应用打开拉伸动画，模块列表隐藏标记文件",
+      "versionDescription": "修复双击主页键闪退，恢复窗口按钮与原生打开",
       "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
       "size": 11164294,
       "versions": [
@@ -27,7 +27,7 @@
           "version": "2.0.6.18",
           "buildVersion": "18",
           "date": "2026-12-13T22:39:52Z",
-          "localizedDescription": "移除双击主页键切换器，修复应用打开拉伸动画，模块列表隐藏标记文件",
+          "localizedDescription": "修复双击主页键闪退，恢复窗口按钮与原生打开",
           "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
           "size": 11164294,
           "minOSVersion": "17.0"
