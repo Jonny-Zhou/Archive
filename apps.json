@@ -18,7 +18,7 @@
       "screenshotURLs": [],
       "category": "utilities",
       "version": "2.0.6",
-      "versionDate": "2026-12-13T19:38:30Z",
+      "versionDate": "2026-12-13T20:02:16Z",
       "versionDescription": "紧急修复 2.0.5 打开应用闪退：TweakLoader 副本改用哈希标记判断过期，不再把已签名的副本覆盖回包内未签名原件，启动前签名无效会自动重签，客体应用恢复正常打开与插件注入；修复主屏编辑按钮长按无法从文件安装 IPA（点按出菜单、长按直达文件选择）。",
       "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
       "size": 11260667,
@@ -26,7 +26,7 @@
         {
           "version": "2.0.6",
           "buildVersion": "13",
-          "date": "2026-12-13T19:38:30Z",
+          "date": "2026-12-13T20:02:16Z",
           "localizedDescription": "紧急修复 2.0.5 打开应用闪退：TweakLoader 副本改用哈希标记判断过期，不再把已签名的副本覆盖回包内未签名原件，启动前签名无效会自动重签，客体应用恢复正常打开与插件注入；修复主屏编辑按钮长按无法从文件安装 IPA（点按出菜单、长按直达文件选择）。",
           "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
           "size": 11260667,
