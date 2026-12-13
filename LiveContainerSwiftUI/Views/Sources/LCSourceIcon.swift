@@ -85,11 +85,33 @@ final class SourceIconCache: ObservableObject {
                 // network hiccup must not cost an icon its
                 // hour in the failure list below — only five
                 // straight failures earn that.
+                //
+                // Plain-http icon URLs (a third of the
+                // 聚合自签源 feed) fail on device far more
+                // often than their https twins — the
+                // cleartext hop through the carrier/proxy
+                // path is the fragile part, and every
+                // major icon host serves the same file
+                // over https. Try the https upgrade
+                // first, fall back to the original http
+                // URL (Jonny 2026-12-13).
+                var candidates = [url]
+                if url.scheme?.lowercased() == "http",
+                   var comps = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+                    comps.scheme = "https"
+                    if let upgraded = comps.url {
+                        candidates.insert(upgraded, at: 0)
+                    }
+                }
                 for attempt in 0..<5 {
                     if attempt > 0 {
                         try? await Task.sleep(nanoseconds: UInt64(attempt) * 1_000_000_000)
                     }
-                    guard let (data, response) = try? await URLSession.shared.data(from: url) else {
+                    // Early attempts go to the https
+                    // upgrade; the last two fall back to
+                    // the original URL.
+                    let fetchURL = candidates[min(attempt / 3, candidates.count - 1)]
+                    guard let (data, response) = try? await URLSession.shared.data(from: fetchURL) else {
                         continue
                     }
                     if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {

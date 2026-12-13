@@ -217,6 +217,14 @@ struct AltStoreSource: Identifiable, Hashable, Sendable {
             }
         }
         result = result.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Cutting a marketing tail can leave its
+        // separator behind ("91Sign官方源-解锁…" →
+        // "91Sign官方源-"); drop trailing separators
+        // so the capsule never ends on a dash.
+        while let last = result.last, "-—·｜|:：、".contains(last) {
+            result.removeLast()
+            result = result.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
         if result.isEmpty {
             return lcDisplayName
         }
