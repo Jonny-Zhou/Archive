@@ -218,7 +218,7 @@ struct HomeWidgetResize: Equatable {
             offset = CGPoint(x: 0, y: half)
         } else {
             let angle = atan(dy / dx)
-            offset = CGPoint(x: half * cos(angle), y: half * sin(angle))
+            offset = CGPoint(x: half * CGFloat(cos(Double(angle))), y: half * CGFloat(sin(Double(angle))))
         }
         return [
             CGPoint(x: start.x + offset.x, y: start.y - offset.y),

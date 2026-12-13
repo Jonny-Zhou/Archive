@@ -217,7 +217,7 @@ struct HomeMetrics: Equatable {
             dockPitch = min(
                 HomeDesign.columnPitch * scale,
                 (dockFrame.height - 24 * scale) / 4,
-                (dockFrame.midY - iconSize / 2 - top) / 1.5
+                (dockFrame.midY - iconSize / 2 - top) / CGFloat(1.5)
             )
         } else if isDockFlush {
             // An iPhone with a Home button: iOS's layout for its screen, with

@@ -1207,7 +1207,7 @@ public struct MultitaskDockSwiftView: View {
             .frame(width: panelWidth, height: MultitaskDockManager.Constants.tuckedTabHeight, alignment: isOnRightEdge ? .leading : .trailing)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Show Dock")
-            .accessibilityAddTraits(.isButton)
+            .accessibilityAddTraits(AccessibilityTraits.isButton)
             .accessibilityAction {
                 dockManager.showDockFromHidden()
             }
@@ -1614,7 +1614,7 @@ struct MultitaskSwitcherView: View {
                                     isDimmedBySelection: selectedUUID != nil && selectedUUID != app.appUUID,
                                     onSelect: { select(app) }
                                 )
-                                .zIndex(10 - abs(centerDistance))
+                                .zIndex(10 - Double(abs(centerDistance)))
                             }
                             .frame(width: step, height: cardHeight + 60)
                             .scrollTargetLayout()
