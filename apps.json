@@ -17,12 +17,21 @@
       "tintColor": "#CE55A2",
       "screenshotURLs": [],
       "category": "utilities",
-      "version": "2.0.1",
-      "versionDate": "2026-12-13T13:28:02Z",
-      "versionDescription": "完善简体中文汉化：补齐全部界面文案的简体中文翻译。版本号与官方 2.0 线同步（对应官方 2.0）。",
+      "version": "2.0.2",
+      "versionDate": "2026-12-13T13:50:04Z",
+      "versionDescription": "深色模式图标跟随系统：浅色为默认玫红图标，深色自动切换为黑色图标（另带染色图标变体）。",
       "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
-      "size": 8169224,
+      "size": 8349574,
       "versions": [
+        {
+          "version": "2.0.2",
+          "buildVersion": "9",
+          "date": "2026-12-13T13:50:04Z",
+          "localizedDescription": "深色模式图标跟随系统：浅色为默认玫红图标，深色自动切换为黑色图标（另带染色图标变体）。",
+          "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
+          "size": 8349574,
+          "minOSVersion": "17.0"
+        },
         {
           "version": "2.0.1",
           "buildVersion": "8",
