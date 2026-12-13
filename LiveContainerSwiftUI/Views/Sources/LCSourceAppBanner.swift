@@ -296,22 +296,47 @@ struct LCSourceAppBanner: View {
         let installWidth: CGFloat
         let iconTopOffset: CGFloat
         let textColumnWidth: CGFloat
+        /// Extra inset pulling the install pill
+        /// off the card's right edge (Jonny
+        /// 2026-12-13, #66 follow-up: the pill
+        /// sat too far into the corner).
+        let installTrailingInset: CGFloat
+        /// How wide the version line under the
+        /// icon may draw. It stays centred on
+        /// the icon's centre line but may reach
+        /// past the icon column — right up to
+        /// the install pill's left edge (minus
+        /// a gap), left to near the card edge —
+        /// so an arrow version (旧→新) shows
+        /// whole instead of truncating inside
+        /// the column (Jonny 2026-12-13, #66
+        /// follow-up: "3.1.3→3…" hid the new
+        /// version). The version line's row is
+        /// empty space on the right below the
+        /// source capsule, so the wider line
+        /// never collides with other content.
+        let versionWidth: CGFloat
 
         init(cardWidth: CGFloat) {
             if cardWidth >= 194 {
                 hPadding = 14; iconSize = 56; columnWidth = 68
                 columnSpacing = 10; installWidth = 72
-                iconTopOffset = 12
+                iconTopOffset = 12; installTrailingInset = 7
             } else if cardWidth >= 150 {
                 hPadding = 10; iconSize = 48; columnWidth = 56
                 columnSpacing = 8; installWidth = 62
-                iconTopOffset = 16
+                iconTopOffset = 16; installTrailingInset = 6
             } else {
                 hPadding = 8; iconSize = 40; columnWidth = 48
                 columnSpacing = 6; installWidth = 54
-                iconTopOffset = 20
+                iconTopOffset = 20; installTrailingInset = 5
             }
             textColumnWidth = max(cardWidth - 2 * hPadding - columnWidth - columnSpacing, installWidth)
+            let iconCentre = hPadding + columnWidth / 2
+            let pillLeft = cardWidth - hPadding - installTrailingInset - installWidth
+            let rightHalf = pillLeft - iconCentre - 6
+            let leftHalf = iconCentre - 4
+            versionWidth = max(columnWidth, 2 * min(leftHalf, rightHalf))
         }
 
         var iconCorner: CGFloat { iconSize * 0.3 }
@@ -324,24 +349,39 @@ struct LCSourceAppBanner: View {
                 // Fixed-width column: the icon and
                 // the version under it share one
                 // centre line on every card. The
-                // version sits in exactly the
-                // column's width, so a long arrow
-                // version truncates inside the
-                // column instead of spilling over
-                // the text column.
+                // version line is an overlay on the
+                // column's reserved bottom row, so
+                // it may draw wider than the column
+                // (metrics.versionWidth) without
+                // pushing the text column: an arrow
+                // version (旧→新) shows whole,
+                // reaching right toward the install
+                // pill over the empty space below
+                // the source capsule. Arrow versions
+                // set one size smaller and may
+                // shrink a little further rather
+                // than truncate — the new version
+                // must stay readable (Jonny
+                // 2026-12-13, #66 follow-up).
                 VStack(spacing: 6) {
                     SourceIconView(url: app.iconURL)
                         .frame(width: metrics.iconSize, height: metrics.iconSize)
                         .clipShape(RoundedRectangle(cornerRadius: metrics.iconCorner, style: .continuous))
-                    if let version = versionUnderIconText {
-                        Text(version)
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(Color.primary.opacity(0.85))
-                            .lineLimit(1)
-                            .frame(width: metrics.columnWidth, alignment: .center)
-                    }
+                    Color.clear.frame(height: 13)
                 }
                 .frame(width: metrics.columnWidth)
+                .overlay(alignment: .bottom) {
+                    if let version = versionUnderIconText {
+                        let isArrow = version.contains("→")
+                        Text(version)
+                            .font(.system(size: isArrow ? 10 : 11, weight: .semibold))
+                            .foregroundStyle(Color.primary.opacity(0.85))
+                            .lineLimit(1)
+                            .minimumScaleFactor(isArrow ? 0.75 : 1)
+                            .frame(width: metrics.versionWidth, alignment: .center)
+                            .frame(height: 13)
+                    }
+                }
                 // The icon column rests a little
                 // below centre instead of hugging
                 // the top edge (Jonny 2026-12-13,
@@ -360,15 +400,17 @@ struct LCSourceAppBanner: View {
                         .padding(.top, 3)
                     Spacer(minLength: 6)
                     // The install capsule sits in
-                    // the bottom-right, lifted a
-                    // little off the bottom edge
-                    // so it ends near the icon
-                    // column's baseline instead of
-                    // glued to the corner (Jonny
-                    // 2026-12-13, #65 follow-up).
+                    // the bottom-right but pulled
+                    // up and left off the corner so
+                    // it breathes against both
+                    // edges and ends level with the
+                    // icon column's baseline (Jonny
+                    // 2026-12-13, #66 follow-up: it
+                    // sat too far out).
                     LCSourceInstallButton(app: app, buttonState: buttonState, tint: primaryColor, compact: true, compactWidth: metrics.installWidth, action: action)
                         .frame(maxWidth: .infinity, alignment: .trailing)
-                        .padding(.bottom, 3)
+                        .padding(.trailing, metrics.installTrailingInset)
+                        .padding(.bottom, 10)
                 }
                 Spacer(minLength: 0)
             }
