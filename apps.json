@@ -17,12 +17,21 @@
       "tintColor": "#CE55A2",
       "screenshotURLs": [],
       "category": "utilities",
-      "version": "2.0.6.17",
-      "versionDate": "2026-12-13T22:10:47Z",
-      "versionDescription": "修复切换器打开闪退，模块列表隐藏标记文件",
+      "version": "2.0.6.18",
+      "versionDate": "2026-12-13T22:39:52Z",
+      "versionDescription": "移除双击主页键切换器，修复应用打开拉伸动画，模块列表隐藏标记文件",
       "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
-      "size": 11262572,
+      "size": 11164294,
       "versions": [
+        {
+          "version": "2.0.6.18",
+          "buildVersion": "18",
+          "date": "2026-12-13T22:39:52Z",
+          "localizedDescription": "移除双击主页键切换器，修复应用打开拉伸动画，模块列表隐藏标记文件",
+          "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
+          "size": 11164294,
+          "minOSVersion": "17.0"
+        },
         {
           "version": "2.0.6.17",
           "buildVersion": "17",
