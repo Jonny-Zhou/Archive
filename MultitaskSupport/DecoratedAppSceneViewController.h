@@ -21,15 +21,6 @@ API_AVAILABLE(ios(16.0))
 /// away Picture in Picture, with a tab at the edge that brings it back.
 @property(nonatomic, readonly) BOOL isStashed;
 - (instancetype)initWindowName:(NSString*)windowName bundleId:(NSString*)bundleId dataUUID:(NSString*)dataUUID rootVC:(UIViewController*)rootVC;
-/// As above, opening with a zoom from `sourceRect` (the tapped icon's
-/// frame in the main window), as iOS zooms an app open. CGRectNull opens
-/// without the zoom.
-- (instancetype)initWindowName:(NSString*)windowName bundleId:(NSString*)bundleId dataUUID:(NSString*)dataUUID rootVC:(UIViewController*)rootVC sourceRect:(CGRect)sourceRect;
-/// Zooms the window in from `rect` (a tapped icon's frame in the main
-/// window), as iOS zooms an app open: a picture of the window, or its
-/// icon while it has none, grows from the rect into the window's frame
-/// and gives way to the app as its first frame arrives.
-- (void)playOpenZoomFromRect:(CGRect)rect snapshot:(UIView *)snapshot;
 /// Closes the window, ending its app, as its red dot does.
 - (void)closeWindow;
 - (void)minimizeWindow;

@@ -54,23 +54,12 @@ extension HomeScreenModel {
         if app.appInfo.isJITNeeded || app.appInfo.is32bit {
             HomeLayoutStorage.saveReturnPage(returnPage)
         }
-        // A multitask window zooms in from the icon itself, so the Home
-        // Screen's zoom stands down for it; the page is still saved and
-        // the opening noted as the window comes in.
-        let willMultitask = app.appInfo.defaultClassicMode == 0
-            && (app.shouldLaunchInMultitaskMode || MultitaskManager.isMultitasking())
         Task {
-            let didOpen = await coordinator.open(app, sourceRect: willMultitask ? frame : .null) {
+            let didOpen = await coordinator.open(app) {
                 HomeLayoutStorage.saveReturnPage(returnPage)
-                if willMultitask {
-                    if let opened {
-                        self.noteOpened(opened)
-                    }
-                } else {
-                    await self.playLaunchZoom(HomeLaunchZoom(item: zoomItem, app: app, iconFrame: frame))
-                    if let opened {
-                        self.noteOpened(opened)
-                    }
+                await self.playLaunchZoom(HomeLaunchZoom(item: zoomItem, app: app, iconFrame: frame))
+                if let opened {
+                    self.noteOpened(opened)
                 }
             }
             if didOpen, let opened {
