@@ -115,6 +115,15 @@ class AppInfoProvider {
 
     /// The app switcher over the screen, while it's up.
     private var switcherViewController: ZCSwitcherViewController?
+    /// The switcher's own window, while it's up. The switcher is its
+    /// root view controller: parenting it to the main window's root
+    /// view controller while putting its view straight on the main
+    /// window breaks UIKit's containment rules — the view hierarchy
+    /// and the view controller hierarchy disagree — and throws.
+    private var switcherWindow: UIWindow?
+    /// The window that was key before the switcher took over, given
+    /// key back when the switcher goes down.
+    private var switcherPreviousKeyWindow: UIWindow?
 
     /// The view the virtual windows live in, on the main window. Reading it
     /// first puts it there when it isn't yet, since the main window may not
@@ -524,13 +533,23 @@ class AppInfoProvider {
             self?.dismissAppSwitcher()
         }
         switcherViewController = switcher
-        if let rootViewController = keyWindow.rootViewController {
-            rootViewController.addChild(switcher)
+        // A fresh switcher has no parent and no window; tear down any
+        // stale switcher window first so it can never be parented twice.
+        if let staleWindow = switcherWindow {
+            staleWindow.isHidden = true
+            staleWindow.rootViewController = nil
+            switcherWindow = nil
         }
-        switcher.view.frame = keyWindow.bounds
-        switcher.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        keyWindow.addSubview(switcher.view)
-        switcher.didMove(toParent: keyWindow.rootViewController)
+        guard let windowScene = keyWindow.windowScene else {
+            switcherViewController = nil
+            return
+        }
+        let window = UIWindow(windowScene: windowScene)
+        window.windowLevel = .normal + 1
+        window.rootViewController = switcher
+        switcherWindow = window
+        switcherPreviousKeyWindow = keyWindow
+        window.makeKeyAndVisible()
         switcher.beginEntryAnimation()
     }
 
@@ -657,9 +676,13 @@ class AppInfoProvider {
         }
         switcherViewController = nil
         switcher.prepareForDismissal()
-        switcher.willMove(toParent: nil)
-        switcher.view.removeFromSuperview()
-        switcher.removeFromParent()
+        if let window = switcherWindow {
+            window.isHidden = true
+            window.rootViewController = nil
+            switcherWindow = nil
+        }
+        switcherPreviousKeyWindow?.makeKey()
+        switcherPreviousKeyWindow = nil
         if let uuid {
             _ = bringMultitaskViewToFront(uuid: uuid)
         }

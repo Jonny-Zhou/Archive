@@ -212,6 +212,13 @@ struct LCTweakFolderView : View {
         do {
             let files = try fm.contentsOfDirectory(atPath: baseUrl.path)
             for fileName in files {
+                // Marker files the container keeps for itself (dotfiles
+                // like .TweakLoader.sourcehash) are not modules: never
+                // list them, or their toggle would rename them out from
+                // under the code that reads them.
+                if fileName.hasPrefix(".") {
+                    continue
+                }
                 let fileUrl = baseUrl.appendingPathComponent(fileName)
                 var isFolder : ObjCBool = false
                 fm.fileExists(atPath: fileUrl.path, isDirectory: &isFolder)
@@ -219,6 +226,11 @@ struct LCTweakFolderView : View {
                 let baseName = isEnabled ? fileName : String(fileName.dropLast(LCTweakItem.disabledSuffix.count))
                 let isFramework = isFolder.boolValue && baseName.hasSuffix(".framework")
                 let isTweak = !isFolder.boolValue && baseName.hasSuffix(".dylib")
+                // Only modules and folders belong in this list; stray
+                // files stay out of the way.
+                if !isFolder.boolValue && !isTweak {
+                    continue
+                }
                 tmpTweakItems.append(LCTweakItem(fileUrl: fileUrl, isFolder: isFolder.boolValue, isFramework: isFramework, isTweak: isTweak, isEnabled: isEnabled))
             }
             tweakItems = tmpTweakItems
