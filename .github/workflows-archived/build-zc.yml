@@ -1,0 +1,224 @@
+name: Build zContainer
+
+# Builds zContainer on a macOS runner and publishes the IPA + AltStore source
+# to the zc-release branch. The Linux build (Scripts/zc/build.sh) stays as a
+# fallback; this workflow mirrors its output: unsigned Xcode archive, then
+# the same ad-hoc signing and bundle checks (Scripts/zc/codesign.py,
+# check.py, verify_sig.py) so the shipped IPA matches the local build's
+# semantics. Binaries record SDK 26.2 (ZC_RECORDED_SDK), like the official
+# build, so Xcode 26.2 is selected when the runner image has it.
+
+on:
+  push:
+    branches: [zcontainer]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-zc-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build IPA (Xcode)
+    runs-on: xcode-27
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      build: ${{ steps.meta.outputs.build }}
+      description: ${{ steps.meta.outputs.description }}
+    steps:
+      - name: Select Xcode 26.2
+        id: xcode
+        run: |
+          ls -d /Applications/Xcode*.app 2>/dev/null || true
+          picked=""
+          for v in 26.2 26.3 26.4 26.1 26.0; do
+            if [ -d "/Applications/Xcode_$v.app" ]; then picked="/Applications/Xcode_$v.app"; break; fi
+          done
+          if [ -n "$picked" ]; then
+            sudo xcode-select -s "$picked"
+          else
+            echo "::warning::No Xcode 26.x on this runner; using the default Xcode. Binaries will record a newer SDK than 26.2."
+          fi
+          xcodebuild -version
+          SDK_VER=$(xcrun --sdk iphoneos --show-sdk-version)
+          echo "iPhoneOS SDK: $SDK_VER"
+          echo "sdk=$SDK_VER" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Cache DerivedData
+        uses: actions/cache@v4
+        with:
+          path: DerivedData
+          key: zc-deriveddata-${{ steps.xcode.outputs.sdk }}-${{ hashFiles('LiveContainer.xcodeproj/project.pbxproj', 'xcconfigs/*.xcconfig') }}
+          restore-keys: |
+            zc-deriveddata-${{ steps.xcode.outputs.sdk }}-
+
+      - name: Archive (unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild archive \
+            -project LiveContainer.xcodeproj \
+            -scheme LiveContainer \
+            -configuration Release \
+            -sdk iphoneos \
+            -arch arm64 \
+            -archivePath archive \
+            -derivedDataPath DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            IPHONEOS_DEPLOYMENT_TARGET=17.0 \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            2>&1 | tee xcodebuild.log | tail -n 60
+
+      - name: Stage app
+        run: |
+          APP_SRC=$(find archive.xcarchive/Products/Applications -maxdepth 1 -name "*.app" | head -1)
+          echo "Built app: $APP_SRC"
+          mkdir -p Payload
+          cp -R "$APP_SRC" Payload/LiveContainer.app
+          ls Payload/LiveContainer.app
+
+      - name: Ad-hoc sign (same signer as the Linux build)
+        env:
+          ZC_REPO: ${{ github.workspace }}
+          ZC_BUNDLE_ID: app.reiko.zcontainer
+        run: python3 Scripts/zc/codesign.py Payload/LiveContainer.app
+
+      - name: Verify bundle
+        env:
+          ZC_REPO: ${{ github.workspace }}
+          ZC_BUNDLE_ID: app.reiko.zcontainer
+          ZC_EXTENSIONS: "1"
+          ZC_URL_SCHEME: zcontainer
+          ZC_MIN_IOS: "17.0"
+          ZC_RECORDED_SDK: ${{ steps.xcode.outputs.sdk }}
+          ZC_ADHOC_SIGN: "1"
+        run: |
+          python3 Scripts/zc/check.py Payload/LiveContainer.app
+          python3 Scripts/zc/verify_sig.py --unsigned-ok Payload/LiveContainer.app
+
+      - name: Verify version, extensions, strings, dark icon
+        id: meta
+        run: |
+          APP=Payload/LiveContainer.app
+          PLIST="$APP/Info.plist"
+          VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$PLIST")
+          BUILD=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$PLIST")
+          BID=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$PLIST")
+          echo "version=$VERSION build=$BUILD bundle=$BID"
+          [ "$BID" = "app.reiko.zcontainer" ] || { echo "::error::Unexpected bundle ID $BID"; exit 1; }
+          for ext in LaunchAppExtension LiveProcess ShareExtension; do
+            [ -d "$APP/PlugIns/$ext.appex" ] || { echo "::error::Missing $ext.appex"; exit 1; }
+          done
+          STRINGS="$APP/zh-Hans.lproj/Localizable.strings"
+          [ -f "$STRINGS" ] || { echo "::error::Missing zh-Hans strings"; exit 1; }
+          plutil -p "$STRINGS" | grep -q "快捷栏透明度" || { echo "::error::zh-Hans strings missing 快捷栏透明度"; exit 1; }
+          xcrun assetutil --info "$APP/Assets.car" > /tmp/assets-info.txt
+          grep -qi "dark" /tmp/assets-info.txt || { echo "::error::Assets.car has no dark icon rendition"; exit 1; }
+          grep -qi "tinted" /tmp/assets-info.txt || { echo "::error::Assets.car has no tinted icon rendition"; exit 1; }
+          echo "Dark + tinted icon renditions present"
+          DESC=$(git log -1 --format=%B | sed -e 's/[[:space:]]*$//')
+          {
+            echo "version=$VERSION"
+            echo "build=$BUILD"
+            echo "description<<EOF_DESC"
+            echo "$DESC"
+            echo "EOF_DESC"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Package IPA
+        run: |
+          zip -qrX -y zContainer.ipa Payload
+          ls -lh zContainer.ipa
+          shasum -a 256 zContainer.ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: zContainer.ipa
+          path: zContainer.ipa
+
+  publish:
+    name: Publish to zc-release
+    runs-on: ubuntu-latest
+    needs: build
+    permissions:
+      contents: write
+    concurrency:
+      group: zc-publish
+      cancel-in-progress: false
+    steps:
+      - name: Download IPA
+        uses: actions/download-artifact@v4
+        with:
+          name: zContainer.ipa
+
+      - name: Checkout zc-release
+        uses: actions/checkout@v4
+        with:
+          ref: zc-release
+          path: release
+
+      - name: Update source and IPA
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          BUILD: ${{ needs.build.outputs.build }}
+          DESCRIPTION: ${{ needs.build.outputs.description }}
+        run: |
+          cp zContainer.ipa release/zContainer.ipa
+          python3 - <<'PY'
+          import json, os, datetime
+          version = os.environ["VERSION"]
+          build = os.environ["BUILD"]
+          desc = os.environ["DESCRIPTION"].strip()
+          size = os.path.getsize("release/zContainer.ipa")
+          now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+          url = "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa"
+          with open("release/apps.json", encoding="utf-8") as f:
+              src = json.load(f)
+          app = src["apps"][0]
+          entry = {
+              "version": version,
+              "buildVersion": build,
+              "date": now,
+              "localizedDescription": desc,
+              "downloadURL": url,
+              "size": size,
+              "minOSVersion": "17.0",
+          }
+          versions = app.get("versions", [])
+          if versions and versions[0].get("version") == version and versions[0].get("buildVersion") == build:
+              versions[0] = entry
+          else:
+              versions.insert(0, entry)
+          app["versions"] = versions
+          app["version"] = version
+          app["versionDate"] = now
+          app["versionDescription"] = desc
+          app["downloadURL"] = url
+          app["size"] = size
+          with open("release/apps.json", "w", encoding="utf-8") as f:
+              json.dump(src, f, ensure_ascii=False, indent=2)
+              f.write("\n")
+          print(f"apps.json updated: {version} ({build}), size {size}, date {now}")
+          PY
+
+      - name: Commit and push
+        working-directory: release
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          BUILD: ${{ needs.build.outputs.build }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add zContainer.ipa apps.json
+          git commit -m "ZC $VERSION（build $BUILD）自动发布：GitHub Actions 构建"
+          git push origin zc-release
