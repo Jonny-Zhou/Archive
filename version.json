@@ -1,7 +1,7 @@
 {
-  "version": "3.2.1",
-  "sha256": "3e56e4a93e1a68c4d843f551660fde2fd67b8b1a78d7ae2056807470db3c1c00",
+  "version": "3.3.0",
+  "sha256": "249b13001bf4747ad95a0f2e3a7dbef2eecc6a29a60906b6786965bf7dd6ebb3",
   "url": "https://cdn.jsdelivr.net/gh/JonnyZhou8/LiveContainer@lchome/LCHome.dylib",
   "url_github": "https://raw.githubusercontent.com/JonnyZhou8/LiveContainer/lchome/LCHome.dylib",
-  "notes": "修复原版 LC 设置页壁纸被遮挡（下半截黑屏）的问题。"
+  "notes": "新增「锁定竖屏」开关（设置 → 屏幕方向）：LC 主界面锁定竖屏，打开容器内应用后恢复自动旋转；旋转后页面布局自动刷新修复。"
 }
