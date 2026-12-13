@@ -269,7 +269,16 @@ private final class LCGridIconHostView: UIView, UIContextMenuInteractionDelegate
                    interactive: Bool = true) {
         self.interactive = interactive
         tapRecognizer?.isEnabled = interactive
-        menuInteraction?.isEnabled = interactive
+        // UIContextMenuInteraction.isEnabled is not in
+        // the build SDK (upstream build fails on it
+        // too); attach/detach the interaction instead.
+        if let menuInteraction {
+            if interactive {
+                if menuInteraction.view == nil { addInteraction(menuInteraction) }
+            } else if menuInteraction.view != nil {
+                removeInteraction(menuInteraction)
+            }
+        }
         self.onLaunch = onLaunch
         self.onClose = onClose
         self.menuProvider = menuProvider
