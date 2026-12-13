@@ -17,12 +17,21 @@
       "tintColor": "#CE55A2",
       "screenshotURLs": [],
       "category": "utilities",
-      "version": "2.0.6.15",
-      "versionDate": "2026-12-13T20:57:26Z",
-      "versionDescription": "版本号改为 2.0.6.15（四段式尾数与构建数统一，修复 SideStore 版本比较误判）",
+      "version": "2.0.6.16",
+      "versionDate": "2026-12-13T21:52:57Z",
+      "versionDescription": "恢复原生打开过渡；修复后台切换器（快照/滑动/上滑关闭）；移除编辑长按安装",
       "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
-      "size": 11260702,
+      "size": 11262362,
       "versions": [
+        {
+          "version": "2.0.6.16",
+          "buildVersion": "16",
+          "date": "2026-12-13T21:52:57Z",
+          "localizedDescription": "恢复原生打开过渡；修复后台切换器（快照/滑动/上滑关闭）；移除编辑长按安装",
+          "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
+          "size": 11262362,
+          "minOSVersion": "17.0"
+        },
         {
           "version": "2.0.6.15",
           "buildVersion": "15",
