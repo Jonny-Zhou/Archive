@@ -415,6 +415,49 @@ static BOOL SSMarkerShowsUpdate(UIStackView* marker)
     return [SSUpdateMarkerLabel(marker).text hasPrefix:@"可更新到"];
 }
 
+static UIView* SSUpdateMarkerDot(UIStackView* marker)
+{
+    for (UIView* subview in marker.arrangedSubviews) {
+        if (![subview isKindOfClass:UILabel.class]) {
+            return subview;
+        }
+    }
+    for (UIView* subview in marker.subviews) {
+        if (![subview isKindOfClass:UILabel.class]) {
+            return subview;
+        }
+    }
+    return nil;
+}
+
+/// The hint text ("可更新到 x.y (n)") must always show in
+/// full: single line, shrink-to-fit as a safety net, and
+/// layout priorities that make the stack give the label
+/// every point up to the trailing bound instead of
+/// truncating it. Warm amber semibold stays readable on
+/// both the blue and magenta card tints; the dot keeps
+/// its native red.
+static void SSStyleUpdateMarker(UIStackView* marker)
+{
+    UILabel* label = SSUpdateMarkerLabel(marker);
+    if (!label) {
+        return;
+    }
+    label.numberOfLines = 1;
+    label.adjustsFontSizeToFitWidth = YES;
+    label.minimumScaleFactor = 0.75;
+    label.textColor = [UIColor colorWithRed:1.0 green:200.0 / 255.0 blue:87.0 / 255.0 alpha:1.0];
+    CGFloat pointSize = label.font ? label.font.pointSize : 13;
+    label.font = [UIFont systemFontOfSize:pointSize weight:UIFontWeightSemibold];
+    [label setContentHuggingPriority:249 forAxis:UILayoutConstraintAxisHorizontal];
+    [label setContentCompressionResistancePriority:999 forAxis:UILayoutConstraintAxisHorizontal];
+    UIView* dot = SSUpdateMarkerDot(marker);
+    if (dot) {
+        [dot setContentHuggingPriority:1000 forAxis:UILayoutConstraintAxisHorizontal];
+        [dot setContentCompressionResistancePriority:1000 forAxis:UILayoutConstraintAxisHorizontal];
+    }
+}
+
 static BOOL SSIsPercentTitle(NSString* title)
 {
     if (![title hasSuffix:@"%"] || title.length < 2) {
@@ -509,7 +552,7 @@ static void SSUpdateMarkerTrailing(UICollectionViewCell* cell, UIStackView* mark
     }
     trailing.active = NO;
     NSLayoutConstraint* newTrailing =
-        [marker.trailingAnchor constraintLessThanOrEqualToAnchor:targetView.leadingAnchor constant:-8];
+        [marker.trailingAnchor constraintLessThanOrEqualToAnchor:targetView.leadingAnchor constant:-6];
     newTrailing.active = YES;
     objc_setAssociatedObject(cell, kSSMarkerTrailingKey, newTrailing, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
@@ -557,20 +600,50 @@ static void SSLayoutInstalledAppCell(UICollectionViewCell* cell)
         if (anchorLabel && !objc_getAssociatedObject(cell, kSSMarkerMovedKey)) {
             // Drop SideStore's beside-the-name placement, then
             // pin the marker under the name/version line.
+            // Width constraints living on the marker or its
+            // label (nib-era caps) must go too, or the hint
+            // text truncates no matter how much room the row
+            // has.
+            UILabel* markerLabel = SSUpdateMarkerLabel(marker);
+            NSMutableArray<UIView*>* owners = [NSMutableArray arrayWithArray:
+                @[cell, cell.contentView, banner, marker.superview ?: cell, marker]];
+            if (markerLabel) {
+                [owners addObject:markerLabel];
+            }
             NSMutableArray<NSLayoutConstraint*>* stale = [NSMutableArray array];
-            for (UIView* owner in @[cell, cell.contentView, banner, marker.superview ?: cell]) {
+            for (UIView* owner in owners) {
                 for (NSLayoutConstraint* constraint in owner.constraints) {
-                    if (constraint.firstItem == marker || constraint.secondItem == marker) {
+                    BOOL involvesMarker = (constraint.firstItem == marker ||
+                                           constraint.secondItem == marker);
+                    BOOL labelWidth = (constraint.firstItem == markerLabel &&
+                                       constraint.firstAttribute == NSLayoutAttributeWidth);
+                    if (involvesMarker || labelWidth) {
                         [stale addObject:constraint];
                     }
                 }
             }
             [NSLayoutConstraint deactivateConstraints:stale];
-            [marker.leadingAnchor constraintEqualToAnchor:anchorLabel.leadingAnchor].active = YES;
+            // Shift the stack left by dot + spacing so the
+            // hint text starts flush with the version text
+            // above it; the dot sits in the icon/text gap.
+            UIView* dot = SSUpdateMarkerDot(marker);
+            CGFloat dotWidth = 8;
+            if (dot) {
+                CGFloat width = dot.intrinsicContentSize.width;
+                if (width <= 0 || width == UIViewNoIntrinsicMetric) {
+                    width = CGRectGetWidth(dot.frame);
+                }
+                if (width > 0) {
+                    dotWidth = width;
+                }
+            }
+            [marker.leadingAnchor constraintEqualToAnchor:anchorLabel.leadingAnchor
+                                                 constant:-(dotWidth + marker.spacing)].active = YES;
             [marker.topAnchor constraintEqualToAnchor:anchorLabel.bottomAnchor constant:2].active = YES;
             objc_setAssociatedObject(cell, kSSMarkerMovedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
         if (objc_getAssociatedObject(cell, kSSMarkerMovedKey)) {
+            SSStyleUpdateMarker(marker);
             UIView* target = (showCapsule && capsule) ? (UIView*)capsule : (UIView*)SSBannerButton(banner);
             if (target) {
                 SSUpdateMarkerTrailing(cell, marker, target);
