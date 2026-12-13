@@ -299,6 +299,10 @@ private final class LCGridIconHostView: UIView, UIContextMenuInteractionDelegate
         // UIContextMenuInteraction.isEnabled is not in
         // the build SDK (upstream build fails on it
         // too); attach/detach the interaction instead.
+        // Upstream 3cf76a6 also guards the delegate
+        // callback with `guard interactive`; both stay,
+        // so a non-interactive icon can neither receive
+        // the interaction nor vend a menu configuration.
         if let menuInteraction {
             if interactive {
                 if menuInteraction.view == nil { addInteraction(menuInteraction) }
@@ -572,7 +576,10 @@ private final class LCGridIconHostView: UIView, UIContextMenuInteractionDelegate
 
     func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
                                 configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
-        UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+        // In the two-column card the card owns the menu;
+        // the icon must not also present its own.
+        guard interactive else { return nil }
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
             self?.menuProvider?()
         }
     }
