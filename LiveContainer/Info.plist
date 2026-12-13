@@ -77,6 +77,9 @@
 		<string>livecontainer</string>
 		<string>livecontainer2</string>
 		<string>livecontainer3</string>
+		<string>altstore</string>
+		<string>altstore-classic</string>
+		<string>zcontainer</string>
 	</array>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
