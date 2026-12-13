@@ -1,7 +1,7 @@
 {
-  "version": "3.3.5",
+  "version": "3.3.6",
   "sha256": "1b2632191e00dbf579c42d860e11dc219f420b7d729f8f706055e5b75bc58ec8",
   "url": "https://cdn.jsdelivr.net/gh/JonnyZhou8/LiveContainer@lchome/LCHome.dylib",
   "url_github": "https://raw.githubusercontent.com/JonnyZhou8/LiveContainer/lchome/LCHome.dylib",
-  "notes": "设置页改版：壁纸预览与下方设置选项合并为同一块玻璃面板；上次检查时间显示完整。"
+  "notes": "更新检查加防缓存参数：新版发布后立刻能查到，不再被 GitHub 边缘缓存挡住。"
 }
