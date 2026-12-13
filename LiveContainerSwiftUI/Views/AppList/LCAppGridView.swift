@@ -37,13 +37,41 @@ struct LCAppGridView: View {
     let columns: Int
     let iconSize: Int
     let darkModeIcon: Bool
+    /// Live container width, tracked by the list view.
+    /// Deriving sizes from UIScreen.main.bounds left the
+    /// grid with landscape-sized icons after rotating
+    /// back to portrait (Jonny 2026-12-13): the screen
+    /// bounds did not track the window, and nothing
+    /// invalidated the cells. The tracked width updates
+    /// on every resize, so sizes always match the layout.
+    let containerWidth: CGFloat
     let actions: LCAppGridActions
+
+    /// Wide containers (landscape, iPad) get extra columns
+    /// so cells stay near portrait size instead of ballooning.
+    /// The user's column count is the floor; the 2-column
+    /// card layout is exempt (cards are meant to be wide).
+    static func layoutColumns(base: Int, width: CGFloat) -> Int {
+        if base == 2 || width <= 0 { return base }
+        let fit = Int((width - 32 + 16) / 136)
+        return max(base, fit)
+    }
+
+    static func cellIconSize(base: Int, width: CGFloat, iconScale: CGFloat) -> CGFloat {
+        let cols = layoutColumns(base: base, width: width)
+        let cellWidth = (width - 32 - CGFloat(cols - 1) * 16) / CGFloat(cols)
+        return max(min(cellWidth * iconScale, cellWidth), 44)
+    }
+
+    private var effectiveColumns: Int {
+        Self.layoutColumns(base: columns, width: containerWidth)
+    }
 
     private var gridColumns: [GridItem] {
         // Two-column cards sit 12pt apart, like the
         // reference layout (Ann 2026-12-13); the icon
         // grid keeps its 16pt.
-        Array(repeating: GridItem(.flexible(), spacing: columns == 2 ? 12 : 16), count: columns)
+        Array(repeating: GridItem(.flexible(), spacing: columns == 2 ? 12 : 16), count: effectiveColumns)
     }
 
     private var iconScale: CGFloat {
@@ -55,12 +83,11 @@ struct LCAppGridView: View {
     }
 
     /// The app list is full-width with .padding() (16pt) around the collection
-    /// and 16pt inter-column spacing, so the cell width can be derived from
-    /// the screen width without a GeometryReader (which misbehaves in grids).
+    /// and 16pt inter-column spacing, so the cell width derives from the
+    /// tracked container width (screen width only before first layout).
     private var cellIconSize: CGFloat {
-        let screenWidth = UIScreen.main.bounds.width
-        let cellWidth = (screenWidth - 32 - CGFloat(columns - 1) * 16) / CGFloat(columns)
-        return max(min(cellWidth * iconScale, cellWidth), 44)
+        let width = containerWidth > 0 ? containerWidth : UIScreen.main.bounds.width
+        return Self.cellIconSize(base: columns, width: width, iconScale: iconScale)
     }
 
     var body: some View {

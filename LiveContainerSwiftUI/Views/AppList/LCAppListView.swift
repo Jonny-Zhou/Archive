@@ -9,6 +9,15 @@ import Combine
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// Carries the app-list container's live width up from a
+/// background GeometryReader so grid sizing tracks rotation.
+struct LCContainerWidthKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
+    }
+}
+
 class SearchContext: ObservableObject {
     @Published var query: String = ""
     @Published var debouncedQuery: String = ""
@@ -366,6 +375,13 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
 
             }
             .background(LCSearchBarGlassStyler())
+            // Track the container width so grid icon sizes
+            // follow rotation resizes instead of staying at
+            // the size computed for the other orientation.
+            .background(GeometryReader { proxy in
+                Color.clear.preference(key: LCContainerWidthKey.self, value: proxy.size.width)
+            })
+            .onPreferenceChange(LCContainerWidthKey.self) { containerWidth = $0 }
             .onAppear {
                 if !didAppear {
                     onAppear()
@@ -791,9 +807,19 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         min(max(gridColumns, 2), 5)
     }
 
+    /// Live width of the list container, tracked via a
+    /// background GeometryReader preference so grid sizes
+    /// follow rotation resizes (Jonny 2026-12-13: icons
+    /// stayed landscape-sized after rotating back).
+    @State private var containerWidth: CGFloat = 0
+
+    var layoutGridColumns: Int {
+        LCAppGridView.layoutColumns(base: effectiveGridColumns, width: containerWidth)
+    }
+
     var gridLayoutColumns: [GridItem] {
         Array(repeating: GridItem(.flexible(), spacing: effectiveGridColumns == 2 ? 12 : 16),
-              count: effectiveGridColumns)
+              count: layoutGridColumns)
     }
 
     var effectiveListColumns: Int {
@@ -820,6 +846,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 columns: effectiveGridColumns,
                 iconSize: gridIconSize,
                 darkModeIcon: darkModeIcon,
+                containerWidth: containerWidth,
                 actions: gridActions
             )
         } else if effectiveListColumns > 1 {
@@ -901,16 +928,14 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     /// Mirrors LCAppGridView's cell icon sizing so folder cells
     /// line up with app cells.
     var folderCellIconSize: CGFloat {
-        let columns = effectiveGridColumns
-        let screenWidth = UIScreen.main.bounds.width
-        let cellWidth = (screenWidth - 32 - CGFloat(columns - 1) * 16) / CGFloat(columns)
+        let width = containerWidth > 0 ? containerWidth : UIScreen.main.bounds.width
         let scale: CGFloat
         switch gridIconSize {
         case 1: scale = 0.85
         case 2: scale = 0.7
         default: scale = 1.0
         }
-        return max(min(cellWidth * scale, cellWidth), 44)
+        return LCAppGridView.cellIconSize(base: effectiveGridColumns, width: width, iconScale: scale)
     }
 
     @ViewBuilder
