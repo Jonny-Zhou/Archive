@@ -1,7 +1,7 @@
 {
-  "version": "3.3.2",
-  "sha256": "a2a48f1b1b68c01e73ece9c44a0050dee29664768bdf113dc8389568a5d436e0",
+  "version": "3.3.3",
+  "sha256": "7a8a0e5278e7d36f59d4bbab3533e6115aeef42e968d96e21a807d592c502592",
   "url": "https://cdn.jsdelivr.net/gh/JonnyZhou8/LiveContainer@lchome/LCHome.dylib",
   "url_github": "https://raw.githubusercontent.com/JonnyZhou8/LiveContainer/lchome/LCHome.dylib",
-  "notes": "修复镜像缓存未同步时更新校验失败：下载改为逐个镜像校验，旧缓存文件会被跳过、自动换下一个镜像。"
+  "notes": "更新策略改版：优先直连 GitHub；直连不行再测各镜像连通与速度，选最快且版本最新的镜像下载。"
 }
