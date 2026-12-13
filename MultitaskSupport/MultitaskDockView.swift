@@ -480,9 +480,19 @@ class AppInfoProvider {
 
     // MARK: - Home Button Actions
 
+    /// When Home last acted, so a double tap counts once: there is no
+    /// double-tap action, and the second tap finds the windows already
+    /// on their way into the dock.
+    private var lastGoHomeTime: TimeInterval = 0
+
     /// The home button's tap: every window goes into the dock and the Home
     /// Screen shows, the apps still running, as pressing Home does.
     func goHome() {
+        let now = Date().timeIntervalSince1970
+        guard now - lastGoHomeTime > 0.35 else {
+            return
+        }
+        lastGoHomeTime = now
         minimizeAllWindows()
         scheduleAutoTuck()
     }

@@ -572,6 +572,13 @@ static NSNotificationName const LCWindowTouchedNotification = @"LCWindowTouchedN
     
     if(_isMaximized) {
         CGRect maxFrame = UIEdgeInsetsInsetRect(self.view.window.frame, self.view.window.safeAreaInsets);
+        // Before the hosting view reaches a window there is no window
+        // frame to take: the screen's safe area is the same frame the
+        // settings pass computes, so the window never starts at zero
+        // and stretches into place.
+        if (CGRectIsEmpty(maxFrame)) {
+            maxFrame = [self screenSafeArea];
+        }
         // The window stands at its full-screen frame from the start, rather
         // than jumping there when the scene's settings first come back, so
         // nothing placed by its frame (the window controls) flies across
@@ -707,6 +714,13 @@ static NSNotificationName const LCWindowTouchedNotification = @"LCWindowTouchedN
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(anotherWindowWasTouched:) name:LCWindowTouchedNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(dismissWindowControls) name:LCVirtualWindowsTouchedOutsideNotification object:nil];
     [self updateOriginalFrame];
+    // The window stands at its final frame from the start, so its
+    // controls show at once: a floating window keeps its dots, and one
+    // filling the screen shows them for a moment before they tuck away.
+    [self placeWindowControls];
+    if (self.isMaximized || self.isPhoneSplit) {
+        [self revealFloatingControlsFor:4.0];
+    }
 }
 
 - (void)viewDidLayoutSubviews {
@@ -1170,6 +1184,19 @@ static NSNotificationName const LCWindowTouchedNotification = @"LCWindowTouchedN
 }
 
 - (void)appSceneVC:(AppSceneViewController*)vc didUpdateFromSettings:(UIMutableApplicationSceneSettings *)baseSettings transitionContext:(id)newContext lifecycleActionType:(uint32_t)actionType {
+    // The first settings pass puts the window at its final frame: it
+    // lands at once, never animated, so the app's first frame is
+    // already the size it keeps.
+    if (!self.hasAppliedInitialSettings) {
+        [UIView performWithoutAnimation:^{
+            [self applySettingsFromBaseSettings:baseSettings];
+        }];
+        return;
+    }
+    [self applySettingsFromBaseSettings:baseSettings];
+}
+
+- (void)applySettingsFromBaseSettings:(UIMutableApplicationSceneSettings *)baseSettings {
     [self.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
         settings.userInterfaceStyle = baseSettings.userInterfaceStyle;
         settings.interfaceOrientation = baseSettings.interfaceOrientation;
@@ -1402,8 +1429,19 @@ static NSNotificationName const LCWindowTouchedNotification = @"LCWindowTouchedN
     // A window still arriving settles at once: animating its frame and
     // constraints here would stretch the app's first frame into place.
     // Once its scene's settings have landed, later changes animate.
-    NSTimeInterval duration = self.hasAppliedInitialSettings ? 0.3 : 0;
-    [UIView animateWithDuration:duration animations:^{
+    if (!self.hasAppliedInitialSettings) {
+        [UIView performWithoutAnimation:^{
+            [self applyVerticalConstraints];
+        }];
+        return;
+    }
+    [UIView animateWithDuration:0.3 animations:^{
+        [self applyVerticalConstraints];
+    }];
+}
+
+- (void)applyVerticalConstraints {
+    {
         BOOL bottomWindowBar = [NSUserDefaults.lcSharedDefaults boolForKey:@"LCMultitaskBottomWindowBar"];
         // As iPadOS 26's windows, a window has no title bar: the app fills
         // it to its rounded corners, under the window controls floating over
@@ -1444,7 +1482,7 @@ static NSNotificationName const LCWindowTouchedNotification = @"LCWindowTouchedN
         [self updateCornerMasks];
 
         [self.view layoutIfNeeded];
-    }];
+    }
 }
 
 #pragma mark - Snapping
@@ -2087,7 +2125,18 @@ static NSNotificationName const LCWindowTouchedNotification = @"LCWindowTouchedN
 
 - (void)updateMaximizedFrameWithSettings:(UIMutableApplicationSceneSettings *)settings {
     CGRect maxFrame = UIEdgeInsetsInsetRect(self.view.window.frame, [self updateMaximizedSafeAreaWithSettings:settings]);
-    self.view.frame = maxFrame;
+    if (CGRectIsEmpty(maxFrame)) {
+        maxFrame = [self screenSafeArea];
+    }
+    // A window still arriving takes its full-screen frame at once,
+    // even inside another animation, so it never stretches into it.
+    if (self.hasAppliedInitialSettings) {
+        self.view.frame = maxFrame;
+    } else {
+        [UIView performWithoutAnimation:^{
+            self.view.frame = maxFrame;
+        }];
+    }
 }
 
 /// Tells a windowed app to keep the strip along the window's top clear,
@@ -2146,7 +2195,9 @@ static NSNotificationName const LCWindowTouchedNotification = @"LCWindowTouchedN
                 self.view.frame = placed;
             }];
         } else {
-            self.view.frame = placed;
+            [UIView performWithoutAnimation:^{
+                self.view.frame = placed;
+            }];
         }
         return;
     }
@@ -2173,7 +2224,9 @@ static NSNotificationName const LCWindowTouchedNotification = @"LCWindowTouchedN
             self.view.frame = frame;
         }];
     } else {
-        self.view.frame = frame;
+        [UIView performWithoutAnimation:^{
+            self.view.frame = frame;
+        }];
     }
 }
 
@@ -2185,6 +2238,11 @@ static NSNotificationName const LCWindowTouchedNotification = @"LCWindowTouchedN
 
 - (void)updateOriginalFrameFromFrame:(CGRect)frame {
     CGRect maxFrame = UIEdgeInsetsInsetRect(self.view.window.frame, self.view.window.safeAreaInsets);
+    // Without a window yet the normalized origin would divide by zero
+    // and the first settings pass would recompute a wrong frame.
+    if (CGRectIsEmpty(maxFrame)) {
+        maxFrame = [self screenSafeArea];
+    }
     // save origin as normalized coordinates
     self.originalFrame = CGRectMake(frame.origin.x / maxFrame.size.width, frame.origin.y / maxFrame.size.height, frame.size.width, frame.size.height);
 }
