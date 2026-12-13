@@ -17,12 +17,21 @@
       "tintColor": "#CE55A2",
       "screenshotURLs": [],
       "category": "utilities",
-      "version": "2.0.6.16",
-      "versionDate": "2026-12-13T21:52:57Z",
-      "versionDescription": "恢复原生打开过渡；修复后台切换器（快照/滑动/上滑关闭）；移除编辑长按安装",
+      "version": "2.0.6.17",
+      "versionDate": "2026-12-13T22:10:47Z",
+      "versionDescription": "修复切换器打开闪退，模块列表隐藏标记文件",
       "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
-      "size": 11262362,
+      "size": 11262572,
       "versions": [
+        {
+          "version": "2.0.6.17",
+          "buildVersion": "17",
+          "date": "2026-12-13T22:10:47Z",
+          "localizedDescription": "修复切换器打开闪退，模块列表隐藏标记文件",
+          "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
+          "size": 11262572,
+          "minOSVersion": "17.0"
+        },
         {
           "version": "2.0.6.16",
           "buildVersion": "16",
