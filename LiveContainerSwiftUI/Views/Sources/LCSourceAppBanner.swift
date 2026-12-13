@@ -410,7 +410,7 @@ struct LCSourceAppBanner: View {
                     // still too far out).
                     LCSourceInstallButton(app: app, buttonState: buttonState, tint: primaryColor, compact: true, compactWidth: metrics.installWidth, action: action)
                         .frame(maxWidth: .infinity, alignment: .center)
-                        .padding(.bottom, 10)
+                        .padding(.bottom, 16)
                 }
                 Spacer(minLength: 0)
             }
