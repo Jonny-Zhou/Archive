@@ -525,6 +525,54 @@ def regenerate_ss_lc_feed(repo_url, nightly_release):
         json.dump(data, file, indent=2, ensure_ascii=False)
     print("apps_ss_lc.json regenerated for", version)
 
+    write_proxy_feed(data)
+
+
+# 国内加速源：把源 JSON 里的下载/图片链接改走 GitHub 加速代理，
+# 生成 apps_ss_lc_proxy.json 一并上传到 Release 1.0。朋友订阅
+# 代理前缀后的源地址即可全程加速；源 identifier 不变，与直连源
+# 是同一个源，切换地址不用重新添加应用。
+PROXY_PREFIX = "https://gh-proxy.com/"
+_PROXY_URL_KEYS = {"downloadURL", "iconURL", "headerURL", "imageURL"}
+_PROXY_HOSTS = ("https://github.com/", "https://raw.githubusercontent.com/")
+
+
+def _proxify_url(url):
+    if isinstance(url, str) and url.startswith(_PROXY_HOSTS):
+        return PROXY_PREFIX + url
+    return url
+
+
+def _proxify(node):
+    if isinstance(node, dict):
+        out = {}
+        for key, value in node.items():
+            if key in _PROXY_URL_KEYS:
+                out[key] = _proxify_url(value)
+            elif key == "screenshotURLs" and isinstance(value, list):
+                out[key] = [_proxify_url(item) for item in value]
+            else:
+                out[key] = _proxify(value)
+        return out
+    if isinstance(node, list):
+        return [_proxify(item) for item in node]
+    return node
+
+
+def write_proxy_feed(data):
+    import copy
+
+    proxy_data = _proxify(copy.deepcopy(data))
+    proxy_data["name"] = proxy_data.get("name", "") + "（国内加速）"
+    subtitle = proxy_data.get("subtitle", "")
+    proxy_data["subtitle"] = (
+        subtitle + " 本源为国内加速版，下载走 GitHub 加速代理。"
+    ).strip()
+    proxy_file = "./.github/apps_ss_lc_proxy.json"
+    with open(proxy_file, "w") as file:
+        json.dump(proxy_data, file, indent=2, ensure_ascii=False)
+    print("apps_ss_lc_proxy.json regenerated with prefix", PROXY_PREFIX)
+
 
 def main():
     # The repo this workflow runs in (Ann's fork), not upstream's:
