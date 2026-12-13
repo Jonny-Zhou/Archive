@@ -335,10 +335,7 @@ struct LCSourceAppBanner: View {
             // edge sits at the column's centre
             // minus half the pill width.
             let textColumnLeft = hPadding + columnWidth + columnSpacing
-            // −5: the pill is nudged 5pt left of
-            // column centre (Jonny 2026-12-13,
-            // #71 follow-up).
-            let pillLeft = textColumnLeft + (textColumnWidth - installWidth) / 2 - 5
+            let pillLeft = textColumnLeft + (textColumnWidth - installWidth) / 2
             let rightHalf = pillLeft - iconCentre - 6
             let leftHalf = iconCentre - 4
             versionWidth = max(columnWidth, 2 * min(leftHalf, rightHalf))
@@ -427,9 +424,11 @@ struct LCSourceAppBanner: View {
                     LCSourceInstallButton(app: app, buttonState: buttonState, tint: primaryColor, compact: true, compactWidth: metrics.installWidth, action: action)
                         .padding(.bottom, 3)
                         // Jonny 2026-12-13, #71
-                        // follow-up: 5pt left, 5pt
-                        // down from the #71 spot.
-                        .offset(x: -5, y: 5)
+                        // follow-up: 5pt down from
+                        // the #71 spot; no leftward
+                        // shift (it would crowd the
+                        // version line).
+                        .offset(y: 5)
                 }
                 Spacer(minLength: 0)
             }
