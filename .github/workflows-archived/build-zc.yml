@@ -16,10 +16,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: build-zc-${{ github.ref }}
-  cancel-in-progress: false
-
 jobs:
   build:
     name: Build IPA (Xcode)
