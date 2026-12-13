@@ -1,7 +1,7 @@
 {
   "name": "LiveContainer (Jonny)",
   "identifier": "com.livecontainer.source.nightly",
-  "website": "https://github.com/JonnyZhou8/LiveContainer",
+  "website": "https://github.com/Jonny-Zhou/LiveContainer",
   "subtitle": "Jonny 的 LiveContainer 独立版自更新源，只提供 LiveContainer 独立版的更新。",
   "description": "这是 Jonny 的 LiveContainer 独立版专用源，只提供这一个应用的更新。\n\n无需真正安装即可运行 iOS 应用！",
   "tintColor": "#0784FC",
@@ -24,9 +24,9 @@
       "category": "utilities",
       "size": 0,
       "screenshotURLs": [
-        "https://raw.githubusercontent.com/JonnyZhou8/LiveContainer/main/screenshots/combo-1.jpg",
-        "https://raw.githubusercontent.com/JonnyZhou8/LiveContainer/main/screenshots/combo-2.jpg",
-        "https://raw.githubusercontent.com/JonnyZhou8/LiveContainer/main/screenshots/combo-3.jpg"
+        "https://raw.githubusercontent.com/Jonny-Zhou/LiveContainer/main/screenshots/combo-1.jpg",
+        "https://raw.githubusercontent.com/Jonny-Zhou/LiveContainer/main/screenshots/combo-2.jpg",
+        "https://raw.githubusercontent.com/Jonny-Zhou/LiveContainer/main/screenshots/combo-3.jpg"
       ],
       "appPermissions": {
         "entitlements": [
