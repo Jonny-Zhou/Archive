@@ -8,8 +8,9 @@ name: Build zContainer
 # semantics. Binaries record SDK 26.2 (ZC_RECORDED_SDK), like the official
 # build, so Xcode 26.2 is selected when the runner image has it.
 
-# 推送触发已暂停（2026-12-14，Jonny 要求停止失败邮件）；验证时手动触发
 on:
+  push:
+    branches: [zcontainer]
   workflow_dispatch:
 
 permissions:
@@ -239,11 +240,19 @@ jobs:
           BUILD: ${{ needs.build.outputs.build }}
           DESCRIPTION: ${{ needs.build.outputs.description }}
         run: |
-          cp zContainer.ipa release/zContainer.ipa
           python3 - <<'PY'
-          import json, os, datetime
+          import json, os, datetime, shutil, sys
           version = os.environ["VERSION"]
           build = os.environ["BUILD"]
+          with open("release/apps.json", encoding="utf-8") as f:
+              _src = json.load(f)
+          _cur = _src["apps"][0]
+          def _vt(v, b):
+              return (tuple(int(x) for x in str(v).split(".")), int(b))
+          if _vt(version, build) < _vt(_cur.get("version", "0"), _cur.get("versions", [{}])[0].get("buildVersion", 0)):
+              print(f"::warning::Built {version} ({build}) is older than published {_cur.get('version')}; skipping publish to avoid downgrade.")
+              sys.exit(0)
+          shutil.copyfile("zContainer.ipa", "release/zContainer.ipa")
           desc = os.environ["DESCRIPTION"].strip()
           size = os.path.getsize("release/zContainer.ipa")
           now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
