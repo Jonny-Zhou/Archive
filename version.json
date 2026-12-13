@@ -1,7 +1,7 @@
 {
-  "version": "3.2.0",
-  "sha256": "cfdfa3ef76a49087d0965335c366e42220bf970243f461cb5f11d8ed394f4c60",
+  "version": "3.2.1",
+  "sha256": "3e56e4a93e1a68c4d843f551660fde2fd67b8b1a78d7ae2056807470db3c1c00",
   "url": "https://cdn.jsdelivr.net/gh/JonnyZhou8/LiveContainer@lchome/LCHome.dylib",
   "url_github": "https://raw.githubusercontent.com/JonnyZhou8/LiveContainer/lchome/LCHome.dylib",
-  "notes": "新增在线更新：自动检查、手动检查、下载后自动覆盖安装（免翻代理）。胶囊顺序调整为 列表/网格/动画/壁纸/设置。"
+  "notes": "修复原版 LC 设置页壁纸被遮挡（下半截黑屏）的问题。"
 }
