@@ -1,6 +1,6 @@
 {
   "version": "3.3.6",
-  "sha256": "1b2632191e00dbf579c42d860e11dc219f420b7d729f8f706055e5b75bc58ec8",
+  "sha256": "976f41e757c8da7a621d6ed87a02eecb00c3dd1931d05b493164e5598d0c933d",
   "url": "https://cdn.jsdelivr.net/gh/JonnyZhou8/LiveContainer@lchome/LCHome.dylib",
   "url_github": "https://raw.githubusercontent.com/JonnyZhou8/LiveContainer/lchome/LCHome.dylib",
   "notes": "更新检查加防缓存参数：新版发布后立刻能查到，不再被 GitHub 边缘缓存挡住。"
