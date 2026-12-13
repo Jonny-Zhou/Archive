@@ -1,66 +1,75 @@
 {
-  "name": "zContainer（Jonny）",
-  "identifier": "com.jonnylabs.zcontainer.source",
-  "website": "https://github.com/Jonny-Labs/zContainer",
-  "subtitle": "zContainer 自用构建源",
-  "description": "Jonny 的 zContainer 构建源。zContainer 是基于 LiveContainer 的容器应用，带桌面式主屏、文件夹、多任务窗口等功能。",
-  "tintColor": "#CE55A2",
-  "iconURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zc-icon.png",
-  "apps": [
+ "name": "zContainer（Jonny）",
+ "identifier": "com.jonnylabs.zcontainer.source",
+ "website": "https://github.com/Jonny-Labs/zContainer",
+ "subtitle": "zContainer 自用构建源",
+ "description": "Jonny 的 zContainer 构建源。zContainer 是基于 LiveContainer 的容器应用，带桌面式主屏、文件夹、多任务窗口等功能。",
+ "tintColor": "#CE55A2",
+ "iconURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zc-icon.png",
+ "apps": [
+  {
+   "name": "zContainer",
+   "bundleIdentifier": "app.reiko.zcontainer",
+   "developerName": "Jonny",
+   "subtitle": "桌面式容器应用",
+   "localizedDescription": "zContainer：基于 LiveContainer 的容器应用，桌面式主屏、原生文件夹、多任务窗口，支持在容器内运行其他应用并注入插件。原版构建，未做改动。",
+   "iconURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zc-icon.png",
+   "tintColor": "#CE55A2",
+   "screenshotURLs": [],
+   "category": "utilities",
+   "version": "2.0.5",
+   "versionDate": "2026-12-13T19:00:36Z",
+   "versionDescription": "修复 TweakLoader 更新后变成链接导致插件注入失效（改为真实文件并参与签名）；应用开启改为从图标缩放的 iOS 式过渡；后台切换器重做：iOS 牌堆布局、每张卡片都有真实画面、图标与名称锚定卡片左上角、壁纸模糊压暗背景、点卡片放大进入应用；主屏编辑模式隐藏状态栏，不再遮挡编辑/完成按钮。",
+   "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
+   "size": 11197887,
+   "versions": [
     {
-      "name": "zContainer",
-      "bundleIdentifier": "app.reiko.zcontainer",
-      "developerName": "Jonny",
-      "subtitle": "桌面式容器应用",
-      "localizedDescription": "zContainer：基于 LiveContainer 的容器应用，桌面式主屏、原生文件夹、多任务窗口，支持在容器内运行其他应用并注入插件。原版构建，未做改动。",
-      "iconURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zc-icon.png",
-      "tintColor": "#CE55A2",
-      "screenshotURLs": [],
-      "category": "utilities",
-      "version": "2.0.4",
-      "versionDate": "2026-12-13T17:31:16Z",
-      "versionDescription": "后台切换 1:1 复刻 iOS：重叠卡片堆叠、图标与名称居中于卡片上方、壁纸模糊背景、横滑切换、上滑关闭；修复打开应用时红绿灯飞动错位，恢复左上角出现停留数秒后消失；修复打开应用过渡动画丢失与黑闪，恢复图标式放大入场并以启动遮罩衔接首帧。",
-      "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
-      "size": 11195628,
-      "versions": [
-        {
-          "version": "2.0.4",
-          "buildVersion": "11",
-          "date": "2026-12-13T17:31:16Z",
-          "localizedDescription": "后台切换 1:1 复刻 iOS：重叠卡片堆叠、图标与名称居中于卡片上方、壁纸模糊背景、横滑切换、上滑关闭；修复打开应用时红绿灯飞动错位，恢复左上角出现停留数秒后消失；修复打开应用过渡动画丢失与黑闪，恢复图标式放大入场并以启动遮罩衔接首帧。",
-          "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
-          "size": 11195628,
-          "minOSVersion": "17.0"
-        },
-        {
-          "version": "2.0.3",
-          "buildVersion": "10",
-          "date": "2026-12-13T16:35:29Z",
-          "localizedDescription": "小窗浮动窗口：多任务窗口可在 iPhone 上浮动（绿钮全屏↔小窗、拖拽缩放、边缘吸附半屏、甩边缘收纳、排列菜单）；快捷栏加号单击开应用、长按分屏；快捷栏 5 秒自动吸附、长按图标直接关应用、主页按钮与后台切换、快捷栏透明度与液态玻璃、摇一摇隐藏快捷栏；编辑长按直达 IPA 安装；默认壁纸换新图。",
-          "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
-          "size": 11188559,
-          "minOSVersion": "17.0"
-        },
-        {
-          "version": "2.0.2",
-          "buildVersion": "9",
-          "date": "2026-12-13T13:50:04Z",
-          "localizedDescription": "深色模式图标跟随系统：浅色为默认玫红图标，深色自动切换为黑色图标（另带染色图标变体）。",
-          "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
-          "size": 8349574,
-          "minOSVersion": "17.0"
-        },
-        {
-          "version": "2.0.1",
-          "buildVersion": "8",
-          "date": "2026-12-13T13:28:02Z",
-          "localizedDescription": "完善简体中文汉化：补齐全部界面文案的简体中文翻译。版本号与官方 2.0 线同步（对应官方 2.0）。",
-          "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
-          "size": 8169224,
-          "minOSVersion": "17.0"
-        }
-      ]
+     "version": "2.0.5",
+     "buildVersion": "12",
+     "date": "2026-12-13T19:00:36Z",
+     "localizedDescription": "修复 TweakLoader 更新后变成链接导致插件注入失效（改为真实文件并参与签名）；应用开启改为从图标缩放的 iOS 式过渡；后台切换器重做：iOS 牌堆布局、每张卡片都有真实画面、图标与名称锚定卡片左上角、壁纸模糊压暗背景、点卡片放大进入应用；主屏编辑模式隐藏状态栏，不再遮挡编辑/完成按钮。",
+     "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
+     "size": 11197887,
+     "minOSVersion": "17.0"
+    },
+    {
+     "version": "2.0.4",
+     "buildVersion": "11",
+     "date": "2026-12-13T17:31:16Z",
+     "localizedDescription": "后台切换 1:1 复刻 iOS：重叠卡片堆叠、图标与名称居中于卡片上方、壁纸模糊背景、横滑切换、上滑关闭；修复打开应用时红绿灯飞动错位，恢复左上角出现停留数秒后消失；修复打开应用过渡动画丢失与黑闪，恢复图标式放大入场并以启动遮罩衔接首帧。",
+     "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
+     "size": 11195628,
+     "minOSVersion": "17.0"
+    },
+    {
+     "version": "2.0.3",
+     "buildVersion": "10",
+     "date": "2026-12-13T16:35:29Z",
+     "localizedDescription": "小窗浮动窗口：多任务窗口可在 iPhone 上浮动（绿钮全屏↔小窗、拖拽缩放、边缘吸附半屏、甩边缘收纳、排列菜单）；快捷栏加号单击开应用、长按分屏；快捷栏 5 秒自动吸附、长按图标直接关应用、主页按钮与后台切换、快捷栏透明度与液态玻璃、摇一摇隐藏快捷栏；编辑长按直达 IPA 安装；默认壁纸换新图。",
+     "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
+     "size": 11188559,
+     "minOSVersion": "17.0"
+    },
+    {
+     "version": "2.0.2",
+     "buildVersion": "9",
+     "date": "2026-12-13T13:50:04Z",
+     "localizedDescription": "深色模式图标跟随系统：浅色为默认玫红图标，深色自动切换为黑色图标（另带染色图标变体）。",
+     "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
+     "size": 8349574,
+     "minOSVersion": "17.0"
+    },
+    {
+     "version": "2.0.1",
+     "buildVersion": "8",
+     "date": "2026-12-13T13:28:02Z",
+     "localizedDescription": "完善简体中文汉化：补齐全部界面文案的简体中文翻译。版本号与官方 2.0 线同步（对应官方 2.0）。",
+     "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
+     "size": 8169224,
+     "minOSVersion": "17.0"
     }
-  ],
-  "news": []
+   ]
+  }
+ ],
+ "news": []
 }
