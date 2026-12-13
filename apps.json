@@ -17,19 +17,19 @@
       "tintColor": "#CE55A2",
       "screenshotURLs": [],
       "category": "utilities",
-      "version": "1.1",
-      "versionDate": "2026-12-13T13:02:37Z",
-      "versionDescription": "原版首个构建（zcontainer 分支 d166a95，Linux 构建脚本）。",
+      "version": "2.0.1",
+      "versionDate": "2026-12-13T13:28:02Z",
+      "versionDescription": "完善简体中文汉化：补齐全部界面文案的简体中文翻译。版本号与官方 2.0 线同步（对应官方 2.0）。",
       "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
-      "size": 8169520,
+      "size": 8169224,
       "versions": [
         {
-          "version": "1.1",
-          "buildVersion": "7",
-          "date": "2026-12-13T13:02:37Z",
-          "localizedDescription": "原版首个构建（zcontainer 分支 d166a95，Linux 构建脚本）。",
+          "version": "2.0.1",
+          "buildVersion": "8",
+          "date": "2026-12-13T13:28:02Z",
+          "localizedDescription": "完善简体中文汉化：补齐全部界面文案的简体中文翻译。版本号与官方 2.0 线同步（对应官方 2.0）。",
           "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
-          "size": 8169520,
+          "size": 8169224,
           "minOSVersion": "17.0"
         }
       ]
