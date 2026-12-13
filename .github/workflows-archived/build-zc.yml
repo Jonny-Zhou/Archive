@@ -218,3 +218,5 @@ jobs:
           git add zContainer.ipa apps.json
           git commit -m "ZC $VERSION（build $BUILD）自动发布：GitHub Actions 构建"
           git push origin zc-release
+
+# 重新触发构建：组织 Actions 权限修复后验证 Mac 构建机分配（2026-12-14）
