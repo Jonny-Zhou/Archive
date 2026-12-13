@@ -9,6 +9,7 @@ import Foundation
 import SwiftUI
 import UIKit
 import Combine
+import CoreMotion
 
 // MARK: - App Info Provider
 class AppInfoProvider {
@@ -97,6 +98,23 @@ class AppInfoProvider {
     /// Picture, by their container. The dock fades them and drops their dot.
     @Published var hiddenAppUUIDs: Set<String> = []
     @Published var settingsChanged: Bool = false
+    /// Whether the dock is hidden by a shake, ear and all, until the next
+    /// shake brings it back. Only while shake-to-hide is on in Settings.
+    @Published private(set) var isShakeHidden: Bool = false
+
+    /// The pending auto-tuck: five seconds after the dock is shown, brought
+    /// out, or used, it tucks itself back into its side, as 1.8 does.
+    private var autoTuck: DispatchWorkItem?
+    /// Whether a finger is on the dock — dragging it, or holding an icon —
+    /// which holds the auto-tuck off until the finger lifts.
+    var isDockInUse: Bool = false
+
+    /// Watches for shakes while shake-to-hide is on.
+    private let motionManager = CMMotionManager()
+    private var lastShakeTime: Date = .distantPast
+
+    /// The app switcher over the screen, while it's up.
+    private var switcherHostingController: UIHostingController<AnyView>?
 
     /// The view the virtual windows live in, on the main window. Reading it
     /// first puts it there when it isn't yet, since the main window may not
@@ -150,6 +168,13 @@ class AppInfoProvider {
         /// tuck it.
         static let tuckDragDistance: CGFloat = 30.0
         static let tuckThrowDistance: CGFloat = 120.0
+        /// How long the open dock stays out before it tucks itself back
+        /// into its side: five seconds, as 1.8 has it.
+        static let autoTuckDelay: TimeInterval = 5.0
+        /// How hard a shake has to be, in g, to count, and how soon another
+        /// may follow it.
+        static let shakeAccelerationThreshold: Double = 2.3
+        static let shakeDebounce: TimeInterval = 0.8
 
         // MARK: - Margins & Padding
         static let adaptiveWidthVerticalMargin: CGFloat = 20.0
@@ -258,9 +283,10 @@ class AppInfoProvider {
     }
 
     /// How many things the open dock stacks, each an icon tall: its apps,
-    /// and the plus button under them that adds one.
+    /// the plus button under them that adds one, and the home button under
+    /// that.
     private var dockItemCount: Int {
-        self.apps.count + 1
+        self.apps.count + 2
     }
 
     /// How tall the dock is without its icons, as it's drawn: the spacing
@@ -320,11 +346,14 @@ class AppInfoProvider {
             name: UIDevice.orientationDidChangeNotification,
             object: nil
         )
+        updateShakeMonitoring()
     }
     
     deinit {
         NotificationCenter.default.removeObserver(self)
         NotificationCenter.default.removeObserver(self, name: UIDevice.orientationDidChangeNotification, object: nil)
+        autoTuck?.cancel()
+        motionManager.stopAccelerometerUpdates()
     }
 
     /// Puts the virtual windows' host view on the main window, and waits
@@ -367,10 +396,165 @@ class AppInfoProvider {
     @objc private func userDefaultsDidChange() {
         DispatchQueue.main.async {
             self.settingsChanged.toggle()
+            self.updateShakeMonitoring()
             if self.isVisible {
                 self.updateDockFrame()
             }
         }
+    }
+
+    // MARK: - Auto Tuck
+
+    /// Starts the five seconds after which the open dock tucks itself back
+    /// into its side, as 1.8 does: called whenever the dock comes out or is
+    /// used, so the count restarts. While a finger is on the dock, or the
+    /// dock is shake-hidden, the tuck waits.
+    func scheduleAutoTuck() {
+        autoTuck?.cancel()
+        let workItem = DispatchWorkItem { [weak self] in
+            guard let self,
+                  self.isVisible, !self.isDockHidden, !self.apps.isEmpty,
+                  !self.isDockInUse, !self.isShakeHidden else {
+                return
+            }
+            self.hideDockToSide()
+        }
+        autoTuck = workItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + Constants.autoTuckDelay, execute: workItem)
+    }
+
+    /// Holds the auto-tuck off, while a finger is on the dock or the dock
+    /// is going away.
+    func cancelAutoTuck() {
+        autoTuck?.cancel()
+        autoTuck = nil
+    }
+
+    // MARK: - Shake to Hide
+
+    /// Starts or stops watching for shakes, as the setting says. Off, the
+    /// motion hardware is left alone and a shake-hidden dock comes back.
+    private func updateShakeMonitoring() {
+        let enabled = LCUtils.appGroupUserDefault.bool(forKey: "LCShakeToHideDock")
+        if enabled {
+            guard motionManager.isAccelerometerAvailable, !motionManager.isAccelerometerActive else {
+                return
+            }
+            motionManager.accelerometerUpdateInterval = 0.1
+            motionManager.startAccelerometerUpdates(to: .main) { [weak self] data, _ in
+                guard let self, let acceleration = data?.acceleration else {
+                    return
+                }
+                let magnitude = (acceleration.x * acceleration.x
+                    + acceleration.y * acceleration.y
+                    + acceleration.z * acceleration.z).squareRoot()
+                let now = Date()
+                guard magnitude > Constants.shakeAccelerationThreshold,
+                      now.timeIntervalSince(self.lastShakeTime) > Constants.shakeDebounce else {
+                    return
+                }
+                self.lastShakeTime = now
+                self.toggleShakeHidden()
+            }
+        } else {
+            motionManager.stopAccelerometerUpdates()
+            if isShakeHidden {
+                isShakeHidden = false
+                scheduleAutoTuck()
+            }
+        }
+    }
+
+    /// A shake hides the dock whole, ear and all; the next shake brings it
+    /// back as it was.
+    private func toggleShakeHidden() {
+        guard isVisible, !apps.isEmpty else {
+            return
+        }
+        isShakeHidden.toggle()
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        if isShakeHidden {
+            cancelAutoTuck()
+        } else {
+            scheduleAutoTuck()
+        }
+    }
+
+    // MARK: - Home Button Actions
+
+    /// The home button's tap: every window goes into the dock and the Home
+    /// Screen shows, the apps still running, as pressing Home does.
+    func goHome() {
+        minimizeAllWindows()
+        scheduleAutoTuck()
+    }
+
+    /// The home button's long press: every running app closes.
+    func closeAllApps() {
+        let closing = apps
+        guard !closing.isEmpty else {
+            return
+        }
+        UINotificationFeedbackGenerator().notificationOccurred(.warning)
+        for app in closing {
+            (app.view?._viewDelegate() as? DecoratedAppSceneViewController)?.closeWindow()
+        }
+    }
+
+    // MARK: - App Switcher
+
+    /// The home button's double tap: the running apps as cards over the
+    /// screen, as iOS's app switcher shows them. A card tap switches to
+    /// that app; swiping a card up closes it.
+    func presentAppSwitcher() {
+        guard !apps.isEmpty, switcherHostingController == nil, let keyWindow = keyWindow else {
+            return
+        }
+        cancelAutoTuck()
+        let switcherView = AnyView(MultitaskSwitcherView()
+            .environmentObject(self))
+        let controller = UIHostingController(rootView: switcherView)
+        controller.view.backgroundColor = .clear
+        controller.view.frame = keyWindow.bounds
+        controller.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        controller.view.alpha = 0
+        keyWindow.addSubview(controller.view)
+        switcherHostingController = controller
+        UIView.animate(withDuration: Constants.standardAnimationDuration) {
+            controller.view.alpha = 1
+        }
+    }
+
+    /// Takes the app switcher down, switching to `uuid`'s app when one is
+    /// given.
+    func dismissAppSwitcher(switchingTo uuid: String? = nil) {
+        guard let controller = switcherHostingController else {
+            return
+        }
+        switcherHostingController = nil
+        UIView.animate(withDuration: Constants.shortAnimationDuration1) {
+            controller.view.alpha = 0
+        } completion: { _ in
+            controller.view.removeFromSuperview()
+        }
+        if let uuid {
+            _ = bringMultitaskViewToFront(uuid: uuid)
+        }
+        scheduleAutoTuck()
+    }
+
+    /// Whether the app switcher is up.
+    var isAppSwitcherPresented: Bool {
+        switcherHostingController != nil
+    }
+
+    /// The app whose window is in front of the others, for the switcher to
+    /// mark. Nil when every window is out of sight.
+    var frontmostAppUUID: String? {
+        guard let front = hostView.subviews.last(where: { !$0.isHidden && $0.alpha >= 0.1 }) else {
+            return nil
+        }
+        return apps.first(where: { $0.view === front })?.appUUID
     }
     
     private func setupDockView() {
@@ -534,6 +718,7 @@ class AppInfoProvider {
                 DispatchQueue.main.asyncAfter(deadline: .now() + Constants.appsAnimationDuration) {
                     self.updateDockFrame(animated: false)
                 }
+                self.scheduleAutoTuck()
             }
         }
     }
@@ -580,6 +765,7 @@ class AppInfoProvider {
                 hostingController.view.alpha = 1
                 hostingController.view.transform = .identity
             }
+            self.scheduleAutoTuck()
         }
     }
     
@@ -587,6 +773,11 @@ class AppInfoProvider {
         guard isVisible, let hostingController = hostingController else { return }
         
         DispatchQueue.main.async {
+            self.cancelAutoTuck()
+            self.isDockInUse = false
+            // The dock going away ends a shake-hidden stretch too, so the
+            // next app to open finds the dock showing.
+            self.isShakeHidden = false
             UIView.animate(
                 withDuration: Constants.standardAnimationDuration,
                 delay: 0,
@@ -632,6 +823,7 @@ class AppInfoProvider {
             return false
         }
         passURLSchemeToView(targetView)
+        scheduleAutoTuck()
         // On iPhone it may be coming forward into a half of the split screen.
         if let decoratedVC = targetView._viewDelegate() as? DecoratedAppSceneViewController,
            LCWindowSnapManager.shared.claimPhoneSplitRequest(forWindow: decoratedVC) {
@@ -744,6 +936,7 @@ class AppInfoProvider {
                 // The frame grows at once, away from the edge the dock keeps
                 // to, and the icon comes into the room it makes.
                 self.updateDockFrame(animated: false)
+                self.scheduleAutoTuck()
             }
         }
     }
@@ -805,14 +998,18 @@ class AppInfoProvider {
 
     @objc public func showDockFromHidden() {
         DispatchQueue.main.async {
+            self.isDockInUse = false
             self.isDockHidden = false
             self.updateDockFrame()
             self.setupEdgeGestureRecognizers()
+            self.scheduleAutoTuck()
         }
     }
     
     @objc public func hideDockToSide() {
         DispatchQueue.main.async {
+            self.cancelAutoTuck()
+            self.isDockInUse = false
             self.isDockHidden = true
             self.updateDockFrame()
             self.setupEdgeGestureRecognizers()
@@ -839,7 +1036,8 @@ class AppInfoProvider {
     }
     
     @objc private func handleEdgeSwipe(_ gesture: UIScreenEdgePanGestureRecognizer) {
-        guard isDockHidden, gesture.state == .began || gesture.state == .changed else {
+        // Shake-hidden, the dock stays gone until the next shake.
+        guard isDockHidden, !isShakeHidden, gesture.state == .began || gesture.state == .changed else {
             return
         }
         
@@ -864,9 +1062,9 @@ public struct MultitaskDockSwiftView: View {
     @EnvironmentObject var dockManager: MultitaskDockManager
     @State private var dragOffset = CGSize.zero
     @State private var isMoving: Bool = false
-    /// Whether the icons wiggle with a minus badge that closes each app's
-    /// window, after a long press on one of them.
-    @State private var isWigglingApps = false
+    /// How solid the dock's glass is, from Settings: 1 is the glass as it
+    /// comes, 0 leaves the icons floating on nothing.
+    @AppStorage("LCDockOpacity", store: LCUtils.appGroupUserDefault) private var dockOpacity: Double = 1.0
 
     /// The space inside the glass, the same the manager sizes the dock with.
     private var dynamicPadding: CGFloat {
@@ -907,6 +1105,23 @@ public struct MultitaskDockSwiftView: View {
         return frame.midX > screenWidth / 2
     }
 
+    /// The dock's glass, behind the panel and the tucked tab alike: Liquid
+    /// Glass where the system has it, the frosted material it had before
+    /// where it doesn't. The opacity setting fades this layer alone, so
+    /// the icons and the chevron stay solid.
+    @ViewBuilder
+    private var dockGlass: some View {
+        if #available(iOS 26.0, *), SharedModel.isLiquidGlassEnabled {
+            Color.clear
+                .glassEffect(.regular, in: .rect(cornerRadius: panelCornerRadius))
+        } else {
+            RoundedRectangle(cornerRadius: panelCornerRadius)
+                .fill(.ultraThinMaterial)
+                .strokeBorder(.white.opacity(0.18), lineWidth: 0.5)
+                .shadow(color: .black.opacity(0.25), radius: 18, y: 8)
+        }
+    }
+
     /// How much of the panel stays on screen while the dock is tucked into
     /// the edge. The chevron is centered in it.
     private var tuckedVisibleWidth: CGFloat {
@@ -920,29 +1135,20 @@ public struct MultitaskDockSwiftView: View {
     }
 
     /// The open dock: the apps, each with the dot the Mac's dock puts under
-    /// an app whose window shows, and a plus under them that adds an app.
+    /// an app whose window shows, a plus under them that adds an app, and a
+    /// home button under that. A long press on an app's icon closes it.
     private var panel: some View {
         VStack(spacing: MultitaskDockManager.Constants.dockContentSpacing) {
             ForEach(dockManager.apps) { app in
-                AppIconView(app: app, isWiggling: $isWigglingApps)
+                AppIconView(app: app)
                     .transition(.scale(scale: 0.5).combined(with: .opacity))
             }
-            DockAddAppButton(isWiggling: $isWigglingApps)
+            DockAddAppButton()
+            DockHomeButton()
         }
         .padding(dynamicPadding)
         // Room under the last app for its dot.
         .padding(.bottom, MultitaskDockManager.Constants.indicatorSpace)
-        // In wiggle mode a tap on the dock outside its icons ends it.
-        .background {
-            if isWigglingApps {
-                Color.clear
-                    .contentShape(.rect)
-                    .onTapGesture {
-                        isWigglingApps = false
-                    }
-                    .accessibilityHidden(true)
-            }
-        }
         // The whole panel takes drags.
         .contentShape(.rect(cornerRadius: panelCornerRadius))
         .transition(.opacity)
@@ -975,17 +1181,9 @@ public struct MultitaskDockSwiftView: View {
                     panel
                 }
             }
-            .modifier { content in
-                if #available(iOS 26.0, *), SharedModel.isLiquidGlassEnabled {
-                    content.glassEffect(.regular, in: .rect(cornerRadius: panelCornerRadius))
-                } else {
-                    content.background {
-                        RoundedRectangle(cornerRadius: panelCornerRadius)
-                            .fill(.ultraThinMaterial)
-                            .strokeBorder(.white.opacity(0.18), lineWidth: 0.5)
-                            .shadow(color: .black.opacity(0.25), radius: 18, y: 8)
-                    }
-                }
+            .background {
+                dockGlass
+                    .opacity(dockOpacity)
             }
             // The dock stays dark over any wallpaper or app. It sits on a
             // physical edge of the screen, so it lays out left to right in
@@ -993,6 +1191,9 @@ public struct MultitaskDockSwiftView: View {
             .environment(\.colorScheme, .dark)
             .environment(\.layoutDirection, .leftToRight)
             .scaleEffect(dockManager.isVisible ? 1.0 : 0.8)
+            // Shake-hidden, the dock is gone whole until the next shake.
+            .opacity(dockManager.isShakeHidden ? 0 : 1)
+            .allowsHitTesting(!dockManager.isShakeHidden)
             .offset(dragOffset)
             .frame(width: g.size.width, height: g.size.height, alignment: panelAlignment)
         }
@@ -1015,10 +1216,14 @@ public struct MultitaskDockSwiftView: View {
             DragGesture(minimumDistance: 8)
             .onChanged { value in
                 self.isMoving = true
+                // A finger on the dock holds the auto-tuck off.
+                dockManager.isDockInUse = true
+                dockManager.cancelAutoTuck()
                 self.dragOffset = value.translation
             }
             .onEnded { value in
                 self.isMoving = true
+                dockManager.isDockInUse = false
                 let frame = dockManager.hostingController?.view.frame ?? .zero
                 let settle = Animation.spring(response: MultitaskDockManager.Constants.longAnimationDuration, dampingFraction: MultitaskDockManager.Constants.standardSpringDamping)
                 let duration = MultitaskDockManager.Constants.longAnimationDuration
@@ -1067,25 +1272,14 @@ public struct MultitaskDockSwiftView: View {
                     self.dragOffset = .zero
                     self.isMoving = false
                 }
+                // Settled in its new place, the auto-tuck count starts again.
+                dockManager.scheduleAutoTuck()
             }
         )
         .animation(.spring(response: MultitaskDockManager.Constants.standardAnimationDuration, dampingFraction: MultitaskDockManager.Constants.standardSpringDamping), value: dockManager.isDockHidden)
         .animation(.spring(response: MultitaskDockManager.Constants.longAnimationDuration, dampingFraction: MultitaskDockManager.Constants.standardSpringDamping), value: dockManager.dockWidth)
         .animation(.spring(response: MultitaskDockManager.Constants.longAnimationDuration, dampingFraction: MultitaskDockManager.Constants.standardSpringDamping), value: dockManager.settingsChanged)
-        .animation(HomeDesign.modeChange, value: isWigglingApps)
-        .sensoryFeedback(.impact(weight: .medium), trigger: isWigglingApps) { _, isWiggling in
-            isWiggling
-        }
-        // Wiggle mode ends when the dock tucks into the edge or has no apps
-        // left.
-        .onChange(of: dockManager.isDockHidden) {
-            isWigglingApps = false
-        }
-        .onChange(of: dockManager.apps.isEmpty) { _, isEmpty in
-            if isEmpty {
-                isWigglingApps = false
-            }
-        }
+        .animation(.easeInOut(duration: MultitaskDockManager.Constants.standardAnimationDuration), value: dockManager.isShakeHidden)
     }
 
     public init() {}
@@ -1095,18 +1289,28 @@ extension Notification.Name {
     /// Posted as the multitask dock's plus button is tapped, for the Home
     /// Screen to offer the apps to open with multitasking.
     static let multitaskDockAddApp = Notification.Name("LCMultitaskDockAddApp")
+    /// Posted as the plus button is long pressed, for the Home Screen to
+    /// make room beside the app that shows and offer the apps for the
+    /// split screen's other half.
+    static let multitaskDockSplitApp = Notification.Name("LCMultitaskDockSplitApp")
 }
 
 // MARK: - Add App Button
-/// The plus under the dock's apps, which has the Home Screen offer the apps
-/// to open with multitasking. A circle the size of the apps' icons, as their
-/// placeholder is. Only a tap opens the apps on offer: a finger that moves is
-/// dragging the dock. In wiggle mode a tap ends it.
+/// The plus under the dock's apps. A tap has the Home Screen offer the
+/// apps to open with multitasking on their own; a long press offers them
+/// for the split screen's other half instead. A circle the size of the
+/// apps' icons, as their placeholder is. A finger that moves is dragging
+/// the dock, so the press lets go instead.
 @available(iOS 16.0, *)
 struct DockAddAppButton: View {
-    @Binding var isWiggling: Bool
     @EnvironmentObject var dockManager: MultitaskDockManager
     @State private var isPressed = false
+    @State private var isPressing = false
+    @State private var didLongPress = false
+    @State private var longPressWorkItem: DispatchWorkItem?
+
+    /// How long a press takes to count as a long one.
+    private let longPressDuration: TimeInterval = 0.5
 
     var body: some View {
         let iconSize = dockManager.adaptiveIconSize
@@ -1118,22 +1322,19 @@ struct DockAddAppButton: View {
             .scaleEffect(isPressed ? 0.92 : 1.0)
             .animation(.easeInOut(duration: 0.1), value: isPressed)
             .contentShape(.circle)
-            .onPressGesture(
-                onPress: {
-                    isPressed = true
-                },
-                onCancel: {
-                    isPressed = false
-                },
-                onRelease: { _ in
-                    isPressed = false
-                    if isWiggling {
-                        isWiggling = false
-                        return
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 0, coordinateSpace: .global)
+                    .onChanged { value in
+                        if !isPressing {
+                            beginPress()
+                        }
+                        if hypot(value.translation.width, value.translation.height) > MultitaskDockManager.Constants.tapSlop {
+                            cancelPress()
+                        }
                     }
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    offerApps()
-                }
+                    .onEnded { value in
+                        endPress(moved: hypot(value.translation.width, value.translation.height) > MultitaskDockManager.Constants.tapSlop)
+                    }
             )
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("zc.multitask.addApp".loc)
@@ -1141,28 +1342,452 @@ struct DockAddAppButton: View {
             .accessibilityAction {
                 offerApps()
             }
+            .accessibilityAction(named: Text(verbatim: "zc.multitask.addAppSplit".loc)) {
+                offerSplitApps()
+            }
+            .onDisappear {
+                longPressWorkItem?.cancel()
+                longPressWorkItem = nil
+                isPressing = false
+                isPressed = false
+                dockManager.isDockInUse = false
+            }
+    }
+
+    private func beginPress() {
+        isPressing = true
+        isPressed = true
+        didLongPress = false
+        dockManager.isDockInUse = true
+        dockManager.cancelAutoTuck()
+        let workItem = DispatchWorkItem { [self] in
+            didLongPress = true
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            offerSplitApps()
+        }
+        longPressWorkItem = workItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + longPressDuration, execute: workItem)
+    }
+
+    /// The finger moved: it's dragging the dock, not pressing the plus.
+    private func cancelPress() {
+        longPressWorkItem?.cancel()
+        longPressWorkItem = nil
+        isPressing = false
+        isPressed = false
+        dockManager.isDockInUse = false
+    }
+
+    private func endPress(moved: Bool) {
+        longPressWorkItem?.cancel()
+        longPressWorkItem = nil
+        isPressing = false
+        isPressed = false
+        dockManager.isDockInUse = false
+        guard !moved, !didLongPress else {
+            didLongPress = false
+            return
+        }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        offerApps()
     }
 
     private func offerApps() {
+        dockManager.scheduleAutoTuck()
         NotificationCenter.default.post(name: .multitaskDockAddApp, object: nil)
+    }
+
+    private func offerSplitApps() {
+        dockManager.scheduleAutoTuck()
+        NotificationCenter.default.post(name: .multitaskDockSplitApp, object: nil)
+    }
+}
+
+// MARK: - Home Button
+/// The home button under the plus, as a phone's home button behaves: a tap
+/// goes back to the Home Screen with the apps still running, a double tap
+/// brings up the app switcher, and a long press closes every app. A finger
+/// that moves is dragging the dock, so the press lets go instead.
+@available(iOS 16.0, *)
+struct DockHomeButton: View {
+    @EnvironmentObject var dockManager: MultitaskDockManager
+    @State private var isPressed = false
+    @State private var isPressing = false
+    @State private var didLongPress = false
+    @State private var longPressWorkItem: DispatchWorkItem?
+    @State private var pendingTapWorkItem: DispatchWorkItem?
+
+    /// How long the button waits for a second tap before the first counts
+    /// as a tap home, and how long a press takes to count as a long one.
+    private let doubleTapWindow: TimeInterval = 0.35
+    private let longPressDuration: TimeInterval = 0.5
+
+    var body: some View {
+        let iconSize = dockManager.adaptiveIconSize
+        Image(systemName: "house")
+            .font(.system(size: iconSize * 0.42, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: iconSize, height: iconSize)
+            .background(.white.opacity(isPressed ? 0.24 : 0.14), in: .circle)
+            .scaleEffect(isPressed ? 0.92 : 1.0)
+            .animation(.easeInOut(duration: 0.1), value: isPressed)
+            .contentShape(.circle)
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 0, coordinateSpace: .global)
+                    .onChanged { value in
+                        if !isPressing {
+                            beginPress()
+                        }
+                        if hypot(value.translation.width, value.translation.height) > MultitaskDockManager.Constants.tapSlop {
+                            cancelPress()
+                        }
+                    }
+                    .onEnded { value in
+                        endPress(moved: hypot(value.translation.width, value.translation.height) > MultitaskDockManager.Constants.tapSlop)
+                    }
+            )
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("zc.multitask.home".loc)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction {
+                dockManager.goHome()
+            }
+            .accessibilityAction(named: Text(verbatim: "zc.multitask.appSwitcher".loc)) {
+                dockManager.presentAppSwitcher()
+            }
+            .accessibilityAction(named: Text(verbatim: "zc.multitask.closeAllApps".loc)) {
+                dockManager.closeAllApps()
+            }
+            .onDisappear {
+                longPressWorkItem?.cancel()
+                pendingTapWorkItem?.cancel()
+                longPressWorkItem = nil
+                pendingTapWorkItem = nil
+                isPressing = false
+                isPressed = false
+                dockManager.isDockInUse = false
+            }
+    }
+
+    private func beginPress() {
+        isPressing = true
+        isPressed = true
+        didLongPress = false
+        dockManager.isDockInUse = true
+        dockManager.cancelAutoTuck()
+        let workItem = DispatchWorkItem { [self] in
+            didLongPress = true
+            dockManager.closeAllApps()
+        }
+        longPressWorkItem = workItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + longPressDuration, execute: workItem)
+    }
+
+    /// The finger moved: it's dragging the dock, not pressing home.
+    private func cancelPress() {
+        longPressWorkItem?.cancel()
+        longPressWorkItem = nil
+        isPressing = false
+        isPressed = false
+        dockManager.isDockInUse = false
+    }
+
+    private func endPress(moved: Bool) {
+        longPressWorkItem?.cancel()
+        longPressWorkItem = nil
+        isPressing = false
+        isPressed = false
+        dockManager.isDockInUse = false
+        guard !moved, !didLongPress else {
+            didLongPress = false
+            return
+        }
+        // A tap: if another tap is already waiting out its double-tap
+        // window, this is the second one and the switcher comes up;
+        // otherwise this tap waits, and goes home when the window passes.
+        if let pendingTapWorkItem {
+            pendingTapWorkItem.cancel()
+            self.pendingTapWorkItem = nil
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            dockManager.presentAppSwitcher()
+            return
+        }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        let workItem = DispatchWorkItem { [self] in
+            pendingTapWorkItem = nil
+            dockManager.goHome()
+        }
+        pendingTapWorkItem = workItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + doubleTapWindow, execute: workItem)
+    }
+}
+
+// MARK: - App Switcher
+/// The running apps as cards over the screen, as iOS's app switcher shows
+/// them: a card tap switches to that app, swiping a card up (or its cross)
+/// closes it, and a tap on the backdrop goes back.
+@available(iOS 16.0, *)
+struct MultitaskSwitcherView: View {
+    @EnvironmentObject var dockManager: MultitaskDockManager
+    @State private var snapshots: [String: UIView] = [:]
+    @State private var appeared = false
+
+    var body: some View {
+        GeometryReader { geometry in
+            let cardWidth = min(280, geometry.size.width * 0.66)
+            ZStack {
+                Rectangle()
+                    .fill(.ultraThinMaterial)
+                    .overlay(Color.black.opacity(0.3))
+                    .ignoresSafeArea()
+                    .onTapGesture {
+                        dockManager.dismissAppSwitcher()
+                    }
+                    .accessibilityHidden(true)
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .center, spacing: 18) {
+                        ForEach(dockManager.apps) { app in
+                            SwitcherCardView(
+                                app: app,
+                                snapshot: snapshots[app.appUUID],
+                                isFrontmost: app.appUUID == dockManager.frontmostAppUUID,
+                                cardWidth: cardWidth
+                            )
+                            .transition(.scale(scale: 0.85).combined(with: .opacity))
+                        }
+                    }
+                    .padding(.horizontal, 24)
+                    .frame(minWidth: geometry.size.width, minHeight: geometry.size.height)
+                }
+                .scaleEffect(appeared ? 1 : 0.94)
+                .opacity(appeared ? 1 : 0)
+            }
+        }
+        .environment(\.colorScheme, .dark)
+        .onAppear {
+            captureSnapshots()
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
+                appeared = true
+            }
+        }
+        .onChange(of: dockManager.apps.isEmpty) { _, isEmpty in
+            if isEmpty {
+                dockManager.dismissAppSwitcher()
+            }
+        }
+    }
+
+    /// A picture of each app's window as it stands, taken as the switcher
+    /// comes up. A minimized window has no picture to take; its card shows
+    /// the app's icon instead.
+    private func captureSnapshots() {
+        var captured: [String: UIView] = [:]
+        for app in dockManager.apps {
+            if let view = app.view, !view.isHidden, view.alpha >= 0.1,
+               let snapshot = view.snapshotView(afterScreenUpdates: false) {
+                captured[app.appUUID] = snapshot
+            }
+        }
+        snapshots = captured
+    }
+}
+
+/// One app's card in the switcher: its icon and name over a picture of its
+/// window, or its icon large when the window is out of sight.
+@available(iOS 16.0, *)
+struct SwitcherCardView: View {
+    let app: DockAppModel
+    let snapshot: UIView?
+    let isFrontmost: Bool
+    let cardWidth: CGFloat
+
+    @EnvironmentObject var dockManager: MultitaskDockManager
+    @State private var appIcon: UIImage?
+    @State private var dragOffset: CGFloat = 0
+    @State private var isClosing = false
+    @AppStorage("darkModeIcon", store: LCUtils.appGroupUserDefault) var darkModeIcon = false
+
+    /// How tall the picture area is: the window's own shape, kept within
+    /// reason for very tall or wide windows.
+    private var pictureHeight: CGFloat {
+        guard let bounds = app.view?.bounds, bounds.width > 0, bounds.height > 0 else {
+            return cardWidth * 0.75
+        }
+        return min(max(cardWidth * bounds.height / bounds.width, cardWidth * 0.5), cardWidth * 1.6)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Group {
+                    if let appIcon {
+                        Image(uiImage: appIcon)
+                            .resizable()
+                            .scaledToFill()
+                    } else {
+                        Color.white.opacity(0.12)
+                    }
+                }
+                .frame(width: 26, height: 26)
+                .clipShape(.rect(cornerRadius: 6))
+
+                Text(app.appName)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+
+                Spacer()
+
+                Button {
+                    close()
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 22))
+                        .foregroundStyle(.white.opacity(0.55))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("zc.multitask.closeApp".localizeWithFormat(app.appName))
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+
+            ZStack {
+                Color.white.opacity(0.08)
+                if let snapshot {
+                    WindowSnapshotView(snapshot: snapshot)
+                } else if let appIcon {
+                    Image(uiImage: appIcon)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: cardWidth * 0.4, height: cardWidth * 0.4)
+                        .clipShape(.rect(cornerRadius: cardWidth * 0.09))
+                        .opacity(0.9)
+                }
+            }
+            .frame(width: cardWidth, height: pictureHeight)
+            .clipped()
+        }
+        .frame(width: cardWidth)
+        .background(.white.opacity(0.1), in: .rect(cornerRadius: 20))
+        .overlay {
+            RoundedRectangle(cornerRadius: 20)
+                .strokeBorder(.white.opacity(isFrontmost ? 0.85 : 0.18), lineWidth: isFrontmost ? 2 : 0.5)
+        }
+        .shadow(color: .black.opacity(0.35), radius: 18, y: 8)
+        .offset(y: dragOffset)
+        .opacity(isClosing ? 0 : 1)
+        .onTapGesture {
+            guard !isClosing else {
+                return
+            }
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            dockManager.dismissAppSwitcher(switchingTo: app.appUUID)
+        }
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 12)
+                .onChanged { value in
+                    guard !isClosing else {
+                        return
+                    }
+                    // Up with the finger; down only a little, like iOS.
+                    dragOffset = value.translation.height < 0
+                        ? value.translation.height
+                        : value.translation.height * 0.25
+                }
+                .onEnded { value in
+                    guard !isClosing else {
+                        return
+                    }
+                    if value.translation.height < -90 || value.predictedEndTranslation.height < -180 {
+                        close()
+                    } else {
+                        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+                            dragOffset = 0
+                        }
+                    }
+                }
+        )
+        .onAppear {
+            loadAppIcon()
+        }
+    }
+
+    /// The card flies up and the app closes, as in iOS's switcher.
+    private func close() {
+        guard !isClosing else {
+            return
+        }
+        isClosing = true
+        UINotificationFeedbackGenerator().notificationOccurred(.warning)
+        withAnimation(.easeIn(duration: 0.22)) {
+            dragOffset = -420
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
+            (app.view?._viewDelegate() as? DecoratedAppSceneViewController)?.closeWindow()
+        }
+    }
+
+    private func loadAppIcon() {
+        if let appInfo = app.appInfo {
+            showIcon(of: appInfo)
+            return
+        }
+        let appName = app.appName
+        let appUUID = app.appUUID
+        DispatchQueue.global(qos: .userInitiated).async {
+            let found = AppInfoProvider.shared.findAppInfo(appName: appName, dataUUID: appUUID)
+            DispatchQueue.main.async {
+                if let found {
+                    showIcon(of: found)
+                }
+            }
+        }
+    }
+
+    private func showIcon(of appInfo: LCAppInfo) {
+        let isDark = darkModeIcon
+        if let icon = appInfo.cachedHomeScreenIconIsDarkIcon(isDark) {
+            appIcon = icon
+            return
+        }
+        appInfo.drawHomeScreenIconIsDarkIcon(isDark) {
+            appIcon = appInfo.cachedHomeScreenIconIsDarkIcon(isDark)
+        }
+    }
+}
+
+/// A snapshot view taken of an app's window, shown in its switcher card.
+struct WindowSnapshotView: UIViewRepresentable {
+    let snapshot: UIView
+
+    func makeUIView(context: Context) -> UIView {
+        let container = UIView()
+        container.backgroundColor = .clear
+        snapshot.frame = container.bounds
+        snapshot.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        container.addSubview(snapshot)
+        return container
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {
+        snapshot.frame = uiView.bounds
     }
 }
 
 // MARK: - App Icon View
+/// One app in the dock: a tap brings its window forward, a long press
+/// closes it outright.
 @available(iOS 16.0, *)
 struct AppIconView: View {
     let app: DockAppModel
-    /// Whether the dock's icons wiggle, each with a minus badge that closes
-    /// its app's window.
-    @Binding var isWiggling: Bool
     @State private var isPressed = false
     @State private var appIcon: UIImage?
     @State private var isLoading = true
-    /// Whether the finger whose long press started wiggle mode is still
-    /// down, so lifting it isn't taken for a tap.
+    /// Whether the finger whose long press closed the app is still down,
+    /// so lifting it isn't taken for a tap.
     @State private var isHoldingAfterLongPress = false
     @EnvironmentObject var dockManager: MultitaskDockManager
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("darkModeIcon", store: LCUtils.appGroupUserDefault) var darkModeIcon = false
 
     private var iconSize: CGFloat {
@@ -1173,17 +1798,6 @@ struct AppIconView: View {
     /// Picture.
     private var isWindowHidden: Bool {
         dockManager.hiddenAppUUIDs.contains(app.appUUID)
-    }
-
-    /// The size of the minus badge, smaller on a small dock.
-    private var badgeSize: CGFloat {
-        min(20, iconSize * 0.36)
-    }
-
-    /// A number that stays the same for this app, so its icon always
-    /// wiggles its own way, as on the Home Screen.
-    private var jiggleSeed: Int {
-        app.appUUID.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xFFFF }
     }
 
     var body: some View {
@@ -1239,7 +1853,7 @@ struct AppIconView: View {
         .simultaneousGesture(
             LongPressGesture(minimumDuration: 0.5, maximumDistance: 5)
                 .onEnded { _ in
-                    startWiggling()
+                    closeFromLongPress()
                 }
         )
         .contentShape(Rectangle())
@@ -1247,41 +1861,16 @@ struct AppIconView: View {
         .accessibilityLabel(app.appName)
         .accessibilityValue(isWindowHidden ? "Minimized" : "Open")
         .accessibilityAddTraits(.isButton)
-        // The badge sits over the icon, outside its gestures, so a tap on it
-        // only closes the window. It stays inside the icon's corner, since
-        // the dock's window may cut off anything past the panel.
-        .overlay(alignment: .topLeading) {
-            if isWiggling {
-                Button(action: closeAppWindow) {
-                    Label("Close \(app.appName)", systemImage: "minus")
-                        .labelStyle(.iconOnly)
-                        .font(.system(size: badgeSize * 0.5, weight: .bold))
-                        .foregroundStyle(.white)
-                        .frame(width: badgeSize, height: badgeSize)
-                        .background(.black.opacity(0.3), in: .circle)
-                        .background(.ultraThinMaterial, in: .circle)
-                        // A little room around the badge takes the tap too.
-                        .padding(4)
-                        .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .offset(x: -4, y: -4)
-                .transition(.scale.combined(with: .opacity))
-            }
+        .accessibilityAction(named: Text(verbatim: "zc.multitask.closeApp".localizeWithFormat(app.appName))) {
+            closeAppWindow()
         }
-        .homeJiggle(isActive: isWiggling && !reduceMotion, seed: jiggleSeed)
     }
 
-    /// Lifting the finger off the icon brings the app's window forward, or
-    /// in wiggle mode only ends it.
+    /// Lifting the finger off the icon brings the app's window forward.
     private func release(at location: CGPoint) {
         isPressed = false
         if isHoldingAfterLongPress {
             isHoldingAfterLongPress = false
-            return
-        }
-        if isWiggling {
-            isWiggling = false
             return
         }
         let impactFeedback = UIImpactFeedbackGenerator(style: .medium)
@@ -1289,12 +1878,13 @@ struct AppIconView: View {
         let _ = dockManager.bringMultitaskViewToFront(uuid: app.appUUID, from: location)
     }
 
-    /// Starts wiggle mode from a long press on the icon, while the finger is
-    /// still down.
-    private func startWiggling() {
+    /// A long press closes the app at once, while the finger is still
+    /// down: no minus badge to hunt for.
+    private func closeFromLongPress() {
         isPressed = false
         isHoldingAfterLongPress = true
-        isWiggling = true
+        UINotificationFeedbackGenerator().notificationOccurred(.warning)
+        closeAppWindow()
     }
 
     /// Closes the app's window, as its red dot does, which also takes the

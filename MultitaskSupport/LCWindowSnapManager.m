@@ -286,6 +286,11 @@ static const NSTimeInterval LCPhoneSplitRequestLifetime = 30.0;
 }
 
 - (void)snapWindow:(DecoratedAppSceneViewController *)window toSlot:(LCWindowSnapSlot)slot {
+    // On iPhone a snapped window takes a half of the split screen.
+    if (LCWindowSnapManager.usesPhoneLayout) {
+        [self snapPhoneWindow:window toSlot:slot];
+        return;
+    }
     UIView *hostView = window.view.superview;
     if (!hostView || slot == LCWindowSnapSlotNone) {
         return;
@@ -524,15 +529,12 @@ static const NSTimeInterval LCPhoneSplitRequestLifetime = 30.0;
     if (first && first.view.superview == hostView && !first.view.hidden) {
         return YES;
     }
-    // Otherwise the frontmost app showing, if it fills the screen, moves up
-    // to make room.
+    // Otherwise the frontmost app showing moves up to make room, filling
+    // the screen or floating.
     for (UIView *view in hostView.subviews.reverseObjectEnumerator) {
         DecoratedAppSceneViewController *window = (id)view._viewDelegate;
-        if (![window isKindOfClass:DecoratedAppSceneViewController.class] || view.hidden || view.alpha < 0.01) {
+        if (![window isKindOfClass:DecoratedAppSceneViewController.class] || view.hidden || view.alpha < 0.01 || window.isStashed) {
             continue;
-        }
-        if (!window.isMaximized) {
-            return NO;
         }
         [self snapPhoneWindow:window toSlot:LCWindowSnapSlotFirst];
         return YES;
@@ -547,6 +549,11 @@ static const NSTimeInterval LCPhoneSplitRequestLifetime = 30.0;
     UIView *hostView = window.view.superview;
     if (!hostView || slot == LCWindowSnapSlotNone) {
         return;
+    }
+    // The second half waits for an app in the first: with none there, the
+    // window takes the first half and the second offers its apps.
+    if (slot == LCWindowSnapSlotSecond && (!_first || _first == window) && _second != window) {
+        slot = LCWindowSnapSlotFirst;
     }
     NSMutableArray<DecoratedAppSceneViewController *> *leaving = [NSMutableArray array];
     for (DecoratedAppSceneViewController *other in @[_first ?: (id)NSNull.null, _second ?: (id)NSNull.null]) {

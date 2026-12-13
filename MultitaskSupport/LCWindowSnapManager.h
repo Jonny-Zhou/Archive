@@ -106,7 +106,7 @@ API_AVAILABLE(ios(16.0))
 /// app in the dock, as `window`'s green button does.
 - (void)makeFullScreenFromPhoneSplit:(DecoratedAppSceneViewController *)window;
 /// Makes room beside the app that shows for an app added from the multitask
-/// dock: an app filling the screen goes into the first half, and in a split
+/// dock: the app that shows goes into the first half, and in a split
 /// screen the second half takes the new app. Says whether an app shows to go
 /// beside; with none, the new app fills the screen.
 - (BOOL)prepareToAddPhoneSplitAppInView:(UIView *)hostView NS_SWIFT_NAME(prepareToAddPhoneSplitApp(in:));

@@ -157,6 +157,9 @@ final class HomeScreenModel {
     var isOpeningSplitApp = false
     /// Whether the apps the multitask dock's plus offers show.
     var isAddingMultitaskApp = false
+    /// What the app picked from those offers does: open on its own, or go
+    /// into a half of the split screen, as the plus's long press asks.
+    var multitaskAddMode: MultitaskAddMode = .plain
     @ObservationIgnored var launchZoomContinuation: CheckedContinuation<Void, Never>?
 
     /// The recent apps the iPad's dock keeps, as saved, including any that

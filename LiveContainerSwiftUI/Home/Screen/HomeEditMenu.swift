@@ -4,6 +4,7 @@
 //
 
 import SwiftUI
+import UIKit
 
 /// Edit, the glass capsule edit mode shows at the top left, as iOS's does,
 /// and its menu: Add Widget, which opens the widget gallery, Customize, which
@@ -36,6 +37,15 @@ struct HomeEditMenu: View {
         }
         // Its items' symbols white, as iOS's are, not in the accent.
         .tint(.primary)
+        // A long press skips the menu and goes straight to installing from
+        // Files, the menu's IPA item; a tap still opens the menu.
+        .onLongPressGesture(minimumDuration: 0.45) {
+            guard !coordinator.isInstalling else {
+                return
+            }
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            model.chooseIPA()
+        }
         .wallpaperPicker(isPresented: $isChoosingWallpaper)
     }
 

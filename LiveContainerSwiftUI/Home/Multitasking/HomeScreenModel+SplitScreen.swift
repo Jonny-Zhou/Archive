@@ -31,6 +31,29 @@ extension HomeScreenModel {
         openForSplitScreen(app, into: .second)
     }
 
+    /// The multitask dock's plus, long pressed: makes room beside the app
+    /// that shows, and the second half offers the apps to open there. With
+    /// both halves taken, the offers replace the second half's app; with
+    /// no app showing, the offers pick the first half's app, and the
+    /// second half offers its apps after it.
+    func beginSplitScreenFromDock() {
+        guard SharedModel.isPhone else {
+            beginAddingMultitaskApp()
+            return
+        }
+        let manager: LCWindowSnapManager = LCWindowSnapManager.shared
+        if manager.prepareToAddPhoneSplitApp(in: MultitaskDockManager.shared.windowHostingView) {
+            // Room made: the second half offers its apps itself.
+            guard !manager.isAwaitingSecondPhoneSplitApp else {
+                return
+            }
+            multitaskAddMode = .splitSecond
+        } else {
+            multitaskAddMode = .splitFirst
+        }
+        isAddingMultitaskApp = true
+    }
+
     /// Stops waiting for a second app: the first fills the screen again.
     func cancelSplitScreenPicker() {
         LCWindowSnapManager.shared.cancelPhoneSplit()

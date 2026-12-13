@@ -21298,6 +21298,42 @@
         }
       }
     },
+    "lc.settings.dockOpacity" : {
+      "comment" : "Multitask settings: slider for how solid the multitask dock glass is.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dock Opacity"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "快捷栏透明度"
+          }
+        }
+      }
+    },
+    "lc.settings.shakeToHideDock" : {
+      "comment" : "Multitask settings: toggle to hide the multitask dock by shaking the device.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Shake to Hide Dock"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "摇一摇隐藏快捷栏"
+          }
+        }
+      }
+    },
     "lc.settings.dontSign" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -33435,6 +33471,96 @@
         }
       }
     },
+    "zc.multitask.addAppSplit" : {
+      "comment" : "Accessibility action on the multitask dock's plus button: pick an app to open beside the one showing, in the split screen.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open in Split Screen"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "分屏打开"
+          }
+        }
+      }
+    },
+    "zc.multitask.home" : {
+      "comment" : "Multitask dock: the home button under the plus. A tap goes to the Home Screen.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Home"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "主页"
+          }
+        }
+      }
+    },
+    "zc.multitask.appSwitcher" : {
+      "comment" : "Multitask dock: the app switcher the home button double tap brings up.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "App Switcher"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "后台切换"
+          }
+        }
+      }
+    },
+    "zc.multitask.closeAllApps" : {
+      "comment" : "Multitask dock: closing every running app from the home button long press.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Close All Apps"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "关闭所有应用"
+          }
+        }
+      }
+    },
+    "zc.multitask.closeApp" : {
+      "comment" : "Multitask dock and app switcher: closing one app, named by the placeholder.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Close %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "关闭%@"
+          }
+        }
+      }
+    },
     "zc.multitask.addApp.noApps" : {
       "comment" : "Shown by the multitask dock's Add App when every app that can run with multitasking is already open.",
       "extractionState" : "manual",
@@ -36689,6 +36815,114 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此照片无法打开。请尝试其他照片。"
+          }
+        }
+      }
+    },
+    "zc.window.bottomHalf" : {
+      "comment" : "Window arrange menu: put the window in the bottom half of the screen.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bottom Half"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下半屏"
+          }
+        }
+      }
+    },
+    "zc.window.fillScreen" : {
+      "comment" : "Window arrange menu: fill the screen with the window.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Full Screen"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全屏"
+          }
+        }
+      }
+    },
+    "zc.window.float" : {
+      "comment" : "Window arrange menu: float the window instead of filling the screen or a half of it.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Float"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "浮动"
+          }
+        }
+      }
+    },
+    "zc.window.leftHalf" : {
+      "comment" : "Window arrange menu: put the window in the left half of the screen.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Left Half"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "左半屏"
+          }
+        }
+      }
+    },
+    "zc.window.rightHalf" : {
+      "comment" : "Window arrange menu: put the window in the right half of the screen.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Right Half"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "右半屏"
+          }
+        }
+      }
+    },
+    "zc.window.topHalf" : {
+      "comment" : "Window arrange menu: put the window in the top half of the screen.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Top Half"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上半屏"
           }
         }
       }
