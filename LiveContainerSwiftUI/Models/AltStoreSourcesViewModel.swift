@@ -265,12 +265,32 @@ final class AltStoreSourcesViewModel: ObservableObject {
     private var sourceBadgeColorHex: [String: String] = [:]
     private static let badgeColorsKey = "LCSourceBadgeColors"
     private let defaultsKey = "LCAltStoreSourceURLs"
-    /// Built-in source (Ann's own AltSource collection): seeded into
-    /// the stored list once, so it comes preinstalled on fresh and
-    /// existing installs alike. The seed flag is set when the seed
-    /// runs — if the user later removes the source, it stays removed.
-    private static let builtInSourceURLString = "https://raw.githubusercontent.com/vaeann/AltSource/main/apps-all.json"
+    /// Built-in source (Jonny's own feed since 2026-12-13): seeded
+    /// into the stored list once, so it comes preinstalled on fresh
+    /// and existing installs alike. The seed flag is set when the
+    /// seed runs — if the user later removes the source, it stays
+    /// removed. Which feed is built in depends on the build: the
+    /// combined LC+SideStore build points at the combined feed,
+    /// the standalone nightly at the nightly feed. The combined
+    /// build is recognised by the bundled SideStore app framework,
+    /// which packaging strips from the standalone IPA.
+    private static let combinedBuiltInSourceURLString = "https://github.com/Jonny-Zhou/LiveContainer/releases/download/1.0/apps_ss_lc.json"
+    private static let standaloneBuiltInSourceURLString = "https://github.com/Jonny-Zhou/LiveContainer/releases/download/nightly/apps_nightly.json"
+    /// The built-in source before 2026-12-13 (Ann's AltSource
+    /// collection); existing installs get it swapped in place.
+    private static let legacyBuiltInSourceURLString = "https://raw.githubusercontent.com/vaeann/AltSource/main/apps-all.json"
+    private static var builtInSourceURLString: String {
+        let sideStoreApp = Bundle.main.bundleURL
+            .appendingPathComponent("Frameworks/SideStoreApp.framework")
+        return FileManager.default.fileExists(atPath: sideStoreApp.path)
+            ? combinedBuiltInSourceURLString
+            : standaloneBuiltInSourceURLString
+    }
     private static let builtInSourceSeededKey = "LCBuiltInSourceSeededV1"
+    /// The built-in URL last seeded/migrated to, so a later
+    /// variant switch (standalone <-> combined, same container)
+    /// swaps the seeded entry instead of stacking both.
+    private static let builtInSourceURLKey = "LCBuiltInSourceURL"
     /// When the last full refresh ran (any path: initial load, manual,
     /// auto). Persisted so the auto-refresh throttle survives the view
     /// being recreated — see autoRefreshSourcesIfNeeded.
@@ -479,12 +499,42 @@ final class AltStoreSourcesViewModel: ObservableObject {
     
     private func seedBuiltInSourceIfNeeded(_ stored: [String]) -> [String] {
         let defaults = UserDefaults.standard
-        guard !defaults.bool(forKey: Self.builtInSourceSeededKey) else { return stored }
-        defaults.set(true, forKey: Self.builtInSourceSeededKey)
-        guard !stored.contains(Self.builtInSourceURLString) else { return stored }
+        let builtIn = Self.builtInSourceURLString
+        let wasSeeded = defaults.bool(forKey: Self.builtInSourceSeededKey)
+        let lastSeeded = defaults.string(forKey: Self.builtInSourceURLKey)
         var seeded = stored
-        seeded.insert(Self.builtInSourceURLString, at: 0)
-        defaults.set(seeded, forKey: defaultsKey)
+        var changed = false
+
+        // Swap a previously seeded built-in entry in place: the
+        // pre-2026-12-13 legacy feed on installs that predate the
+        // URL record, or the other variant's feed after a
+        // standalone <-> combined switch. A built-in the user
+        // removed is absent here and stays removed.
+        let replaceable = lastSeeded ?? Self.legacyBuiltInSourceURLString
+        if replaceable != builtIn, let index = seeded.firstIndex(of: replaceable) {
+            if seeded.contains(builtIn) {
+                seeded.remove(at: index)
+            } else {
+                seeded[index] = builtIn
+            }
+            if disabledSourceURLs.remove(replaceable) != nil {
+                disabledSourceURLs.insert(builtIn)
+                defaults.set(Array(disabledSourceURLs), forKey: Self.disabledSourcesKey)
+            }
+            changed = true
+        }
+
+        if !wasSeeded {
+            defaults.set(true, forKey: Self.builtInSourceSeededKey)
+            if !seeded.contains(builtIn) {
+                seeded.insert(builtIn, at: 0)
+                changed = true
+            }
+        }
+        defaults.set(builtIn, forKey: Self.builtInSourceURLKey)
+        if changed {
+            defaults.set(seeded, forKey: defaultsKey)
+        }
         return seeded
     }
     
