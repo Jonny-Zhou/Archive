@@ -19,7 +19,7 @@ permissions:
 jobs:
   build:
     name: Build IPA (Xcode)
-    runs-on: macos-26
+    runs-on: xcode-27
     outputs:
       version: ${{ steps.meta.outputs.version }}
       build: ${{ steps.meta.outputs.build }}
@@ -271,7 +271,12 @@ jobs:
           }
           versions = app.get("versions", [])
           if versions and versions[0].get("version") == version and versions[0].get("buildVersion") == build:
-              versions[0] = entry
+              # Same version republish (e.g. workflow-only commit): swap IPA/size
+              # but keep the published changelog and date.
+              versions[0]["size"] = size
+              versions[0]["downloadURL"] = url
+              desc = versions[0].get("localizedDescription", desc)
+              now = versions[0].get("date", now)
           else:
               versions.insert(0, entry)
           app["versions"] = versions
