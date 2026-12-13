@@ -1,7 +1,7 @@
 {
-  "version": "3.3.3",
-  "sha256": "7a8a0e5278e7d36f59d4bbab3533e6115aeef42e968d96e21a807d592c502592",
+  "version": "3.3.4",
+  "sha256": "c6fa17a6ff1169a169398ebb0dd6664a4e86ea912d22496df230431231a15e93",
   "url": "https://cdn.jsdelivr.net/gh/JonnyZhou8/LiveContainer@lchome/LCHome.dylib",
   "url_github": "https://raw.githubusercontent.com/JonnyZhou8/LiveContainer/lchome/LCHome.dylib",
-  "notes": "更新策略改版：优先直连 GitHub；直连不行再测各镜像连通与速度，选最快且版本最新的镜像下载。"
+  "notes": "更新策略定版：先测直连 GitHub 连通性，通就全程直连；不通才测镜像连通与速度，选最快可用的镜像。"
 }
