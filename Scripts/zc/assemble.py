@@ -13,6 +13,10 @@ resource steps Xcode would:
   Script copies, and LCVersionInfo, which that script adds.
 - No asset catalog compiler exists on Linux, so the app icon and images become loose
   PNG files. Asset catalog colors are skipped (the code falls back to system colors).
+  The app icon's dark and tinted variants ride in the prebuilt Assets.car next to
+  this script (assets/Assets.car, compiled from the AppIcon set alone; regenerate
+  with assets/make-icon-car.sh), which is copied into the app root so iOS 18+
+  follows the system appearance for the primary icon.
 - The prebuilt OpenSSL and CydiaSubstrate frameworks, without headers.
 - The license texts the About page shows, in Licenses/, as the Xcode target's Run
   Script copies them.
@@ -183,12 +187,21 @@ def make_info_plist(target_name, bundle_dir):
 
 def main_app_plist(app):
     info = make_info_plist('LiveContainer', app)
-    # No Assets.car: name loose icon files the way actool lists them, keeping the
-    # array shapes LCUtils.m edits for the grey multi-LiveContainer icon.
+    # Name loose icon files the way actool lists them, keeping the array shapes
+    # LCUtils.m edits for the grey multi-LiveContainer icon. When the prebuilt
+    # Assets.car ships (assets/Assets.car), CFBundleIconName joins them the way
+    # actool's partial Info.plist writes it, so iOS takes the primary icon (and
+    # its dark and tinted variants) from the catalog.
     info.pop('CFBundleIconName', None)
-    info['CFBundleIcons'] = {'CFBundlePrimaryIcon': {'CFBundleIconFiles': ['AppIcon60x60']}}
+    car = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'assets', 'Assets.car')
+    primary = {'CFBundleIconFiles': ['AppIcon60x60']}
+    primary_ipad = {'CFBundleIconFiles': ['AppIcon60x60', 'AppIcon76x76', 'AppIcon83.5x83.5']}
+    if os.path.exists(car):
+        primary['CFBundleIconName'] = 'AppIcon'
+        primary_ipad['CFBundleIconName'] = 'AppIcon'
+    info['CFBundleIcons'] = {'CFBundlePrimaryIcon': primary}
     # AppIcon83.5x83.5 is the iPad Pro and other all-screen iPads' Home Screen size.
-    info['CFBundleIcons~ipad'] = {'CFBundlePrimaryIcon': {'CFBundleIconFiles': ['AppIcon60x60', 'AppIcon76x76', 'AppIcon83.5x83.5']}}
+    info['CFBundleIcons~ipad'] = {'CFBundlePrimaryIcon': primary_ipad}
     info['CFBundleIconFile'] = 'AppIcon'
     names = alternate_icon_names()
     if names:
@@ -391,7 +404,11 @@ def compile_asset_catalog(app, catalog, icon_name):
                             ('AppIcon76x76@2x~ipad.png', 152), ('AppIcon83.5x83.5@2x~ipad.png', 167),
                             ('AppIcon.png', 1024)):
                 magick(src, '-resize', f'{px}x{px}', '-strip', os.path.join(app, out))
-            note(f'{entry}: loose AppIcon PNGs (no dark or tinted variants without Assets.car)')
+            note(f'{entry}: loose AppIcon PNGs')
+            car = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'assets', 'Assets.car')
+            if os.path.exists(car):
+                shutil.copyfile(car, os.path.join(app, 'Assets.car'))
+                note(f'{entry}: prebuilt Assets.car (dark and tinted icon variants)')
         elif kind == '.imageset':
             with open(os.path.join(path, 'Contents.json'), encoding='utf-8') as f:
                 images = json.load(f)['images']
