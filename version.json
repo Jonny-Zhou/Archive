@@ -1,7 +1,7 @@
 {
-  "version": "3.3.4",
-  "sha256": "c6fa17a6ff1169a169398ebb0dd6664a4e86ea912d22496df230431231a15e93",
+  "version": "3.3.5",
+  "sha256": "1b2632191e00dbf579c42d860e11dc219f420b7d729f8f706055e5b75bc58ec8",
   "url": "https://cdn.jsdelivr.net/gh/JonnyZhou8/LiveContainer@lchome/LCHome.dylib",
   "url_github": "https://raw.githubusercontent.com/JonnyZhou8/LiveContainer/lchome/LCHome.dylib",
-  "notes": "更新策略定版：先测直连 GitHub 连通性，通就全程直连；不通才测镜像连通与速度，选最快可用的镜像。"
+  "notes": "设置页改版：壁纸预览与下方设置选项合并为同一块玻璃面板；上次检查时间显示完整。"
 }
