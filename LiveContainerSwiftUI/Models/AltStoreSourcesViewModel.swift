@@ -265,31 +265,26 @@ final class AltStoreSourcesViewModel: ObservableObject {
     private var sourceBadgeColorHex: [String: String] = [:]
     private static let badgeColorsKey = "LCSourceBadgeColors"
     private let defaultsKey = "LCAltStoreSourceURLs"
-    /// Built-in source (Jonny's own feed since 2026-12-13): seeded
-    /// into the stored list once, so it comes preinstalled on fresh
-    /// and existing installs alike. The seed flag is set when the
-    /// seed runs — if the user later removes the source, it stays
-    /// removed. Which feed is built in depends on the build: the
-    /// combined LC+SideStore build points at the combined feed,
-    /// the standalone nightly at the nightly feed. The combined
-    /// build is recognised by the bundled SideStore app framework,
-    /// which packaging strips from the standalone IPA.
-    private static let combinedBuiltInSourceURLString = "https://github.com/Jonny-Zhou/LiveContainer/releases/download/1.0/apps_ss_lc.json"
-    private static let standaloneBuiltInSourceURLString = "https://github.com/Jonny-Zhou/LiveContainer/releases/download/nightly/apps_nightly.json"
-    /// The built-in source before 2026-12-13 (Ann's AltSource
-    /// collection); existing installs get it swapped in place.
-    private static let legacyBuiltInSourceURLString = "https://raw.githubusercontent.com/vaeann/AltSource/main/apps-all.json"
-    private static var builtInSourceURLString: String {
-        let sideStoreApp = Bundle.main.bundleURL
-            .appendingPathComponent("Frameworks/SideStoreApp.framework")
-        return FileManager.default.fileExists(atPath: sideStoreApp.path)
-            ? combinedBuiltInSourceURLString
-            : standaloneBuiltInSourceURLString
-    }
+    /// Built-in source (Ann's AltSource collection): seeded into
+    /// the stored list once, so it comes preinstalled on fresh and
+    /// existing installs alike. The seed flag is set when the seed
+    /// runs — if the user later removes the source, it stays
+    /// removed. Both the combined and standalone builds use this
+    /// same LC built-in source; only SideStore's own built-in
+    /// source points at Jonny's feed.
+    private static let builtInSourceURLString = "https://raw.githubusercontent.com/vaeann/AltSource/main/apps-all.json"
+    /// Built-in URLs briefly seeded by builds #88-#91 on
+    /// 2026-12-13. Installs that recorded one of these as their
+    /// seeded built-in get that entry swapped back to the
+    /// AltSource collection in place.
+    private static let supersededBuiltInSourceURLStrings: Set<String> = [
+        "https://github.com/Jonny-Zhou/LiveContainer/releases/download/1.0/apps_ss_lc.json",
+        "https://github.com/Jonny-Zhou/LiveContainer/releases/download/nightly/apps_nightly.json",
+    ]
     private static let builtInSourceSeededKey = "LCBuiltInSourceSeededV1"
-    /// The built-in URL last seeded/migrated to, so a later
-    /// variant switch (standalone <-> combined, same container)
-    /// swaps the seeded entry instead of stacking both.
+    /// The built-in URL last seeded/migrated to. This identifies
+    /// the seeded entry for migration without touching sources
+    /// the user added manually.
     private static let builtInSourceURLKey = "LCBuiltInSourceURL"
     /// When the last full refresh ran (any path: initial load, manual,
     /// auto). Persisted so the auto-refresh throttle survives the view
@@ -505,19 +500,25 @@ final class AltStoreSourcesViewModel: ObservableObject {
         var seeded = stored
         var changed = false
 
-        // Swap a previously seeded built-in entry in place: the
-        // pre-2026-12-13 legacy feed on installs that predate the
-        // URL record, or the other variant's feed after a
-        // standalone <-> combined switch. A built-in the user
-        // removed is absent here and stays removed.
-        let replaceable = lastSeeded ?? Self.legacyBuiltInSourceURLString
-        if replaceable != builtIn, let index = seeded.firstIndex(of: replaceable) {
+        // Builds #88-#91 briefly seeded Jonny's own feed as the
+        // LC built-in. If the recorded seeded entry is one of
+        // those URLs, swap it back to the AltSource collection
+        // in place, carrying its disabled state over. If the
+        // collection is already present as a separate entry,
+        // drop the superseded seeded entry instead of stacking
+        // a duplicate. A seeded entry the user removed is
+        // absent here and stays removed; manually added sources
+        // (including Jonny's feed added by hand, which has no
+        // matching seeded record) are left alone.
+        if let lastSeeded,
+           Self.supersededBuiltInSourceURLStrings.contains(lastSeeded),
+           let index = seeded.firstIndex(of: lastSeeded) {
             if seeded.contains(builtIn) {
                 seeded.remove(at: index)
             } else {
                 seeded[index] = builtIn
             }
-            if disabledSourceURLs.remove(replaceable) != nil {
+            if disabledSourceURLs.remove(lastSeeded) != nil {
                 disabledSourceURLs.insert(builtIn)
                 defaults.set(Array(disabledSourceURLs), forKey: Self.disabledSourcesKey)
             }
