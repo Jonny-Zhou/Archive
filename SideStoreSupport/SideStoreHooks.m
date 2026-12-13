@@ -331,6 +331,81 @@ void SideStoreSettingsViewController_hook_copyVersionLabelTapped(id self, SEL cm
 /// Every lookup is guarded and fails soft: if a future
 /// SideStore binary renames a class or ivar, the patch
 /// simply does nothing instead of crashing SideStore.
+///
+/// MARK: Card patch safety (kill switch, logging, auto-disable)
+///
+/// #98 crashed SideStore on open (black screen). #97's
+/// card code was inert on device (its hooks targeted a
+/// nonexistent selector and the wrong object), so #98
+/// was the first build where the container, BFS context
+/// scan, and tick paths actually ran — and one of them
+/// takes SideStore down during first view setup. #99
+/// therefore ships the card feature OFF by default
+/// (minimal safe mode: only the inline-marker
+/// suppression runs, through the simple ivar-hide path)
+/// so SideStore definitely opens; the card returns in
+/// #100 once the path is proven on device. Setting
+/// LCSSCardPatchEnabled in defaults opts in early.
+/// Independently, two caught exceptions anywhere in the
+/// patch disable it for the rest of the session (hooks
+/// become pass-through, timer stops, container and
+/// inset are rolled back). Diagnostics land in
+/// Documents/LCSSCard/log.txt inside the LC container.
+static BOOL SSCardFeatureEnabled(void)
+{
+    return [[NSUserDefaults standardUserDefaults] boolForKey:@"LCSSCardPatchEnabled"];
+}
+
+static void SSCardLog(NSString* format, ...)
+{
+    @try {
+        va_list args;
+        va_start(args, format);
+        NSString* message = [[NSString alloc] initWithFormat:format arguments:args];
+        va_end(args);
+        NSString* docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+        if (!docs) {
+            return;
+        }
+        NSString* dir = [docs stringByAppendingPathComponent:@"LCSSCard"];
+        [[NSFileManager defaultManager] createDirectoryAtPath:dir
+                                  withIntermediateDirectories:YES
+                                                   attributes:nil
+                                                        error:nil];
+        NSString* path = [dir stringByAppendingPathComponent:@"log.txt"];
+        if (![[NSFileManager defaultManager] fileExistsAtPath:path]) {
+            [[NSFileManager defaultManager] createFileAtPath:path contents:nil attributes:nil];
+        }
+        NSFileHandle* handle = [NSFileHandle fileHandleForWritingAtPath:path];
+        if (!handle) {
+            return;
+        }
+        unsigned long long size = [handle seekToEndOfFile];
+        if (size > 256 * 1024) {
+            [handle truncateFileAtOffset:0];
+            [handle seekToEndOfFile];
+        }
+        NSString* line = [NSString stringWithFormat:@"%@ %@\n", [NSDate date], message];
+        [handle writeData:[line dataUsingEncoding:NSUTF8StringEncoding]];
+        [handle closeFile];
+    } @catch (NSException* exception) {
+    }
+}
+
+static BOOL SSPatchSessionDisabled = NO;
+static NSInteger SSPatchExceptionCount = 0;
+static void SSApplySessionDisable(void);
+
+static void SSNotePatchException(NSException* exception, const char* where)
+{
+    SSCardLog(@"exception at %s: %@ (%@)", where, exception.name, exception.reason);
+    if (++SSPatchExceptionCount >= 2 && !SSPatchSessionDisabled) {
+        SSPatchSessionDisabled = YES;
+        SSCardLog(@"patch auto-disabled for this session after %ld exceptions",
+                  (long)SSPatchExceptionCount);
+        SSApplySessionDisable();
+    }
+}
 
 static Class SSClassByNames(NSArray<NSString*>* names)
 {
@@ -583,6 +658,9 @@ static UILabel* SSFindMarkerLabel(UIView* view, NSUInteger depth)
 /// after layout is still caught within half a second.
 static void SSProcessCellMarker(UICollectionViewCell* cell)
 {
+    if (SSPatchSessionDisabled) {
+        return;
+    }
     @try {
         UIView* markerView = SSGetIvarObject(cell, @"updateMarkerView");
         UILabel* markerLabel = SSGetIvarObject(cell, @"updateMarkerLabel");
@@ -607,10 +685,14 @@ static void SSProcessCellMarker(UICollectionViewCell* cell)
         }
         objc_setAssociatedObject(cell, kSSCapturedMarkerVersionKey, version,
                                  OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        if ([markerView isKindOfClass:UIView.class] && !markerView.hidden) {
+        // Never hide the cell or its content view, whatever
+        // the ivars resolve to.
+        if ([markerView isKindOfClass:UIView.class] && !markerView.hidden &&
+            markerView != (UIView*)cell && markerView != cell.contentView) {
             markerView.hidden = YES;
         }
     } @catch (NSException* exception) {
+        SSNotePatchException(exception, "SSProcessCellMarker");
     }
 }
 
@@ -618,25 +700,90 @@ static void SSProcessCellMarker(UICollectionViewCell* cell)
 
 static const void* kSSContextKey = &kSSContextKey;
 
+/// Only read ivars whose declared type can plausibly
+/// lead to a context: plain id, SideStore-module
+/// classes, or known Foundation collection/context
+/// classes. Everything else (UIKit object graphs, weak
+/// delegates typed as UIKit classes, blocks) is never
+/// touched — reading arbitrary Swift ivars with
+/// object_getIvar and messaging the result is how a
+/// dangling weak/unowned slot becomes a hard crash
+/// that @try cannot catch.
+static BOOL SSIvarTypeIsSafeToRead(const char* type)
+{
+    if (!type || type[0] != '@') {
+        return NO;
+    }
+    if (type[1] == '?') {
+        return NO; // block ivar: leads nowhere, skip
+    }
+    if (type[1] == '\0') {
+        return YES; // plain id
+    }
+    if (type[1] != '"') {
+        return NO;
+    }
+    NSString* encoding = [NSString stringWithUTF8String:type];
+    if ([encoding containsString:@"SideStore"]) {
+        return YES;
+    }
+    static NSArray<NSString*>* safeClasses = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        safeClasses = @[@"NSFetchedResultsController", @"NSManagedObjectContext",
+                        @"NSArray", @"NSMutableArray", @"NSSet", @"NSMutableSet",
+                        @"NSDictionary", @"NSMutableDictionary", @"NSOrderedSet",
+                        @"NSMutableOrderedSet"];
+    });
+    for (NSString* name in safeClasses) {
+        if ([encoding containsString:name]) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
+/// Only follow values that can plausibly lead to a
+/// context: the context/FRC themselves, collections,
+/// or SideStore-module objects.
+static BOOL SSGraphValueIsFollowable(id value)
+{
+    if (!value) {
+        return NO;
+    }
+    if ([value isKindOfClass:NSFetchedResultsController.class] ||
+        [value isKindOfClass:NSManagedObjectContext.class] ||
+        [value isKindOfClass:NSArray.class] ||
+        [value isKindOfClass:NSSet.class] ||
+        [value isKindOfClass:NSDictionary.class]) {
+        return YES;
+    }
+    return [NSStringFromClass([value class]) containsString:@"SideStore"];
+}
+
 /// Breadth-first scan of the page's object graph for a
 /// fetched results controller or managed object context.
 /// Fixed ivar names proved fragile (the data sources are
 /// Swift generics with lazy storage), so walk ivars
-/// generically: seeds are the page and the collection
-/// view's data source/delegate; deeper levels follow
-/// SideStore-module objects and collections only.
+/// generically — but only through the type/value
+/// filters above, depth ≤ 3, at most 400 objects, each
+/// object's processing individually guarded.
 static NSManagedObjectContext* SSFindContextInGraph(NSArray* seeds)
 {
     NSMutableArray* queue = [NSMutableArray array];
     NSMutableArray* depths = [NSMutableArray array];
     for (id seed in seeds) {
-        if (seed) {
+        if (seed && seed != NSNull.null) {
             [queue addObject:seed];
             [depths addObject:@0];
         }
     }
     NSMutableSet* visited = [NSMutableSet set];
     while (queue.count) {
+        if (visited.count >= 400) {
+            SSCardLog(@"BFS: visited cap reached, giving up");
+            return nil;
+        }
         id object = queue.firstObject;
         [queue removeObjectAtIndex:0];
         NSUInteger depth = ((NSNumber*)depths.firstObject).unsignedIntegerValue;
@@ -646,56 +793,56 @@ static NSManagedObjectContext* SSFindContextInGraph(NSArray* seeds)
             continue;
         }
         [visited addObject:pointer];
-
-        if ([object isKindOfClass:NSFetchedResultsController.class]) {
-            NSManagedObjectContext* context = [(NSFetchedResultsController*)object managedObjectContext];
-            if (context) {
-                return context;
+        @try {
+            if ([object isKindOfClass:NSFetchedResultsController.class]) {
+                NSManagedObjectContext* context = [(NSFetchedResultsController*)object managedObjectContext];
+                if (context) {
+                    return context;
+                }
             }
-        }
-        if ([object isKindOfClass:NSManagedObjectContext.class]) {
-            return object;
-        }
-        if (depth >= 3) {
-            continue;
-        }
-        if ([object isKindOfClass:NSArray.class] || [object isKindOfClass:NSSet.class]) {
-            for (id element in object) {
-                [queue addObject:element];
-                [depths addObject:@(depth + 1)];
+            if ([object isKindOfClass:NSManagedObjectContext.class]) {
+                return object;
             }
-            continue;
-        }
-        if ([object isKindOfClass:NSDictionary.class]) {
-            for (id element in [(NSDictionary*)object allValues]) {
-                [queue addObject:element];
-                [depths addObject:@(depth + 1)];
-            }
-            continue;
-        }
-        if (depth > 0) {
-            NSString* className = NSStringFromClass([object class]);
-            if (![className containsString:@"SideStore"]) {
+            if (depth >= 3) {
                 continue;
             }
-        }
-        Class cls = [object class];
-        while (cls && cls != NSObject.class) {
-            unsigned int ivarCount = 0;
-            Ivar* ivars = class_copyIvarList(cls, &ivarCount);
-            for (unsigned int i = 0; i < ivarCount; i++) {
-                const char* type = ivar_getTypeEncoding(ivars[i]);
-                if (!type || type[0] != '@') {
-                    continue;
+            if ([object isKindOfClass:NSArray.class] || [object isKindOfClass:NSSet.class]) {
+                for (id element in object) {
+                    if (SSGraphValueIsFollowable(element)) {
+                        [queue addObject:element];
+                        [depths addObject:@(depth + 1)];
+                    }
                 }
-                id value = object_getIvar(object, ivars[i]);
-                if (value) {
-                    [queue addObject:value];
-                    [depths addObject:@(depth + 1)];
-                }
+                continue;
             }
-            free(ivars);
-            cls = class_getSuperclass(cls);
+            if ([object isKindOfClass:NSDictionary.class]) {
+                for (id element in [(NSDictionary*)object allValues]) {
+                    if (SSGraphValueIsFollowable(element)) {
+                        [queue addObject:element];
+                        [depths addObject:@(depth + 1)];
+                    }
+                }
+                continue;
+            }
+            Class cls = [object class];
+            while (cls && cls != NSObject.class) {
+                unsigned int ivarCount = 0;
+                Ivar* ivars = class_copyIvarList(cls, &ivarCount);
+                for (unsigned int i = 0; i < ivarCount; i++) {
+                    if (!SSIvarTypeIsSafeToRead(ivar_getTypeEncoding(ivars[i]))) {
+                        continue;
+                    }
+                    id value = object_getIvar(object, ivars[i]);
+                    if (SSGraphValueIsFollowable(value)) {
+                        [queue addObject:value];
+                        [depths addObject:@(depth + 1)];
+                    }
+                }
+                free(ivars);
+                cls = class_getSuperclass(cls);
+            }
+        } @catch (NSException* exception) {
+            SSNotePatchException(exception, "SSFindContextInGraph");
         }
     }
     return nil;
@@ -703,6 +850,9 @@ static NSManagedObjectContext* SSFindContextInGraph(NSArray* seeds)
 
 static NSManagedObjectContext* SSGetManagedObjectContext(UIViewController* myApps)
 {
+    if (!SSCardFeatureEnabled() || SSPatchSessionDisabled) {
+        return nil;
+    }
     NSManagedObjectContext* cached = objc_getAssociatedObject(myApps, kSSContextKey);
     if ([cached isKindOfClass:NSManagedObjectContext.class]) {
         return cached;
@@ -714,8 +864,10 @@ static NSManagedObjectContext* SSGetManagedObjectContext(UIViewController* myApp
                                          (id)collectionView.dataSource ?: NSNull.null,
                                          (id)collectionView.delegate ?: NSNull.null]);
     } @catch (NSException* exception) {
+        SSNotePatchException(exception, "SSGetManagedObjectContext");
         context = nil;
     }
+    SSCardLog(@"BFS context discovery: %@", context ? @"found" : @"not found");
     if (context) {
         objc_setAssociatedObject(myApps, kSSContextKey, context,
                                  OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -1203,6 +1355,9 @@ static void SSStartUpdateForInfo(SSUpdateInfo* info, UIViewController* myApps);
 static void SSOpenDetailForInfo(SSUpdateInfo* info, UIViewController* myApps);
 static void SSLoadIconForInfo(SSUpdateInfo* info, UIViewController* myApps);
 static void SSUpdateCardStates(UIViewController* myApps);
+static void SSLayoutCardsContainerInner(UIViewController* myApps);
+static void SSRefreshUpdateInfosInner(UIViewController* myApps, BOOL forceReload);
+static void SSUpdateTickInner(UIViewController* myApps);
 
 static NSString* SSVersionTitleForInfo(UIViewController* myApps, SSUpdateInfo* info)
 {
@@ -1212,6 +1367,9 @@ static NSString* SSVersionTitleForInfo(UIViewController* myApps, SSUpdateInfo* i
 
 static UIView* SSEnsureCardsContainer(UIViewController* myApps)
 {
+    if (!SSCardFeatureEnabled() || SSPatchSessionDisabled) {
+        return nil;
+    }
     UICollectionView* collectionView = SSMyAppsCollectionView(myApps);
     if (!collectionView) {
         return nil;
@@ -1260,6 +1418,18 @@ static CGFloat SSCardsTotalHeight(UIViewController* myApps, CGFloat width)
 /// is re-read whenever no cards are applied, so a base
 /// change on SideStore's side is absorbed.
 static void SSLayoutCardsContainer(UIViewController* myApps)
+{
+    if (!SSCardFeatureEnabled() || SSPatchSessionDisabled) {
+        return;
+    }
+    @try {
+        SSLayoutCardsContainerInner(myApps);
+    } @catch (NSException* exception) {
+        SSNotePatchException(exception, "SSLayoutCardsContainer");
+    }
+}
+
+static void SSLayoutCardsContainerInner(UIViewController* myApps)
 {
     UICollectionView* collectionView = SSMyAppsCollectionView(myApps);
     UIView* container = SSEnsureCardsContainer(myApps);
@@ -1337,7 +1507,9 @@ static void SSLayoutCardsContainer(UIViewController* myApps)
         // Keep the visible content steady when the user is
         // at (or near) the top; deeper scroll positions
         // keep their offset and simply gain headroom above.
-        if (collectionView.contentOffset.y <= -baseTopInset + 1) {
+        // Never fight an active scroll gesture.
+        if (!collectionView.isTracking && !collectionView.isDragging &&
+            collectionView.contentOffset.y <= -baseTopInset + 1) {
             collectionView.contentOffset = CGPointMake(collectionView.contentOffset.x,
                                                        collectionView.contentOffset.y - delta);
         }
@@ -1565,6 +1737,18 @@ static void SSOpenDetailForInfo(SSUpdateInfo* info, UIViewController* myApps)
 
 static void SSRefreshUpdateInfos(UIViewController* myApps, BOOL forceReload)
 {
+    if (!SSCardFeatureEnabled() || SSPatchSessionDisabled) {
+        return;
+    }
+    @try {
+        SSRefreshUpdateInfosInner(myApps, forceReload);
+    } @catch (NSException* exception) {
+        SSNotePatchException(exception, "SSRefreshUpdateInfos");
+    }
+}
+
+static void SSRefreshUpdateInfosInner(UIViewController* myApps, BOOL forceReload)
+{
     if (!myApps || !SSMyAppsCollectionView(myApps)) {
         return;
     }
@@ -1607,6 +1791,18 @@ static const void* kSSObserversKey = &kSSObserversKey;
 
 static void SSUpdateTick(UIViewController* myApps)
 {
+    if (SSPatchSessionDisabled) {
+        return;
+    }
+    @try {
+        SSUpdateTickInner(myApps);
+    } @catch (NSException* exception) {
+        SSNotePatchException(exception, "SSUpdateTick");
+    }
+}
+
+static void SSUpdateTickInner(UIViewController* myApps)
+{
     if (!myApps.view.window) {
         return;
     }
@@ -1619,6 +1815,11 @@ static void SSUpdateTick(UIViewController* myApps)
                 SSProcessCellMarker(cell);
             }
         }
+    }
+    if (!SSCardFeatureEnabled()) {
+        // Minimal safe mode (#99): marker sweep only — no
+        // sessions, no container layout, no data refresh.
+        return;
     }
     // Retire sessions whose job has ended.
     for (SSUpdateSession* session in [SSActiveUpdateSessions() copy]) {
@@ -1686,8 +1887,44 @@ static void SSStopUpdateTicking(UIViewController* myApps)
     objc_setAssociatedObject(myApps, kSSTickTimerKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
+/// Session kill switch rollback: stop the timer, take
+/// the cards container out of the collection view, and
+/// give back the top inset the cards had claimed. The
+/// method hooks stay installed but become pass-through
+/// (they check SSPatchSessionDisabled).
+static void SSApplySessionDisable(void)
+{
+    @try {
+        UIViewController* myApps = SSLastMyAppsViewController;
+        if (!myApps) {
+            return;
+        }
+        SSStopUpdateTicking(myApps);
+        UICollectionView* collectionView = SSMyAppsCollectionView(myApps);
+        UIView* container = objc_getAssociatedObject(myApps, kSSCardsContainerKey);
+        NSNumber* appliedNumber = objc_getAssociatedObject(myApps, kSSAppliedCardsHeightKey);
+        CGFloat appliedHeight = appliedNumber ? appliedNumber.doubleValue : 0;
+        if (collectionView && appliedHeight > 0) {
+            UIEdgeInsets insets = collectionView.contentInset;
+            insets.top -= appliedHeight;
+            collectionView.contentInset = insets;
+            UIEdgeInsets indicatorInsets = collectionView.verticalScrollIndicatorInsets;
+            indicatorInsets.top -= appliedHeight;
+            collectionView.verticalScrollIndicatorInsets = indicatorInsets;
+            objc_setAssociatedObject(myApps, kSSAppliedCardsHeightKey, @0,
+                                     OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        [container removeFromSuperview];
+        SSCardLog(@"session disable applied: timer stopped, container removed, inset restored");
+    } @catch (NSException* exception) {
+    }
+}
+
 static void SSInstallUpdateObservers(UIViewController* myApps)
 {
+    if (!SSCardFeatureEnabled()) {
+        return;
+    }
     if (objc_getAssociatedObject(myApps, kSSObserversKey)) {
         return;
     }
@@ -1727,6 +1964,7 @@ void SSMyApps_hook_viewDidAppear(id self, SEL cmd, BOOL animated)
         SSRefreshUpdateInfos((UIViewController*)self, NO);
         SSStartUpdateTicking((UIViewController*)self);
     } @catch (NSException* exception) {
+        SSNotePatchException(exception, "viewDidAppear");
     }
 }
 
@@ -1739,16 +1977,21 @@ void SSMyApps_hook_viewWillDisappear(id self, SEL cmd, BOOL animated)
     @try {
         SSStopUpdateTicking((UIViewController*)self);
     } @catch (NSException* exception) {
+        SSNotePatchException(exception, "viewWillDisappear");
     }
 }
 
 void (*SSInstalledAppCell_orig_layoutSubviews)(id self, SEL cmd) = nil;
 void SSInstalledAppCell_hook_layoutSubviews(id self, SEL cmd)
 {
+    // Original first, exactly once, outside any guard —
+    // the cell's own layout must always complete.
     if (SSInstalledAppCell_orig_layoutSubviews) {
         SSInstalledAppCell_orig_layoutSubviews(self, cmd);
     }
-    SSProcessCellMarker((UICollectionViewCell*)self);
+    if (!SSPatchSessionDisabled) {
+        SSProcessCellMarker((UICollectionViewCell*)self);
+    }
 }
 
 void (*SSInstalledAppCell_orig_prepareForReuse)(id self, SEL cmd) = nil;
@@ -1765,46 +2008,74 @@ void SSInstalledAppCell_hook_prepareForReuse(id self, SEL cmd)
 /// class_addMethod first so an inherited method (e.g.
 /// UIView's layoutSubviews) is never mutated in its
 /// defining class; fall back to replacing the class's own
-/// implementation when it defines the method.
-static void SSInstallMethodOverride(Class cls, SEL selector, IMP newIMP, IMP* origIMP)
+/// implementation when it defines the method. Refuses
+/// to install twice — a second install would capture
+/// the hook itself as the "original" and recurse.
+static BOOL SSInstallMethodOverride(Class cls, SEL selector, IMP newIMP, IMP* origIMP)
 {
     Method method = class_getInstanceMethod(cls, selector);
     if (!method) {
-        return;
+        SSCardLog(@"override: %@ has no %@, skipped",
+                  NSStringFromClass(cls), NSStringFromSelector(selector));
+        return NO;
     }
-    *origIMP = method_getImplementation(method);
+    IMP currentIMP = method_getImplementation(method);
+    if (currentIMP == newIMP) {
+        SSCardLog(@"override: %@ %@ already installed, skipped",
+                  NSStringFromClass(cls), NSStringFromSelector(selector));
+        return NO;
+    }
+    *origIMP = currentIMP;
     const char* types = method_getTypeEncoding(method);
     if (!class_addMethod(cls, selector, newIMP, types)) {
         method_setImplementation(method, newIMP);
     }
+    SSCardLog(@"override: %@ %@ installed",
+              NSStringFromClass(cls), NSStringFromSelector(selector));
+    return YES;
 }
 
 static void SSInstallAppsTabUpdateHooks(void)
 {
+    static BOOL installed = NO;
+    if (installed) {
+        return;
+    }
+    installed = YES;
+    SSCardLog(@"installing Apps-tab hooks; card feature %@",
+              SSCardFeatureEnabled() ? @"ENABLED" : @"disabled (safe mode)");
     Class myAppsClass = NSClassFromString(@"MyAppsViewController");
     if (!myAppsClass) {
         myAppsClass = NSClassFromString(@"SideStore.MyAppsViewController");
     }
     if (myAppsClass) {
         IMP orig = NULL;
-        SSInstallMethodOverride(myAppsClass, @selector(viewDidAppear:),
-                                (IMP)SSMyApps_hook_viewDidAppear, &orig);
-        SSMyApps_orig_viewDidAppear = (void (*)(id, SEL, BOOL))orig;
+        if (SSInstallMethodOverride(myAppsClass, @selector(viewDidAppear:),
+                                    (IMP)SSMyApps_hook_viewDidAppear, &orig)) {
+            SSMyApps_orig_viewDidAppear = (void (*)(id, SEL, BOOL))orig;
+        }
         orig = NULL;
-        SSInstallMethodOverride(myAppsClass, @selector(viewWillDisappear:),
-                                (IMP)SSMyApps_hook_viewWillDisappear, &orig);
-        SSMyApps_orig_viewWillDisappear = (void (*)(id, SEL, BOOL))orig;
+        if (SSInstallMethodOverride(myAppsClass, @selector(viewWillDisappear:),
+                                    (IMP)SSMyApps_hook_viewWillDisappear, &orig)) {
+            SSMyApps_orig_viewWillDisappear = (void (*)(id, SEL, BOOL))orig;
+        }
+    } else {
+        SSCardLog(@"install: MyAppsViewController class not found");
     }
     Class cellClass = SSInstalledAppCellClass();
     if (cellClass) {
         IMP orig = NULL;
-        SSInstallMethodOverride(cellClass, @selector(layoutSubviews),
-                                (IMP)SSInstalledAppCell_hook_layoutSubviews, &orig);
-        SSInstalledAppCell_orig_layoutSubviews = (void (*)(id, SEL))orig;
+        if (SSInstallMethodOverride(cellClass, @selector(layoutSubviews),
+                                    (IMP)SSInstalledAppCell_hook_layoutSubviews, &orig)) {
+            SSInstalledAppCell_orig_layoutSubviews = (void (*)(id, SEL))orig;
+        }
         orig = NULL;
-        SSInstallMethodOverride(cellClass, @selector(prepareForReuse),
-                                (IMP)SSInstalledAppCell_hook_prepareForReuse, &orig);
-        SSInstalledAppCell_orig_prepareForReuse = (void (*)(id, SEL))orig;
+        if (SSInstallMethodOverride(cellClass, @selector(prepareForReuse),
+                                    (IMP)SSInstalledAppCell_hook_prepareForReuse, &orig)) {
+            SSInstalledAppCell_orig_prepareForReuse = (void (*)(id, SEL))orig;
+        }
+    } else {
+        SSCardLog(@"install: InstalledAppCollectionViewCell class not found");
     }
 }
 
@@ -1814,6 +2085,8 @@ static void SSInstallAppsTabUpdateHooks(void)
 static void SSSetupAppsTabUpdateCards(UIViewController* myApps)
 {
     @try {
+        SSCardLog(@"setup: card feature %@",
+                  SSCardFeatureEnabled() ? @"ENABLED" : @"disabled (safe mode)");
         SSEnsureCardsContainer(myApps);
         SSInstallUpdateObservers(myApps);
         __weak UIViewController* weakMyApps = myApps;
@@ -1823,6 +2096,7 @@ static void SSSetupAppsTabUpdateCards(UIViewController* myApps)
             }
         });
     } @catch (NSException* exception) {
+        SSNotePatchException(exception, "SSSetupAppsTabUpdateCards");
     }
 }
 
