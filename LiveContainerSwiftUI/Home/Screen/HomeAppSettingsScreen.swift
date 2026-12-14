@@ -18,6 +18,9 @@ struct HomeAppSettingsScreen: View {
     var body: some View {
         NavigationStack {
             LCAppSettingsView(model: app)
+                // The desktop's wallpaper behind the page,
+                // as behind Settings' pages.
+                .background { PresentedWallpaperBackground() }
                 // On iPad the settings keep their readable column instead.
                 .settingsPageMargins(isOnPad: false)
                 .readableContentWidth(Self.padReadableWidth)

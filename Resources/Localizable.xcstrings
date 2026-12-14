@@ -37563,6 +37563,24 @@
         }
       }
     },
+    "zc.settings.appearance.homeButtonOpacity" : {
+      "comment" : "Settings > Appearance: slider for how solid the floating Home button is over multitask apps, as the quick bar's opacity sets the bar's.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Home Button Opacity"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "主屏幕按钮透明度"
+          }
+        }
+      }
+    },
     "zc.settings.appearance.theme" : {
       "comment" : "Settings > Appearance: the section that picks whether zContainer, and the icons on its Home Screen, are light or dark.",
       "extractionState" : "manual",

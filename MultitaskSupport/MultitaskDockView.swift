@@ -613,6 +613,25 @@ class AppInfoProvider {
     /// Where the button's frame stood when its drag began.
     private var floatingHomeButtonDragStart: CGPoint?
 
+    /// Whether the floating button has hidden itself for
+    /// want of a touch (Jonny 2026-12-15: five untouched
+    /// seconds hide it, a touch anywhere brings it back).
+    /// The button's view fades on this; while it is set the
+    /// hosting view takes no touches, so the app under the
+    /// button's place keeps them.
+    @Published private(set) var floatingHomeButtonAutoHidden = false
+    /// The pending auto-hide.
+    private var floatingHomeButtonIdleWorkItem: DispatchWorkItem?
+    /// Watches touches anywhere on the window without
+    /// taking them, so the button knows the screen is in
+    /// use. It lives on the key window while the button
+    /// shows and comes off when it doesn't.
+    private var floatingHomeButtonTouchObserver: FloatingHomeButtonTouchObserver?
+
+    /// How long the screen may go untouched before the
+    /// button hides.
+    private static let floatingHomeButtonIdleDelay: TimeInterval = 5.0
+
     /// Whether the floating button shows: the appearance
     /// setting is on, a multitask window is on stage, and
     /// the app in front hasn't turned its home button off.
@@ -671,7 +690,54 @@ class AppInfoProvider {
                 self.positionFloatingHomeButton(animated: false)
             }
             window.bringSubviewToFront(controller.view)
-            controller.view.isHidden = !self.floatingHomeButtonShouldShow
+            let shows = self.floatingHomeButtonShouldShow
+            controller.view.isHidden = !shows
+            self.updateFloatingHomeButtonTouchObserver(shows: shows, in: window)
+            if shows {
+                // Coming on stage counts as a touch: the
+                // button shows, and hides five untouched
+                // seconds later.
+                self.noteFloatingHomeButtonActivity()
+            } else {
+                self.floatingHomeButtonIdleWorkItem?.cancel()
+                self.floatingHomeButtonIdleWorkItem = nil
+                self.floatingHomeButtonAutoHidden = false
+            }
+        }
+    }
+
+    /// A touch landed somewhere on the screen (or the
+    /// button came on stage): the button shows at its set
+    /// opacity, and the five-second count starts again.
+    func noteFloatingHomeButtonActivity() {
+        floatingHomeButtonAutoHidden = false
+        floatingHomeButtonController?.view.isUserInteractionEnabled = true
+        floatingHomeButtonIdleWorkItem?.cancel()
+        let workItem = DispatchWorkItem { [weak self] in
+            guard let self, self.floatingHomeButtonShouldShow else {
+                return
+            }
+            self.floatingHomeButtonAutoHidden = true
+            self.floatingHomeButtonController?.view.isUserInteractionEnabled = false
+        }
+        floatingHomeButtonIdleWorkItem = workItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.floatingHomeButtonIdleDelay, execute: workItem)
+    }
+
+    /// Puts the touch observer on the window while the
+    /// button shows, and takes it off when it doesn't.
+    private func updateFloatingHomeButtonTouchObserver(shows: Bool, in window: UIWindow) {
+        if shows {
+            if floatingHomeButtonTouchObserver == nil {
+                let observer = FloatingHomeButtonTouchObserver { [weak self] in
+                    self?.noteFloatingHomeButtonActivity()
+                }
+                window.addGestureRecognizer(observer)
+                floatingHomeButtonTouchObserver = observer
+            }
+        } else if let observer = floatingHomeButtonTouchObserver {
+            observer.view?.removeGestureRecognizer(observer)
+            floatingHomeButtonTouchObserver = nil
         }
     }
 

@@ -4,12 +4,17 @@
 //
 
 import SwiftUI
+import UIKit
 
-/// The Sources icon in the style of the iOS App Store: a white "A" drawn
-/// from three strokes (brush, pencil, ruler) on a blue tile, deepening to
-/// a near-black tile with the dark icons, as iOS 18's dark App Store icon
-/// does. A clean vector recreation, following the desktop's dark-icon
-/// appearance switch like the Settings icon.
+/// The Sources icon: the detailed tools "A" Jonny settled on
+/// (2.0.0.40) — a pencil and a paintbrush crossed over a
+/// ruler on a blueprint-blue tile, and on black with the
+/// dark icons, the tools keeping their colors. It follows
+/// the desktop's dark-icon appearance switch like the
+/// Settings icon. The artwork ships as the
+/// SourcesIconLight / SourcesIconDark imagesets; should an
+/// image ever go missing, the plain drawn "A" below stands
+/// in rather than a blank tile.
 struct HomeSourcesArtwork: View {
     /// The icon's width and height.
     let size: Double
@@ -19,14 +24,46 @@ struct HomeSourcesArtwork: View {
     @Environment(\.prefersDarkAppIcons) private var isDark
 
     var body: some View {
-        drawnIcon
+        artwork
             .frame(width: size, height: size)
             .clipShape(.rect(cornerRadius: cornerRadius))
             .homeIconRim(cornerRadius: cornerRadius)
             .accessibilityHidden(true)
     }
 
-    /// The "A", stroked on its tile.
+    @ViewBuilder
+    private var artwork: some View {
+        if let image = Self.image(dark: isDark) {
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFill()
+        } else {
+            drawnIcon
+        }
+    }
+
+    /// The settled artwork, decoded once. The imagesets are
+    /// loose PNGs in the Linux build and catalog images in
+    /// Xcode's; `UIImage(named:)` finds either.
+    private static func image(dark: Bool) -> UIImage? {
+        if dark {
+            if darkImage == nil {
+                darkImage = UIImage(named: "SourcesIconDark")?.preparingForDisplay()
+            }
+            return darkImage
+        }
+        if lightImage == nil {
+            lightImage = UIImage(named: "SourcesIconLight")?.preparingForDisplay()
+        }
+        return lightImage
+    }
+
+    private static var lightImage: UIImage?
+    private static var darkImage: UIImage?
+
+    /// The fallback "A", stroked on its tile: white on App
+    /// Store blue in the light, deep navy nearing black
+    /// with the dark icons.
     private var drawnIcon: some View {
         Canvas { context, canvasSize in
             let side = canvasSize.width
@@ -46,8 +83,6 @@ struct HomeSourcesArtwork: View {
         .background(LinearGradient(colors: tile, startPoint: .top, endPoint: .bottom))
     }
 
-    /// The tile's colors, from top to bottom: App Store blue in the light,
-    /// deep navy nearing black with the dark icons.
     private var tile: [Color] {
         isDark
             ? [Color(red: 0.10, green: 0.14, blue: 0.24), Color(red: 0.03, green: 0.04, blue: 0.09)]

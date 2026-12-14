@@ -21,6 +21,10 @@ struct AppearanceSettingsView: View {
     /// until it's turned on.
     @AppStorage("LCShowHomeButtonInApps") private var showsHomeButtonInApps = false
 
+    /// How solid the floating Home button is over multitask
+    /// apps, as the quick bar's opacity sets the bar's.
+    @AppStorage("ZCHomeButtonOpacity", store: LCUtils.appGroupUserDefault) private var homeButtonOpacity: Double = 1.0
+
     /// Whether the iPad's dock shows recent apps, which the Home Screen
     /// follows.
     @AppStorage(HomeDockRecents.settingKey) private var showsDockRecents = true
@@ -37,6 +41,21 @@ struct AppearanceSettingsView: View {
 
             Section {
                 Toggle("zc.settings.appearance.homeButtonInApps".loc, isOn: $showsHomeButtonInApps)
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        Text("zc.settings.appearance.homeButtonOpacity".loc)
+                            .foregroundColor(.primary)
+                        Spacer()
+                        Text("\(Int(homeButtonOpacity * 100))%")
+                            .foregroundColor(.secondary)
+                            .font(.caption)
+                    }
+                    Slider(value: $homeButtonOpacity, in: 0...1) {
+                        Text("zc.settings.appearance.homeButtonOpacity".loc)
+                    }
+                    .tint(.accentColor)
+                }
+                .padding(.vertical, 4)
             } footer: {
                 Text("zc.settings.appearance.homeButtonInAppsFooter".loc)
             }

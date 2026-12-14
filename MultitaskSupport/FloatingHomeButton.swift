@@ -12,7 +12,9 @@
 //  dock's Home button does — a tap goes home, a double tap
 //  opens the card switcher, a long press closes every app.
 //  It drags to either side of the screen and stays where it
-//  was left, fading while untouched, as TweakLoader's does.
+//  was left. Its opacity is set in Settings > Appearance,
+//  and five untouched seconds hide it until the next touch
+//  anywhere on the screen (2.0.0.40).
 //
 
 import SwiftUI
@@ -39,18 +41,15 @@ struct FloatingHomeButtonView: View {
     /// as a phone's home button waits before it acts on a
     /// single press.
     @State private var pendingTapWorkItem: DispatchWorkItem?
-    /// The button's fade while untouched.
-    @State private var idleOpacity = 1.0
-    /// The pending fade to idle.
-    @State private var idleWorkItem: DispatchWorkItem?
-
     /// How long a press takes to count as a long one.
     private let longPressDuration: TimeInterval = 0.5
     /// How long a tap waits for a second tap to make it a
     /// double one.
     private let doubleTapWindow: TimeInterval = 0.3
-    /// How long the button stays bright after a touch.
-    private let idleDelay: TimeInterval = 3.0
+
+    /// How solid the button is set to be, as the quick
+    /// bar's opacity sets the bar's (Settings > Appearance).
+    @AppStorage("ZCHomeButtonOpacity", store: LCUtils.appGroupUserDefault) private var homeButtonOpacity: Double = 1.0
 
     var body: some View {
         HomeButtonGlyph()
@@ -59,7 +58,14 @@ struct FloatingHomeButtonView: View {
             .contentShape(.circle)
             .scaleEffect(isPressed ? 0.92 : 1.0)
             .animation(.easeInOut(duration: 0.1), value: isPressed)
-            .opacity(idleOpacity)
+            // The set opacity while the screen is in use;
+            // gone after five untouched seconds, back on
+            // the next touch anywhere (the dock manager
+            // watches the window's touches and owns the
+            // count).
+            .opacity(dockManager.floatingHomeButtonAutoHidden ? 0 : homeButtonOpacity)
+            .animation(.easeInOut(duration: 0.3), value: dockManager.floatingHomeButtonAutoHidden)
+            .animation(.easeInOut(duration: 0.15), value: homeButtonOpacity)
             .frame(width: MultitaskDockManager.floatingHomeButtonFrameSize,
                    height: MultitaskDockManager.floatingHomeButtonFrameSize)
             .simultaneousGesture(
@@ -85,22 +91,20 @@ struct FloatingHomeButtonView: View {
                 dockManager.closeAllApps()
             }
             .onAppear {
-                scheduleIdleFade()
+                dockManager.noteFloatingHomeButtonActivity()
             }
             .onDisappear {
                 longPressWorkItem?.cancel()
                 longPressWorkItem = nil
                 pendingTapWorkItem?.cancel()
                 pendingTapWorkItem = nil
-                idleWorkItem?.cancel()
-                idleWorkItem = nil
                 isPressed = false
                 isDragging = false
             }
     }
 
     private func pressChanged(translation: CGSize) {
-        wake()
+        dockManager.noteFloatingHomeButtonActivity()
         if !isPressed && !isDragging {
             beginPress()
         }
@@ -123,12 +127,12 @@ struct FloatingHomeButtonView: View {
         if isDragging {
             isDragging = false
             dockManager.endFloatingHomeButtonDrag()
-            scheduleIdleFade()
+            dockManager.noteFloatingHomeButtonActivity()
             return
         }
         guard !didLongPress else {
             didLongPress = false
-            scheduleIdleFade()
+            dockManager.noteFloatingHomeButtonActivity()
             return
         }
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
@@ -154,7 +158,7 @@ struct FloatingHomeButtonView: View {
             pendingTapWorkItem = workItem
             DispatchQueue.main.asyncAfter(deadline: .now() + doubleTapWindow, execute: workItem)
         }
-        scheduleIdleFade()
+        dockManager.noteFloatingHomeButtonActivity()
     }
 
     private func beginPress() {
@@ -169,29 +173,28 @@ struct FloatingHomeButtonView: View {
         longPressWorkItem = workItem
         DispatchQueue.main.asyncAfter(deadline: .now() + longPressDuration, execute: workItem)
     }
+}
 
-    /// Brings the button back to full strength while a finger
-    /// is on it.
-    private func wake() {
-        idleWorkItem?.cancel()
-        idleWorkItem = nil
-        if idleOpacity != 1 {
-            withAnimation(.easeInOut(duration: 0.15)) {
-                idleOpacity = 1
-            }
-        }
+/// Watches touches anywhere on the window without taking
+/// them: it reports each touch's beginning and fails at
+/// once, so no gesture or control under it ever feels it.
+/// The dock manager puts it on the key window while the
+/// floating Home button shows, so a touch anywhere counts
+/// as the screen being in use.
+final class FloatingHomeButtonTouchObserver: UIGestureRecognizer {
+    private let onTouch: () -> Void
+
+    init(onTouch: @escaping () -> Void) {
+        self.onTouch = onTouch
+        super.init(target: nil, action: nil)
+        cancelsTouchesInView = false
+        delaysTouchesBegan = false
+        delaysTouchesEnded = false
     }
 
-    /// Fades the button to a whisper after a few untouched
-    /// seconds, as TweakLoader's does.
-    private func scheduleIdleFade() {
-        idleWorkItem?.cancel()
-        let workItem = DispatchWorkItem { [self] in
-            withAnimation(.easeInOut(duration: 0.4)) {
-                idleOpacity = 0.4
-            }
-        }
-        idleWorkItem = workItem
-        DispatchQueue.main.asyncAfter(deadline: .now() + idleDelay, execute: workItem)
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesBegan(touches, with: event)
+        onTouch()
+        state = .failed
     }
 }

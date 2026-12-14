@@ -35,6 +35,11 @@ struct SettingsRootList: View {
                 .lcGlassForm()
             }
         }
+        // The desktop's wallpaper behind the list: the
+        // navigation container paints its own background
+        // over the one behind the presented screen, so the
+        // list carries the wallpaper itself.
+        .background { PresentedWallpaperBackground() }
         // At the bottom on iPhone, as in the Settings app, and always at the
         // top of the sidebar on iPad.
         .searchable(text: $query, placement: SharedModel.isPhone ? .automatic : .navigationBarDrawer(displayMode: .always))

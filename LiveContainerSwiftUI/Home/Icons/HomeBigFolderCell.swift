@@ -12,19 +12,36 @@ import SwiftUI
 /// a tap opens the folder, and it is moved by dragging it out of its menu,
 /// as a folder of one place is. Its name sits under it, as an icon's does.
 ///
-/// Its size is animatable: while the folder changes size, the tile and
-/// its icons are laid out from the size the tile has reached, so the
-/// icons grow, shrink and move exactly with the glass, never ahead
-/// of it.
+/// A resize is one explicit interpolation (2.0.0.40): a single
+/// animatable progress carries the tile's frame from where it
+/// stands to its new frame — origin anchored at its grid
+/// cell's corner, never its center — and the icons ride the
+/// same progress between their old and new layouts. The cell
+/// is placed by offset inside the page layer, so nothing here
+/// is ever scaled by a frame animation: the glass is laid out
+/// at the interpolated size each frame, and the icons only
+/// translate and uniformly scale. (Before, the page animated
+/// the cell's center position and size separately, and the
+/// layer scaled anisotropically between the two — icons
+/// stretched into bars and the tile floated off its cell.)
 struct HomeBigFolderCell: View, Animatable {
     /// The folder's item on the page.
     let item: HomeItem
-    /// The tile's size on screen, at its size.
-    var size: CGSize
+    /// The tile's frame in the page layer's coordinates, at
+    /// the size the folder has now: where a resize is heading.
+    var targetFrame: CGRect
 
-    var animatableData: AnimatablePair<CGFloat, CGFloat> {
-        get { AnimatablePair(size.width, size.height) }
-        set { size = CGSize(width: newValue.first, height: newValue.second) }
+    /// The resize's progress, the one value the animation
+    /// interpolates: 0 at the frame the resize left, 1 at
+    /// `targetFrame`. State, bridged through
+    /// `animatableData` so the body re-runs at every
+    /// interpolated step and lays the tile out at the
+    /// size it has reached — never scaled into place.
+    @State var progress: CGFloat = 1
+
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
     }
     /// Where things go on this page.
     let metrics: HomeMetrics
@@ -40,15 +57,42 @@ struct HomeBigFolderCell: View, Animatable {
     @Environment(SystemAppearance.self) private var system
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    /// While the folder changes size, the span and tile size it
-    /// is coming from and the size it is heading to, so the tile
-    /// can interpolate its icons between the two layouts instead
-    /// of jumping them between slots and the overflow grid.
-    @State private var resizeFrom: (span: (columns: Int, rows: Int), size: CGSize, target: CGSize)?
+    /// The frame and span the resize in flight is coming
+    /// from, or nil while the tile stands settled. The tile
+    /// interpolates its icons between this span's layout and
+    /// the current span's by `progress`.
+    @State private var resizeFrom: (span: (columns: Int, rows: Int), frame: CGRect)?
     @State private var resizeSettle: Task<Void, Never>?
+
+    /// The tile's frame as it shows now: the resize's
+    /// interpolation, or the target frame settled.
+    private var displayedFrame: CGRect {
+        guard let resizeFrom else {
+            return targetFrame
+        }
+        let t = min(max(progress, 0), 1)
+        let from = resizeFrom.frame
+        return CGRect(
+            x: from.minX + (targetFrame.minX - from.minX) * t,
+            y: from.minY + (targetFrame.minY - from.minY) * t,
+            width: from.width + (targetFrame.width - from.width) * t,
+            height: from.height + (targetFrame.height - from.height) * t
+        )
+    }
+
+    /// The resize handed to the tile: where it is coming
+    /// from, and the progress between there and the target.
+    private var tileResize: (fromSpan: (columns: Int, rows: Int), fromSize: CGSize, toSize: CGSize, progress: CGFloat)? {
+        guard let resizeFrom else {
+            return nil
+        }
+        return (resizeFrom.span, resizeFrom.frame.size, targetFrame.size, progress)
+    }
 
     var body: some View {
         let isMergeTarget = model.drag?.mergeTarget == item
+        let frame = displayedFrame
+        let size = frame.size
         let shape = RoundedRectangle(cornerRadius: metrics.folderTileCornerRadius(tileSize: size), style: .continuous)
         let span = folder?.size.span ?? (columns: 1, rows: 1)
 
@@ -59,7 +103,7 @@ struct HomeBigFolderCell: View, Animatable {
                     size: size,
                     metrics: metrics,
                     darkModeIcon: darkModeIcon,
-                    resizeFrom: resizeFrom
+                    resize: tileResize
                 )
                 .contentShape(shape)
                 // The tile itself stays drawn for the dark Home Screen, as
@@ -72,29 +116,34 @@ struct HomeBigFolderCell: View, Animatable {
             // edit mode they open nothing: the whole tile is the folder's
             // icon then, and a tap opens the folder. A folder of one
             // place has no tappable icons either — its small icons are
-            // part of its face, and a tap anywhere opens it.
+            // part of its face, and a tap anywhere opens it. The tap
+            // targets ride the same interpolated placements the tile
+            // draws, so they track their icons through a resize.
             if !model.isEditing, folder?.isBig == true {
-                let span = folder?.size.span ?? (columns: 1, rows: 1)
-                let layout = HomeFolderTile.iconLayout(tileSize: size, span: span, count: folder?.items.count ?? 0, metrics: metrics)
-                let items = Array((folder?.items ?? []).prefix(layout.centers.count))
+                let items = folder?.items ?? []
+                let placements = HomeFolderTile.placements(count: items.count, tileSize: size, span: span, metrics: metrics, resize: tileResize)
                 ForEach(Array(items.enumerated()), id: \.element.id) { index, inner in
-                    Button {
-                        model.open(inner)
-                    } label: {
-                        Color.clear
-                            .frame(width: layout.side, height: layout.side)
-                            .contentShape(.rect)
+                    let placement = placements[index]
+                    if placement.opacity > 0.5, placement.scale > 0.8 {
+                        Button {
+                            model.open(inner)
+                        } label: {
+                            Color.clear
+                                .frame(width: placement.side, height: placement.side)
+                                .contentShape(.rect)
+                        }
+                        .buttonStyle(HomeIconButtonStyle())
+                        .accessibilityLabel(model.title(of: inner))
+                        .position(placement.center)
                     }
-                    .buttonStyle(HomeIconButtonStyle())
-                    .accessibilityLabel(model.title(of: inner))
-                    .position(layout.centers[index])
                 }
                 // The grid of the icons past the tile's slots opens
                 // the folder, as the glass around the icons does.
-                if let overflowCenter = layout.overflowCenter {
+                if let overflowCenter = HomeFolderTile.overflowCenter(count: items.count, tileSize: size, span: span, metrics: metrics, resize: tileResize) {
+                    let side = placements.first?.side ?? CGFloat(metrics.iconSize)
                     Button(action: open) {
                         Color.clear
-                            .frame(width: layout.side, height: layout.side)
+                            .frame(width: side, height: side)
                             .contentShape(.rect)
                     }
                     .buttonStyle(HomeIconButtonStyle())
@@ -104,6 +153,10 @@ struct HomeBigFolderCell: View, Animatable {
             }
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
+        // Placed by offset from the page layer's top-leading
+        // corner at the frame's origin: a pure translation,
+        // so the tile is never scaled into place.
+        .offset(x: frame.minX, y: frame.minY)
         .scaleEffect(isMergeTarget ? HomeDesign.mergeFolderScale : 1)
         .animation(HomeDesign.mergeHighlight, value: isMergeTarget)
         .accessibilityLabel(title)
@@ -139,25 +192,69 @@ struct HomeBigFolderCell: View, Animatable {
         .animation(nil, value: isLifted)
         .animation(nil, value: isOpenFolder)
         .accessibilityHidden(isLifted)
-        .onChange(of: span.columns * 10 + span.rows) { old, _ in
-            let oldSpan = (columns: old / 10, rows: old % 10)
-            // The size the tile is coming from is the old span's
-            // own frame, not `size`, which already reads as the
-            // new span's by the time this runs — capturing that
-            // made the blend's progress 1 from the first frame
-            // and jumped the icons to the new layout while the
-            // tile was still growing.
-            resizeFrom = (
-                span: oldSpan,
-                size: metrics.folderFrame(origin: 0, span: oldSpan).size,
-                target: metrics.folderFrame(origin: 0, span: span).size
-            )
-            resizeSettle?.cancel()
-            resizeSettle = Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(700))
-                guard !Task.isCancelled else { return }
-                resizeFrom = nil
+        .onChange(of: targetFrame) { oldFrame, newFrame in
+            // Where the tile stands as this change lands: its
+            // interpolation toward the old target, or the old
+            // target settled.
+            let standing: CGRect
+            if let from = resizeFrom {
+                let t = min(max(progress, 0), 1)
+                standing = CGRect(
+                    x: from.frame.minX + (oldFrame.minX - from.frame.minX) * t,
+                    y: from.frame.minY + (oldFrame.minY - from.frame.minY) * t,
+                    width: from.frame.width + (oldFrame.width - from.frame.width) * t,
+                    height: from.frame.height + (oldFrame.height - from.frame.height) * t
+                )
+            } else {
+                standing = oldFrame
             }
+            let newSpan = folder?.size.span ?? (columns: 1, rows: 1)
+            if newSpan != lastSpan {
+                // The span changed: a resize begins (or
+                // retargets) from where the tile stands.
+                beginResize(from: standing, oldSpan: resizeFrom?.span ?? lastSpan)
+            } else if resizeFrom != nil {
+                // The page reflowed under a resize in flight:
+                // retarget from where the tile stands, same
+                // span blend.
+                beginResize(from: standing, oldSpan: resizeFrom!.span)
+            }
+            lastSpan = newSpan
+        }
+        .onAppear {
+            lastSpan = folder?.size.span ?? (columns: 1, rows: 1)
+        }
+    }
+
+    /// The span as of the tile's last frame change, so the
+    /// next one can tell a resize from a reflow.
+    @State private var lastSpan: (columns: Int, rows: Int) = (1, 1)
+
+    /// Starts the resize interpolation from the frame the
+    /// tile stands at: progress restarts at 0 there and
+    /// springs to 1 on the reflow's own curve, so the tile
+    /// and the icons making room for it move together.
+    private func beginResize(from frame: CGRect, oldSpan: (columns: Int, rows: Int)) {
+        resizeFrom = (span: oldSpan, frame: frame)
+        var transaction = Transaction()
+        transaction.animation = nil
+        withTransaction(transaction) {
+            progress = 0
+        }
+        if reduceMotion {
+            withAnimation(.easeInOut(duration: 0.2)) {
+                progress = 1
+            }
+        } else {
+            withAnimation(HomeDesign.reflow) {
+                progress = 1
+            }
+        }
+        resizeSettle?.cancel()
+        resizeSettle = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(700))
+            guard !Task.isCancelled else { return }
+            resizeFrom = nil
         }
     }
 

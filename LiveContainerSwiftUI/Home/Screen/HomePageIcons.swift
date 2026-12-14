@@ -46,15 +46,25 @@ struct HomePageIcons: View {
                     .position(x: Double(placement.slot.page ?? 0) * metrics.size.width + showing.midX, y: showing.midY)
                     .zIndex(live == nil ? 0 : 1)
                 } else if let frame = folderTileFrame(of: placement.slot, in: shown) {
+                    // The cell places itself by offset at its
+                    // frame's origin and animates resizes with
+                    // its own progress (2.0.0.40); positioning
+                    // it by center here let the layer scale it
+                    // anisotropically between the old and new
+                    // frames.
                     HomeBigFolderCell(
                         item: placement.item,
-                        size: frame.size,
+                        targetFrame: CGRect(
+                            x: Double(placement.slot.page ?? 0) * metrics.size.width + frame.minX,
+                            y: frame.minY,
+                            width: frame.width,
+                            height: frame.height
+                        ),
                         metrics: shown.metrics(forPage: placement.slot.page ?? 0, on: metrics),
                         isLifted: placement.isLifted,
                         isOnScreen: placement.slot.page == currentPage,
                         darkModeIcon: darkModeIcon
                     )
-                    .position(x: Double(placement.slot.page ?? 0) * metrics.size.width + frame.midX, y: frame.midY)
                 } else {
                     HomeIconCell(
                         item: placement.item,

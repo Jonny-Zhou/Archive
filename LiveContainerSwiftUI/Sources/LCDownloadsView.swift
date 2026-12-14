@@ -55,6 +55,11 @@ struct LCDownloadsView<SegmentPicker: View>: View {
     @EnvironmentObject private var sharedModel: SharedModel
     @EnvironmentObject private var downloadHelper: DownloadHelper
     @AppStorage("dynamicColors") private var dynamicColors = true
+    /// The sources page's list/native switch, shared with
+    /// the 软件 and 更新 segments so all three present
+    /// alike (Jonny 2026-12-15: downloads stayed big cards
+    /// while the other two became lists).
+    @AppStorage("LCSourceListMode") private var sourceListMode = true
     @Environment(\.colorScheme) private var colorScheme
     @State private var showClearAllConfirm = false
     @State private var packageToShare: LCDownloadedPackage?
@@ -149,51 +154,36 @@ struct LCDownloadsView<SegmentPicker: View>: View {
                     .buttonStyle(.plain)
                     .padding(.horizontal)
 
-                    // One card per package, in the
-                    // sources segment's card style. The
-                    // card's actions live in its long-press
-                    // menu (Ann 2026-11-28: the swipe actions
-                    // went away so the segments can page by
-                    // swiping; the menu carries 分享安装包 —
-                    // complete packages only, a partial file
-                    // has nothing to share — and 删除安装包,
-                    // which still asks first).
-                    VStack(spacing: 12) {
-                        ForEach(visiblePackages) { record in
-                            // Long press rides the same
-                            // UIKit snapshot preview as the
-                            // source / app cards (Ann
-                            // 2026-12-12): the SwiftUI card
-                            // is hosted in a view controller
-                            // whose root view carries the
-                            // context-menu interaction, so
-                            // the menu lifts an opaque
-                            // snapshot of the card instead
-                            // of the system default preview.
-                            LCDownloadCardHost(
-                                cardBackgroundColor: dynamicColors
-                                    ? UIColor(cardTint(for: record).opacity(0.5))
-                                    : (UIColor(named: "AppBannerBG") ?? .secondarySystemBackground)
-                            ) {
-                                var children: [UIMenuElement] = []
-                                if record.isComplete {
-                                    children.append(UIAction(title: "lc.downloads.share".loc,
-                                                             image: UIImage(systemName: "square.and.arrow.up")) { _ in
-                                        packageToShare = record
-                                    })
+                    // One card per package, presented as the
+                    // other two segments present theirs: the
+                    // 2-column list grid in list mode, the
+                    // full-width cards in native mode (Jonny
+                    // 2026-12-15). The card's actions live in
+                    // its long-press menu (Ann 2026-11-28: the
+                    // swipe actions went away so the segments
+                    // can page by swiping; the menu carries
+                    // 分享安装包 — complete packages only, a
+                    // partial file has nothing to share — and
+                    // 删除安装包, which still asks first).
+                    if sourceListMode {
+                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                            ForEach(visiblePackages) { record in
+                                cardHost(for: record) {
+                                    listCard(for: record)
                                 }
-                                children.append(UIAction(title: "lc.downloads.delete".loc,
-                                                         image: UIImage(systemName: "trash"),
-                                                         attributes: .destructive) { _ in
-                                    requestDelete(record)
-                                })
-                                return UIMenu(title: "", children: children)
-                            } content: {
-                                card(for: record)
                             }
                         }
+                        .padding(.horizontal)
+                    } else {
+                        VStack(spacing: 12) {
+                            ForEach(visiblePackages) { record in
+                                cardHost(for: record) {
+                                    card(for: record)
+                                }
+                            }
+                        }
+                        .padding(.horizontal)
                     }
-                    .padding(.horizontal)
                 }
             }
         }
@@ -267,6 +257,187 @@ struct LCDownloadsView<SegmentPicker: View>: View {
         _ = colorScheme == .dark // trigger refresh
         let color = dynamicColors ? cardTint(for: record) : Color("FontColor")
         return color.readableTextColor()
+    }
+
+    /// Long press rides the same UIKit snapshot preview
+    /// as the source / app cards (Ann 2026-12-12): the
+    /// SwiftUI card is hosted in a view controller whose
+    /// root view carries the context-menu interaction, so
+    /// the menu lifts an opaque snapshot of the card
+    /// instead of the system default preview.
+    @ViewBuilder
+    private func cardHost<Content: View>(for record: LCDownloadedPackage,
+                                         @ViewBuilder content: () -> Content) -> some View {
+        LCDownloadCardHost(
+            cardBackgroundColor: dynamicColors
+                ? UIColor(cardTint(for: record).opacity(0.5))
+                : (UIColor(named: "AppBannerBG") ?? .secondarySystemBackground)
+        ) {
+            var children: [UIMenuElement] = []
+            if record.isComplete {
+                children.append(UIAction(title: "lc.downloads.share".loc,
+                                         image: UIImage(systemName: "square.and.arrow.up")) { _ in
+                    packageToShare = record
+                })
+            }
+            children.append(UIAction(title: "lc.downloads.delete".loc,
+                                     image: UIImage(systemName: "trash"),
+                                     attributes: .destructive) { _ in
+                requestDelete(record)
+            })
+            return UIMenu(title: "", children: children)
+        } content: {
+            content()
+        }
+    }
+
+    // MARK: - List-mode card
+
+    /// The 2-column grid card, mirroring the source list
+    /// card's form (LCSourceAppBanner's listCard): the
+    /// icon column with the version under it, the name
+    /// and size · date lines, the install capsule resting
+    /// at the text column's bottom, 114pt tall on icon-
+    /// tinted glass. A partial package swaps the size
+    /// line for its progress and the capsule resumes it.
+    @ViewBuilder
+    private func listCard(for record: LCDownloadedPackage) -> some View {
+        GeometryReader { proxy in
+            let metrics = ListCardMetrics(cardWidth: proxy.size.width)
+            HStack(alignment: .top, spacing: metrics.columnSpacing) {
+                VStack(spacing: 6) {
+                    iconView(for: record)
+                        .frame(width: metrics.iconSize, height: metrics.iconSize)
+                        .clipShape(RoundedRectangle(cornerRadius: metrics.iconSize * 0.3, style: .continuous))
+                    Color.clear.frame(height: 13)
+                }
+                .frame(width: metrics.columnWidth)
+                .overlay(alignment: .bottom) {
+                    if let version = record.version, !version.isEmpty {
+                        Text("v\(version)")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Color.primary.opacity(0.85))
+                            .lineLimit(1)
+                            .frame(width: metrics.versionWidth, alignment: .center)
+                            .frame(height: 13)
+                    }
+                }
+                .padding(.top, metrics.iconTopOffset)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(record.appName)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Text(listDetailText(for: record))
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    if !record.isComplete && record.totalBytes > 0 {
+                        ProgressView(value: Double(record.downloadedBytes), total: Double(record.totalBytes))
+                            .progressViewStyle(.linear)
+                            .tint(cardTint(for: record))
+                            .padding(.top, 3)
+                    }
+                    Spacer(minLength: 6)
+                }
+                .overlay(alignment: .bottom) {
+                    listCapsule(for: record, width: metrics.installWidth)
+                        .padding(.bottom, 3)
+                        .offset(x: -2, y: 5)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, metrics.hPadding)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        }
+        .frame(height: 114)
+        .background { listCardBackground(for: record) }
+        .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+    }
+
+    /// The install / resume capsule at the list card's
+    /// fixed pill width, as the source card's pill rests.
+    @ViewBuilder
+    private func listCapsule(for record: LCDownloadedPackage, width: CGFloat) -> some View {
+        Button {
+            if record.isComplete {
+                requestInstall(record)
+            } else {
+                downloadHelper.resumeDownload(record: record)
+            }
+        } label: {
+            Text(record.isComplete ? "lc.downloads.install".loc : "lc.downloads.resume".loc)
+                .font(.system(size: 13, weight: .bold))
+                .foregroundColor(.white)
+                .lineLimit(1)
+                .frame(width: width, height: 32)
+                .background(Capsule().fill(dynamicColors ? cardTint(for: record) : Color("FontColor")))
+                .clipShape(Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// Icon-tinted Liquid Glass, the source list card's
+    /// treatment; below iOS 26 (or with glass switched
+    /// off) its fallback stands in.
+    @ViewBuilder
+    private func listCardBackground(for record: LCDownloadedPackage) -> some View {
+        if #available(iOS 26.0, *), SharedModel.isLiquidGlassEnabled {
+            Color.clear
+                .glassEffect(.regular.tint(cardTint(for: record).opacity(0.12)), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .overlay { LCCardFrostOverlay(shape: RoundedRectangle(cornerRadius: 22, style: .continuous)) }
+        } else {
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .fill(dynamicColors ? cardTint(for: record).opacity(0.35) : Color("AppBannerBG"))
+        }
+    }
+
+    /// The list card's second line: size · date for a
+    /// kept package (its version rides under the icon),
+    /// the progress text for a partial one.
+    private func listDetailText(for record: LCDownloadedPackage) -> String {
+        if record.isComplete {
+            return Self.formatSize(record.size) + " · " + lcDownloadsDateFormatter.string(from: record.savedAt)
+        }
+        return detailText(for: record)
+    }
+
+    /// The source list card's fixed-size metrics by card
+    /// width (LCSourceAppBanner.ListCardMetrics), so the
+    /// download cards sit in the grid exactly as the
+    /// source cards do.
+    private struct ListCardMetrics {
+        let hPadding: CGFloat
+        let iconSize: CGFloat
+        let columnWidth: CGFloat
+        let columnSpacing: CGFloat
+        let installWidth: CGFloat
+        let iconTopOffset: CGFloat
+        let versionWidth: CGFloat
+
+        init(cardWidth: CGFloat) {
+            if cardWidth >= 194 {
+                hPadding = 14; iconSize = 56; columnWidth = 68
+                columnSpacing = 10; installWidth = 72
+                iconTopOffset = 12
+            } else if cardWidth >= 150 {
+                hPadding = 10; iconSize = 48; columnWidth = 56
+                columnSpacing = 8; installWidth = 62
+                iconTopOffset = 16
+            } else {
+                hPadding = 8; iconSize = 40; columnWidth = 48
+                columnSpacing = 6; installWidth = 54
+                iconTopOffset = 20
+            }
+            let textColumnWidth = max(cardWidth - 2 * hPadding - columnWidth - columnSpacing, installWidth)
+            let iconCentre = hPadding + columnWidth / 2
+            let textColumnLeft = hPadding + columnWidth + columnSpacing
+            let pillLeft = textColumnLeft + (textColumnWidth - installWidth) / 2 - 2
+            let rightHalf = pillLeft - iconCentre - 6
+            let leftHalf = iconCentre - 4
+            versionWidth = max(columnWidth, 2 * min(leftHalf, rightHalf))
+        }
     }
 
     @ViewBuilder

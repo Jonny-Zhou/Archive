@@ -6,21 +6,27 @@
 import SwiftUI
 import UIKit
 
-/// A screen over the Home Screen, zooming out of its icon and back
-/// into it: the screen grows from the icon's frame to fill the screen
-/// while its icon's artwork crossfades into it, and dragging it down
-/// pulls it back toward the icon, letting go past a point to close
-/// it. The Home Screen itself never shrinks — it only dims — so no
-/// frame of window background ever shows around it, which the
-/// system's zoom transition left white in Light Mode and black in
-/// Dark. The cover presenting this view doesn't animate; the zoom
-/// here is the whole transition.
+/// A screen over the Home Screen, opening the way
+/// MimicStore's apps open (Jonny 2026-12-15, who found
+/// that transition the natural one): the screen settles
+/// in from a slight scale and a fade on a soft spring,
+/// anchored at its icon so it still emanates from there,
+/// and dragging it down pulls it back toward the icon,
+/// letting go past a point to close it. The Home Screen
+/// itself never shrinks — it only dims — so no frame of
+/// window background ever shows around it, which the
+/// system's zoom transition left white in Light Mode and
+/// black in Dark. The cover presenting this view doesn't
+/// animate; the motion here is the whole transition.
+/// (Before 2.0.0.40 the screen grew from the icon's exact
+/// frame while its artwork crossfaded into it; the gentler
+/// scale-and-fade replaces that for the built-in apps,
+/// Settings and Sources, and app settings with them.)
 struct HomeZoomPresentedView: View {
     /// Which screen to show.
     let screen: HomePresentedScreen
 
     @Environment(HomeScreenModel.self) private var model
-    @Environment(\.prefersDarkAppIcons) private var darkModeIcon
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// How far the zoom has come, from 0 at the icon to 1 full screen.
     @State private var progress: CGFloat = 0
@@ -31,23 +37,14 @@ struct HomeZoomPresentedView: View {
         GeometryReader { geo in
             let size = geo.size
             let frame = sourceFrame(in: size)
-            let scale = zoomScale(frame: frame, size: size)
-            let offset = zoomOffset(frame: frame, size: size)
+            let scale = zoomScale
             let radius = zoomRadius(frame: frame, scale: scale)
 
-            ZStack {
-                HomePresentedScreenView(screen: screen)
-                    .opacity(contentOpacity)
-                    .clipShape(RoundedRectangle(cornerRadius: radius / max(scale, 0.01), style: .continuous))
-                    .scaleEffect(scale, anchor: .center)
-                    .offset(offset)
-
-                artwork(side: size.width * scale, radius: radius)
-                    .position(x: size.width / 2 + offset.width, y: size.height / 2 + offset.height)
-                    .opacity(artworkOpacity)
-                    .allowsHitTesting(false)
-            }
-            .frame(width: size.width, height: size.height)
+            HomePresentedScreenView(screen: screen)
+                .opacity(contentOpacity)
+                .clipShape(RoundedRectangle(cornerRadius: radius / max(scale, 0.01), style: .continuous))
+                .scaleEffect(scale, anchor: zoomAnchor(frame: frame, size: size))
+                .frame(width: size.width, height: size.height)
         }
         .ignoresSafeArea()
         .background {
@@ -80,18 +77,21 @@ struct HomeZoomPresentedView: View {
         return frame
     }
 
-    /// The screen's scale at the zoom's progress: the icon's width
-    /// over the screen's at the start, full size at the end.
-    private func zoomScale(frame: CGRect, size: CGSize) -> CGFloat {
-        let start = frame.width / max(size.width, 1)
-        return start + (1 - start) * progress
+    /// The scale the screen settles in from, MimicStore's:
+    /// a slight shrink, not the icon's size.
+    private static let restingScale: CGFloat = 0.92
+
+    /// The screen's scale at the transition's progress:
+    /// MimicStore's resting scale at the start, full size
+    /// at the end.
+    private var zoomScale: CGFloat {
+        Self.restingScale + (1 - Self.restingScale) * progress
     }
 
-    /// The screen's offset from the middle at the zoom's progress: at
-    /// the icon's center at the start, centered at the end.
-    private func zoomOffset(frame: CGRect, size: CGSize) -> CGSize {
-        CGSize(width: (frame.midX - size.width / 2) * (1 - progress),
-               height: (frame.midY - size.height / 2) * (1 - progress))
+    /// Where the scale is anchored: the icon's center, so
+    /// the screen emanates from its icon as it settles.
+    private func zoomAnchor(frame: CGRect, size: CGSize) -> UnitPoint {
+        UnitPoint(x: frame.midX / max(size.width, 1), y: frame.midY / max(size.height, 1))
     }
 
     /// The screen's corner radius on screen: the icon's at the start,
@@ -101,29 +101,10 @@ struct HomeZoomPresentedView: View {
         return iconRadius * (1 - progress)
     }
 
-    /// The screen's own content fades in as it grows, over its icon.
+    /// The screen fades in as it settles, MimicStore's
+    /// combined scale-and-fade.
     private var contentOpacity: Double {
-        Double(min(max((progress - 0.10) / 0.45, 0), 1))
-    }
-
-    /// The icon's artwork fades out as the screen grows out of it.
-    private var artworkOpacity: Double {
-        Double(1 - min(max(progress / 0.45, 0), 1))
-    }
-
-    /// The icon's artwork, growing with the screen until it fades.
-    @ViewBuilder
-    private func artwork(side: CGFloat, radius: CGFloat) -> some View {
-        switch screen {
-        case .settings:
-            HomeSettingsArtwork(size: side, cornerRadius: radius)
-        case .sources:
-            HomeSourcesArtwork(size: side, cornerRadius: radius)
-        case .appSettings(let app):
-            HomeAppIconImage(app: app, isDark: darkModeIcon)
-                .frame(width: side, height: side)
-                .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-        }
+        Double(min(max(progress, 0), 1))
     }
 
     // MARK: - Playing the zoom
@@ -135,7 +116,7 @@ struct HomeZoomPresentedView: View {
                 model.presentedZoomProgress = 1
             }
         } else {
-            withAnimation(.spring(response: 0.42, dampingFraction: 0.92)) {
+            withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
                 progress = 1
                 model.presentedZoomProgress = 1
             }
@@ -152,7 +133,7 @@ struct HomeZoomPresentedView: View {
                 finish()
             }
         } else {
-            withAnimation(.spring(response: 0.36, dampingFraction: 0.94), completionCriteria: .logicallyComplete) {
+            withAnimation(.spring(response: 0.38, dampingFraction: 0.86), completionCriteria: .logicallyComplete) {
                 progress = 0
                 model.presentedZoomProgress = 0
             } completion: {
@@ -179,7 +160,7 @@ struct HomeZoomPresentedView: View {
         if translationY > 110 || velocityY > 700 {
             model.dismissPresentedScreen()
         } else {
-            withAnimation(.spring(response: 0.36, dampingFraction: 0.9)) {
+            withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
                 progress = 1
                 model.presentedZoomProgress = 1
             }
