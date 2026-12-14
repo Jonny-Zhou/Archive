@@ -249,10 +249,14 @@ jobs:
           _cur = _src["apps"][0]
           def _vt(v, b):
               # Compare as SideStore does: version components first, then the
-              # build. The build is the full version string since 2.0.6.22
-              # (so SideStore shows no "(build)"); older entries carry a
-              # plain count. Both parse into component tuples, so a build
-              # from either scheme orders against the other.
+              # build. Since 2.0.6.23 the source carries no buildVersion at
+              # all, as LiveContainer's source does: SideStore shows
+              # "version (build)" whenever a buildVersion is present, even
+              # one equal to the version, and shows the bare version when
+              # it is absent (AppVersion.localizedVersion in SideStore's
+              # source). Older entries carry a build (a plain count, then
+              # the full version string); both parse into component tuples,
+              # so a build from either scheme orders against the other.
               def _t(s):
                   t = tuple(int(x) for x in str(s).split(".") if x.isdigit())
                   return t + (0,) * (4 - len(t))
@@ -268,9 +272,12 @@ jobs:
           with open("release/apps.json", encoding="utf-8") as f:
               src = json.load(f)
           app = src["apps"][0]
+          # No buildVersion: its mere presence makes SideStore print the
+          # version with a parenthesized build. The IPA's CFBundleVersion
+          # is the full version string, as LiveContainer's is, and update
+          # detection compares the four version components.
           entry = {
               "version": version,
-              "buildVersion": build,
               "date": now,
               "localizedDescription": desc,
               "downloadURL": url,
@@ -278,11 +285,12 @@ jobs:
               "minOSVersion": "17.0",
           }
           versions = app.get("versions", [])
-          if versions and versions[0].get("version") == version and versions[0].get("buildVersion") == build:
+          if versions and versions[0].get("version") == version:
               # Same version republish (e.g. workflow-only commit): swap IPA/size
               # but keep the published changelog and date.
               versions[0]["size"] = size
               versions[0]["downloadURL"] = url
+              versions[0].pop("buildVersion", None)
               desc = versions[0].get("localizedDescription", desc)
               now = versions[0].get("date", now)
           else:

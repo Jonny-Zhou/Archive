@@ -605,37 +605,103 @@ bool LCRefreshTweakLoaderCopy(NSString *tweakFolder) {
     return true;
 }
 
+/// Appends a line to .TweakLoader.signlog in the folder, so a signing
+/// failure after an update can be read back instead of guessed at. The
+/// log restarts when it grows past a small cap.
+static void LCTweakLoaderSignLog(NSString *tweakFolder, NSString *message) {
+    NSLog(@"[TweakLoader] %@", message);
+    if(!tweakFolder) {
+        return;
+    }
+    NSString *logPath = [tweakFolder stringByAppendingPathComponent:@".TweakLoader.signlog"];
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSDictionary *attrs = [fm attributesOfItemAtPath:logPath error:nil];
+    if([attrs fileSize] > 128 * 1024) {
+        [fm removeItemAtPath:logPath error:nil];
+    }
+    static NSDateFormatter *formatter;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        formatter = [[NSDateFormatter alloc] init];
+        formatter.dateFormat = @"yyyy-MM-dd HH:mm:ss";
+    });
+    NSString *line = [NSString stringWithFormat:@"%@ %@\n", [formatter stringFromDate:[NSDate date]], message];
+    NSFileHandle *handle = [NSFileHandle fileHandleForWritingAtPath:logPath];
+    if(!handle) {
+        [line writeToFile:logPath atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        return;
+    }
+    [handle seekToEndOfFile];
+    [handle writeData:[line dataUsingEncoding:NSUTF8StringEncoding]];
+    [handle closeFile];
+}
+
 bool LCEnsureTweakLoaderSigned(NSString *tweakFolder) {
-    LCRefreshTweakLoaderCopy(tweakFolder);
+    BOOL copied = LCRefreshTweakLoaderCopy(tweakFolder);
     NSString *dest = [tweakFolder stringByAppendingPathComponent:@"TweakLoader.dylib"];
     if(![NSFileManager.defaultManager fileExistsAtPath:dest]) {
+        LCTweakLoaderSignLog(tweakFolder, @"no TweakLoader copy to sign");
         return true;
     }
-    if(checkCodeSignature(dest.UTF8String)) {
+    // A fresh copy carries the bundle's signature, not the tweaks'. That
+    // signature can pass checkCodeSignature in the host process, whose
+    // provisioning relaxes library validation, and still be refused by
+    // dyld in a guest process, where validation is enforced — so a fresh
+    // copy is always signed here, never trusted on the check alone.
+    if(!copied && checkCodeSignature(dest.UTF8String)) {
         return true;
     }
     // No signing identity (e.g. a TrollStore install): library validation
     // is not enforced the same way, and there is nothing to sign with.
     if(!LCSharedUtils.certificatePassword) {
+        LCTweakLoaderSignLog(tweakFolder, copied
+            ? @"fresh copy, but no certificate password to sign with"
+            : @"signature does not validate, but no certificate password to sign with");
         return true;
     }
+    LCTweakLoaderSignLog(tweakFolder, copied
+        ? @"fresh copy from the bundle; signing it"
+        : @"signature does not validate; signing it");
     LCPatchAppBundleFixupARM64eSlice([NSURL fileURLWithPath:dest]);
     // LCUtils is resolved at runtime: this file also links into
     // LiveContainerShared, which does not link LCUtils.
     Class utilsClass = NSClassFromString(@"LCUtils");
     SEL signSelector = NSSelectorFromString(@"signFilesWithZSignWithURLs:completionHandler:");
     if(!utilsClass || ![utilsClass respondsToSelector:signSelector]) {
+        LCTweakLoaderSignLog(tweakFolder, @"LCUtils signer unavailable");
         return false;
     }
+    __block BOOL signDone = NO;
+    __block BOOL signSuccess = NO;
+    __block NSError *signError = nil;
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
     void (^completion)(BOOL, NSError *) = ^(BOOL success, NSError *error) {
-        (void)success;
-        (void)error;
+        signSuccess = success;
+        signError = error;
+        signDone = YES;
         dispatch_semaphore_signal(done);
     };
     ((void (*)(id, SEL, NSArray *, void (^)(BOOL, NSError *)))objc_msgSend)(utilsClass, signSelector, @[[NSURL fileURLWithPath:dest]], completion);
-    dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 30 * NSEC_PER_SEC));
-    return checkCodeSignature(dest.UTF8String);
+    // The signer's completion is delivered on the main queue. Guest
+    // launch calls this on the main thread before the run loop turns,
+    // so a plain semaphore wait there deadlocks until it times out and
+    // the copy stays unsigned: pump the run loop while waiting on the
+    // main thread, so the completion can land.
+    if([NSThread isMainThread]) {
+        NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:30];
+        while(!signDone && [deadline timeIntervalSinceNow] > 0) {
+            [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+        }
+    } else {
+        dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 30 * NSEC_PER_SEC));
+    }
+    BOOL valid = checkCodeSignature(dest.UTF8String);
+    LCTweakLoaderSignLog(tweakFolder, [NSString stringWithFormat:
+        @"sign %@%@; signature %@",
+        signDone ? (signSuccess ? @"finished" : @"failed") : @"timed out",
+        signError ? [NSString stringWithFormat:@" (%@)", signError.localizedDescription] : @"",
+        valid ? @"valid" : @"still invalid"]);
+    return valid;
 }
 
 bool checkCodeSignature(const char* path) {
@@ -658,8 +724,9 @@ bool checkCodeSignature(const char* path) {
         siginfo.fs_blob_size  = codeSignatureCommand->datasize;
         int addFileSigsReault = fcntl(fd, F_ADDFILESIGS_RETURN, &siginfo);
         if ( addFileSigsReault == -1 ) {
-            ans = false;
-            return;
+            // The signatures may already be registered for this file;
+            // the validation check below still says whether they pass.
+            NSLog(@"[TweakLoader] F_ADDFILESIGS_RETURN failed for %s: %s", path, strerror(errno));
         }
         
         fchecklv_t checkInfo;
@@ -674,6 +741,7 @@ bool checkCodeSignature(const char* path) {
             ans = true;
             return;
         } else {
+            NSLog(@"[TweakLoader] library validation failed for %s: %s", path, messageBuffer);
             ans = false;
             return;
         }

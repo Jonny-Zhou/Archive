@@ -6,6 +6,18 @@ import SwiftUI
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? ) -> Bool {
         application.shortcutItems = nil
         UserDefaults.standard.removeObject(forKey: "LCNeedToAcquireJIT")
+
+        // After an update the bundle's TweakLoader is new, and its copy in
+        // the Tweaks folders must be refreshed and signed with the tweaks'
+        // identity before a guest's dyld asks for it. Doing it here, in
+        // the host where signing is known to work, keeps the first guest
+        // launch after an update from depending on the guest process
+        // signing it mid-bootstrap.
+        DispatchQueue.global(qos: .utility).async {
+            for folder in [LCPath.tweakPath, LCPath.lcGroupTweakPath] {
+                _ = LCEnsureTweakLoaderSigned(folder.path)
+            }
+        }
         
         NotificationCenter.default.addObserver(forName: UIApplication.willTerminateNotification, object: nil, queue: .main) { _ in
             // Fix launching app if user opens JIT waiting dialog and kills the app. Won't trigger normally.

@@ -31,6 +31,16 @@ extension HomeScreenModel {
         }
     }
 
+    /// Opens the card switcher over the running windows, for a double
+    /// press on the Home button. Says whether it opened, so the press can
+    /// fall back to going home when there is nothing to switch between.
+    func openTaskSwitcher() -> Bool {
+        guard presentedScreen == nil, MultitaskDockManager.hasWindows else {
+            return false
+        }
+        return MultitaskDockManager.shared.openTaskSwitcher()
+    }
+
     /// Whether pressing the Home button on the Home Screen itself would do
     /// something: in edit mode and away from the first page. It shows then.
     var homeButtonDoesSomething: Bool {

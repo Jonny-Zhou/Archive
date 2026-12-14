@@ -23,6 +23,18 @@ struct HomeAppMenu: View {
     @Environment(\.prefersDarkAppIcons) private var darkModeIcon
 
     var body: some View {
+        // Monochrome symbols, as iOS's menus draw them: the tint rides
+        // inside the menu's content, since the window's pink tint is what
+        // a context menu otherwise takes its symbol color from. The
+        // destructive Remove App keeps its red by role.
+        Group {
+            menuItems
+        }
+        .tint(.primary)
+    }
+
+    @ViewBuilder
+    private var menuItems: some View {
         if app.uiContainers.count > 1 {
             Picker(selection: $app.uiSelectedContainer) {
                 ForEach(app.uiContainers, id: \.self) { container in

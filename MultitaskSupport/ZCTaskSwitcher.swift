@@ -1,0 +1,861 @@
+//
+//  ZCTaskSwitcher.swift
+//  MultitaskSupport
+//
+//  The card switcher the dock's home button opens on a double tap, as
+//  iOS's does: the running apps' windows become cards in a deck, a swipe
+//  moves through them, a swipe up on a card closes its app, and a tap on
+//  a card brings its app forward. The cards are the windows themselves,
+//  borrowed where they stand: a window view never leaves the host view it
+//  lives in, it is only scaled and moved by its center and transform, and
+//  everything borrowed is saved first and put back in order — properties,
+//  then stacking, then focus — when the switcher closes. That is the
+//  discipline the LCFloatingMenu study found in a switcher whose cards
+//  are live views, and the one zContainer's earlier switchers lacked when
+//  they moved views between hierarchies and crashed. The layout numbers
+//  live in ZCSwitcherGeometry; this file is the borrowing, the gestures
+//  and the springs.
+//
+
+import UIKit
+
+/// One borrowed window: what it looked like before the switcher took it,
+/// and where its card is now.
+private final class ZCSwitcherPlacement {
+    let appUUID: String
+    let appName: String
+    let appInfo: LCAppInfo?
+    let decoratedVC: DecoratedAppSceneViewController
+    let view: UIView
+    /// The window's identity, so a card can never close or switch to a
+    /// different window that took its place.
+    let token: ObjectIdentifier
+
+    // What the window was before it was borrowed.
+    var savedHidden = false
+    var savedAlpha: CGFloat = 1
+    var savedCenter = CGPoint.zero
+    var savedTransform = CGAffineTransform.identity
+    var savedClipsToBounds = false
+    var savedCornerRadius: CGFloat = 0
+    var savedCornerCurve: CALayerCornerCurve = .circular
+    var savedMaskedCorners: CACornerMask = []
+    var savedShadowOpacity: Float = 0
+    var savedInteraction = true
+    var savedAccessibilityHidden = false
+    var savedSceneMasksToBounds = false
+    var savedSceneCornerRadius: CGFloat = 0
+    var savedSceneMaskedCorners: CACornerMask = []
+    /// The window's decorations the switcher hid (its controls capsule,
+    /// resize handle, border and the like), with the hidden state each
+    /// had, to put back as they were.
+    var decorations: [(view: UIView, wasHidden: Bool)] = []
+
+    /// The card's shadow, a view of its own under the window, so the
+    /// window's own shadow can rest while it is borrowed.
+    var shadowView: UIView?
+    /// The card's title in the overlay: its app's icon and name.
+    var titleIconView: UIImageView?
+    var titleLabel: UILabel?
+    /// The card's place in the deck, most recent first.
+    var index = 0
+    /// The card's preview rect on screen as last laid out.
+    var previewRect = CGRect.zero
+    /// How far the card is pulled from its place by a drag, after the
+    /// downward resistance.
+    var dragOffsetY: CGFloat = 0
+    /// The drag's travel when it was grabbed, for the close projection.
+    var dragStartOffset: CGFloat = 0
+    /// The spring bringing the card back from a drag, while it runs.
+    var reboundAnimator: UIViewPropertyAnimator?
+    /// Whether the card is on its way out after a closing swipe.
+    var isClosing = false
+
+    init(app: DockAppModel, decoratedVC: DecoratedAppSceneViewController, view: UIView) {
+        appUUID = app.appUUID
+        appName = app.appName
+        appInfo = app.appInfo
+        self.decoratedVC = decoratedVC
+        self.view = view
+        token = ObjectIdentifier(view)
+    }
+
+    /// Whether this placement still names the window it borrowed.
+    var isStillValid: Bool {
+        view.superview != nil && ObjectIdentifier(view) == token
+            && (view._viewDelegate() as? DecoratedAppSceneViewController) === decoratedVC
+    }
+}
+
+/// The switcher: presents the deck over the windows' host view, borrows
+/// the windows into cards, and gives them back untouched.
+@available(iOS 16.0, *)
+final class ZCTaskSwitcherController: NSObject {
+    /// The dock manager the switcher reads its windows from and switches
+    /// through.
+    weak var dockManager: MultitaskDockManager?
+
+    /// Whether the switcher is up.
+    private(set) var isOpen = false
+
+    private var placements: [ZCSwitcherPlacement] = []
+    private var layout: ZCSwitcherLayout?
+    private var backdrop: UIVisualEffectView?
+    private var overlay: UIView?
+    private var scrollView: UIScrollView?
+    private var titleContainer: UIView?
+    private var presentedBounds = CGRect.zero
+    private var originalSubviewOrder: [UIView] = []
+    private var savedFirstResponder: UIResponder?
+    private var startPage = 0
+    private var isTransitioning = false
+    private var watchdog: Timer?
+    private var draggedPlacement: ZCSwitcherPlacement?
+    private var panStartPoint = CGPoint.zero
+
+    /// The springs, as the study measured them: large surfaces heavily
+    /// damped, the rebound a little looser so it can overshoot.
+    private enum Spring {
+        static let entrance = (duration: 0.38, damping: 0.91)
+        static let expand = (duration: 0.34, damping: 0.92)
+        static let dismiss = (duration: 0.28, damping: 1.0)
+        static let close = (duration: 0.30, damping: 1.0)
+        static let reflow = (duration: 0.28, damping: 0.88)
+        static let rebound = (duration: 0.32, damping: 0.84)
+    }
+
+    // MARK: - Presenting
+
+    /// Opens the switcher over the running windows. Returns false when
+    /// there is nothing to switch between, so the home button can fall
+    /// back to going home.
+    @discardableResult
+    func present() -> Bool {
+        guard !isOpen, let dockManager,
+              let window = dockManager.keyWindow else {
+            return false
+        }
+        let hostView = dockManager.windowHostingView
+        let tasks = dockManager.switcherTasks()
+        guard !tasks.isEmpty else {
+            return false
+        }
+
+        isOpen = true
+        isTransitioning = true
+        dockManager.isDockInUse = true
+        dockManager.cancelAutoTuck()
+        presentedBounds = hostView.bounds
+        originalSubviewOrder = hostView.subviews
+        savedFirstResponder = window.firstResponder(in: hostView)
+
+        let layout = ZCSwitcherLayout(screenSize: hostView.bounds.size,
+                                      safeTop: window.safeAreaInsets.top,
+                                      safeBottom: window.safeAreaInsets.bottom,
+                                      cardCount: tasks.count)
+        self.layout = layout
+
+        // The blurred backdrop goes under every window, in the host view,
+        // so it blurs the Home Screen behind the cards and never the
+        // cards themselves.
+        let backdrop = UIVisualEffectView(effect: nil)
+        backdrop.frame = hostView.bounds
+        backdrop.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        backdrop.isUserInteractionEnabled = false
+        hostView.insertSubview(backdrop, at: 0)
+        self.backdrop = backdrop
+
+        // Borrow the windows, most recent first.
+        placements = tasks.enumerated().map { index, task in
+            let placement = ZCSwitcherPlacement(app: task.app, decoratedVC: task.decoratedVC, view: task.view)
+            placement.index = index
+            borrow(placement)
+            return placement
+        }
+        // Stack the cards as the deck wants them: later cards over
+        // earlier ones, each over its own shadow.
+        var below: UIView = backdrop
+        for placement in placements {
+            let shadow = makeShadowView()
+            placement.shadowView = shadow
+            hostView.insertSubview(shadow, aboveSubview: below)
+            hostView.insertSubview(placement.view, aboveSubview: shadow)
+            below = placement.view
+        }
+
+        buildOverlay(in: window)
+        layoutDeck(pageFloat: 0, animated: false)
+        scrollView?.contentOffset = .zero
+        startPage = 0
+
+        // The window in front shrinks from where it stands into its card;
+        // the rest fade in around it, a step later the further they are.
+        let reduceMotion = UIAccessibility.isReduceMotionEnabled
+        let front = placements.first { !$0.savedHidden }
+        if let front, !reduceMotion {
+            front.view.center = front.savedCenter
+            front.view.transform = front.savedTransform
+            front.shadowView?.alpha = 0
+        }
+        for placement in placements where placement !== front {
+            placement.view.alpha = reduceMotion ? 1 : 0
+            placement.shadowView?.alpha = reduceMotion ? 1 : 0
+        }
+        titleContainer?.alpha = reduceMotion ? 1 : 0
+        scrollView?.isScrollEnabled = false
+
+        let entrance = UIViewPropertyAnimator(duration: Spring.entrance.duration,
+                                              dampingRatio: Spring.entrance.damping) { [weak self] in
+            guard let self, isOpen else { return }
+            backdrop.effect = UIBlurEffect(style: .systemMaterialDark)
+            if let front {
+                place(front, pageFloat: 0)
+                front.shadowView?.alpha = 1
+            }
+            titleContainer?.alpha = 1
+        }
+        entrance.addCompletion { [weak self] _ in
+            self?.scrollView?.isScrollEnabled = true
+            self?.isTransitioning = false
+        }
+        entrance.startAnimation()
+        if !reduceMotion {
+            for placement in placements where placement !== front {
+                let delay = min(0.045 * CGFloat(placement.index), 0.2)
+                UIView.animate(withDuration: 0.25, delay: delay, options: [.curveEaseOut]) { [weak self] in
+                    guard let self, isOpen else { return }
+                    placement.view.alpha = 1
+                    placement.shadowView?.alpha = 1
+                }
+            }
+        }
+
+        watchdog = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            self?.validate()
+        }
+        return true
+    }
+
+    /// Saves a window's state and takes it over as a card: shown, still
+    /// to touches, clipped to the card's corners, its decorations put
+    /// away. The window itself never moves to another hierarchy.
+    private func borrow(_ placement: ZCSwitcherPlacement) {
+        let view = placement.view
+        placement.savedHidden = view.isHidden
+        placement.savedAlpha = view.alpha
+        placement.savedCenter = view.center
+        placement.savedTransform = view.transform
+        placement.savedClipsToBounds = view.clipsToBounds
+        placement.savedCornerRadius = view.layer.cornerRadius
+        placement.savedCornerCurve = view.layer.cornerCurve
+        placement.savedMaskedCorners = view.layer.maskedCorners
+        placement.savedShadowOpacity = view.layer.shadowOpacity
+        placement.savedInteraction = view.isUserInteractionEnabled
+        placement.savedAccessibilityHidden = view.accessibilityElementsHidden
+        let sceneView = placement.decoratedVC.appSceneVC.view
+        placement.savedSceneMasksToBounds = sceneView?.layer.masksToBounds ?? false
+        placement.savedSceneCornerRadius = sceneView?.layer.cornerRadius ?? 0
+        placement.savedSceneMaskedCorners = sceneView?.layer.maskedCorners ?? []
+
+        view.layer.removeAllAnimations()
+        view.isHidden = false
+        view.alpha = 1
+        view.isUserInteractionEnabled = false
+        view.accessibilityElementsHidden = true
+        view.clipsToBounds = true
+        view.layer.cornerCurve = .continuous
+        view.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner,
+                                    .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
+        view.layer.shadowOpacity = 0
+        sceneView?.layer.masksToBounds = true
+        sceneView?.layer.cornerCurve = .continuous
+        sceneView?.layer.maskedCorners = view.layer.maskedCorners
+
+        // The window's decorations — its controls capsule, resize handle,
+        // border, drag strip, stash tab — are the subviews that are
+        // neither the app's scene nor arranged in the window's stack.
+        // They rest while the window is a card.
+        let arranged = (view as? UIStackView)?.arrangedSubviews ?? []
+        for subview in view.subviews where subview !== sceneView && !arranged.contains(subview) {
+            placement.decorations.append((subview, subview.isHidden))
+            subview.isHidden = true
+        }
+    }
+
+    private func makeShadowView() -> UIView {
+        let shadow = UIView()
+        shadow.backgroundColor = .clear
+        shadow.isUserInteractionEnabled = false
+        shadow.layer.shadowColor = UIColor.black.cgColor
+        shadow.layer.shadowOpacity = 0.3
+        shadow.layer.shadowRadius = 16
+        shadow.layer.shadowOffset = CGSize(width: 0, height: 8)
+        return shadow
+    }
+
+    // MARK: - Overlay
+
+    /// The transparent layer over the cards that takes the touches: a
+    /// scroll view for the deck's sideways travel, the titles above it,
+    /// and the tap and card-drag gestures.
+    private func buildOverlay(in window: UIWindow) {
+        let overlay = UIView(frame: window.bounds)
+        overlay.backgroundColor = .clear
+        overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        window.addSubview(overlay)
+        self.overlay = overlay
+
+        let scrollView = UIScrollView(frame: overlay.bounds)
+        scrollView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        scrollView.backgroundColor = .clear
+        scrollView.delegate = self
+        scrollView.decelerationRate = .fast
+        scrollView.isDirectionalLockEnabled = true
+        scrollView.bounces = false
+        scrollView.showsHorizontalScrollIndicator = false
+        scrollView.showsVerticalScrollIndicator = false
+        scrollView.contentInsetAdjustmentBehavior = .never
+        if let layout {
+            scrollView.contentSize = CGSize(width: layout.contentWidth, height: overlay.bounds.height)
+        }
+        overlay.addSubview(scrollView)
+        self.scrollView = scrollView
+
+        let titles = UIView(frame: overlay.bounds)
+        titles.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        titles.isUserInteractionEnabled = false
+        overlay.addSubview(titles)
+        titleContainer = titles
+        for placement in placements {
+            let icon = UIImageView()
+            icon.contentMode = .scaleAspectFill
+            icon.clipsToBounds = true
+            icon.layer.cornerRadius = ZCSwitcherMetrics.titleIconCornerRadius
+            icon.layer.cornerCurve = .continuous
+            titles.addSubview(icon)
+            placement.titleIconView = icon
+            loadIcon(for: placement)
+
+            let label = UILabel()
+            label.text = placement.appName
+            label.font = .systemFont(ofSize: 14, weight: .semibold)
+            label.textColor = .white
+            label.lineBreakMode = .byTruncatingTail
+            label.numberOfLines = 1
+            titles.addSubview(label)
+            placement.titleLabel = label
+        }
+
+        let cardPan = UIPanGestureRecognizer(target: self, action: #selector(cardPanned(_:)))
+        cardPan.delegate = self
+        overlay.addGestureRecognizer(cardPan)
+        scrollView.panGestureRecognizer.require(toFail: cardPan)
+
+        let tap = UITapGestureRecognizer(target: self, action: #selector(overlayTapped(_:)))
+        tap.require(toFail: cardPan)
+        overlay.addGestureRecognizer(tap)
+    }
+
+    private func loadIcon(for placement: ZCSwitcherPlacement) {
+        let dark = LCUtils.appGroupUserDefault.bool(forKey: "darkModeIcon")
+        if let appInfo = placement.appInfo {
+            if let icon = appInfo.cachedHomeScreenIconIsDarkIcon(dark) {
+                placement.titleIconView?.image = icon
+                return
+            }
+            appInfo.drawHomeScreenIconIsDarkIcon(dark) { [weak placement] in
+                placement?.titleIconView?.image = appInfo.cachedHomeScreenIconIsDarkIcon(dark)
+            }
+            return
+        }
+        let name = placement.appName
+        let uuid = placement.appUUID
+        DispatchQueue.global(qos: .userInitiated).async { [weak placement] in
+            let found = AppInfoProvider.shared.findAppInfo(appName: name, dataUUID: uuid)
+            DispatchQueue.main.async {
+                guard let placement, let found else { return }
+                if let icon = found.cachedHomeScreenIconIsDarkIcon(dark) {
+                    placement.titleIconView?.image = icon
+                } else {
+                    found.drawHomeScreenIconIsDarkIcon(dark) { [weak placement] in
+                        placement?.titleIconView?.image = found.cachedHomeScreenIconIsDarkIcon(dark)
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Layout
+
+    /// Puts every card where the deck's scroll position says, and its
+    /// title with it. Cards off the screen are left as they are until
+    /// they scroll back into reach.
+    private func layoutDeck(pageFloat: CGFloat, animated: Bool) {
+        guard let layout else { return }
+        let frames = placements.map { placement in
+            layout.cardFrame(index: placement.index, pageFloat: pageFloat,
+                             aspect: aspect(of: placement))
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(!animated)
+        for (placement, frame) in zip(placements, frames) {
+            placement.previewRect = frame.rect
+            let screen = CGRect(x: -layout.stride, y: 0,
+                                width: layout.screenSize.width + layout.stride * 2,
+                                height: layout.screenSize.height)
+            // A card on its way out, or springing back from a drag, is
+            // placed by its own animation until it settles.
+            if placement.isClosing || placement.reboundAnimator != nil {
+                continue
+            }
+            if frame.rect.intersects(screen) || placement === draggedPlacement {
+                place(placement, frame: frame)
+            }
+            let nextLeft = placement.index + 1 < frames.count ? frames[placement.index + 1].rect.minX : nil
+            let title = layout.titleFrame(cardRect: frame.rect, scale: frame.scale, nextCardLeft: nextLeft)
+            placement.titleIconView?.frame = title.iconFrame
+            placement.titleIconView?.alpha = title.iconAlpha
+            placement.titleLabel?.frame = title.nameFrame
+            placement.titleLabel?.alpha = title.nameAlpha
+        }
+        CATransaction.commit()
+    }
+
+    /// Sets one card's window and shadow at a laid-out frame.
+    private func place(_ placement: ZCSwitcherPlacement,
+                       frame: (rect: CGRect, scale: CGFloat, zIndex: Int)) {
+        let view = placement.view
+        let bounds = view.bounds.size
+        guard bounds.width > 0, bounds.height > 0 else { return }
+        let fitScale = frame.rect.width / bounds.width * frame.scale
+        view.center = CGPoint(x: frame.rect.midX, y: frame.rect.midY + placement.dragOffsetY)
+        view.transform = CGAffineTransform(scaleX: fitScale, y: fitScale)
+        let radius = ZCSwitcherMetrics.previewCornerRadius / max(fitScale, 0.01)
+        view.layer.cornerRadius = radius
+        placement.decoratedVC.appSceneVC.view?.layer.cornerRadius = radius
+        if let shadow = placement.shadowView {
+            let scaled = frame.rect.insetBy(dx: -frame.rect.width * (frame.scale - 1) / 2,
+                                            dy: -frame.rect.height * (frame.scale - 1) / 2)
+            shadow.frame = scaled.offsetBy(dx: 0, dy: placement.dragOffsetY)
+            shadow.layer.shadowPath = UIBezierPath(
+                roundedRect: shadow.bounds,
+                cornerRadius: ZCSwitcherMetrics.previewCornerRadius).cgPath
+        }
+    }
+
+    private func place(_ placement: ZCSwitcherPlacement, pageFloat: CGFloat) {
+        guard let layout else { return }
+        place(placement, frame: layout.cardFrame(index: placement.index,
+                                                 pageFloat: pageFloat,
+                                                 aspect: aspect(of: placement)))
+    }
+
+    private func aspect(of placement: ZCSwitcherPlacement) -> CGFloat {
+        let size = placement.view.bounds.size
+        return size.height > 0 ? size.width / size.height : 1
+    }
+
+    private var currentPageFloat: CGFloat {
+        guard let layout, let scrollView else { return 0 }
+        return layout.pageFloat(forOffset: scrollView.contentOffset.x)
+    }
+
+    // MARK: - Gestures
+
+    @objc private func overlayTapped(_ tap: UITapGestureRecognizer) {
+        guard isOpen, !isTransitioning, let overlay else { return }
+        let point = tap.location(in: overlay)
+        if let placement = placement(at: point) {
+            switchTo(placement)
+        } else {
+            dismiss(goHome: true)
+        }
+    }
+
+    @objc private func cardPanned(_ pan: UIPanGestureRecognizer) {
+        guard isOpen, !isTransitioning, let overlay else { return }
+        switch pan.state {
+        case .began:
+            let point = pan.location(in: overlay)
+            guard let placement = placement(at: point), !placement.isClosing else {
+                // No card under the finger: fail, so the scroll view's
+                // pan (waiting on this one) can take the touch.
+                pan.isEnabled = false
+                pan.isEnabled = true
+                return
+            }
+            // A grab mid-rebound takes the card where it visually is.
+            if let animator = placement.reboundAnimator {
+                let restingY = placement.previewRect.midY
+                let visualY = placement.view.layer.presentation()?.position.y ?? placement.view.center.y
+                placement.dragStartOffset = visualY - restingY
+                animator.stopAnimation(true)
+                placement.reboundAnimator = nil
+            } else {
+                placement.dragStartOffset = placement.dragOffsetY
+            }
+            draggedPlacement = placement
+            panStartPoint = point
+        case .changed:
+            guard let placement = draggedPlacement else { return }
+            let travel = pan.translation(in: overlay)
+            let raw = placement.dragStartOffset + travel.y
+            placement.dragOffsetY = raw > 0
+                ? zcSwitcherResistedTravel(raw, previewHeight: placement.previewRect.height)
+                : raw
+            place(placement, pageFloat: currentPageFloat)
+        case .ended, .cancelled:
+            guard let placement = draggedPlacement else { return }
+            draggedPlacement = nil
+            let travel = pan.translation(in: overlay)
+            let velocityY = pan.velocity(in: overlay).y
+            if pan.state == .ended,
+               zcSwitcherShouldClose(travel: travel, startOffset: placement.dragStartOffset,
+                                     velocityY: velocityY, previewHeight: placement.previewRect.height) {
+                close(placement, velocityY: velocityY)
+            } else {
+                rebound(placement, velocityY: velocityY)
+            }
+        default:
+            break
+        }
+    }
+
+    /// The card under a point, topmost first, its title bar included.
+    private func placement(at point: CGPoint) -> ZCSwitcherPlacement? {
+        guard let overlay, let dockManager else { return nil }
+        let hostPoint = overlay.convert(point, to: dockManager.windowHostingView)
+        return placements
+            .filter { !$0.isClosing }
+            .sorted { $0.index > $1.index }
+            .first { placement in
+                let preview = placement.previewRect.offsetBy(dx: 0, dy: placement.dragOffsetY)
+                let rect = CGRect(x: preview.minX,
+                                  y: preview.minY - ZCSwitcherMetrics.titleBarHeight,
+                                  width: preview.width,
+                                  height: preview.height + ZCSwitcherMetrics.titleBarHeight)
+                return rect.contains(hostPoint)
+            }
+    }
+
+    private func rebound(_ placement: ZCSwitcherPlacement, velocityY: CGFloat) {
+        let remaining = -placement.dragOffsetY
+        guard abs(remaining) > 0.5, !UIAccessibility.isReduceMotionEnabled else {
+            placement.dragOffsetY = 0
+            place(placement, pageFloat: currentPageFloat)
+            return
+        }
+        let initialVelocity = min(max(velocityY / remaining, -4), 4)
+        let timing = UISpringTimingParameters(dampingRatio: Spring.rebound.damping,
+                                              initialVelocity: CGVector(dx: 0, dy: initialVelocity))
+        let animator = UIViewPropertyAnimator(duration: Spring.rebound.duration, timingParameters: timing)
+        let pageFloat = currentPageFloat
+        animator.addAnimations { [weak self, weak placement] in
+            guard let self, let placement else { return }
+            placement.dragOffsetY = 0
+            self.place(placement, pageFloat: pageFloat)
+        }
+        animator.addCompletion { [weak placement] _ in
+            placement?.reboundAnimator = nil
+        }
+        placement.reboundAnimator = animator
+        animator.startAnimation()
+    }
+
+    // MARK: - Switching, closing, dismissing
+
+    /// Brings a card's app forward: the card grows back into its window,
+    /// the rest fade, and the window is given back exactly as it was
+    /// before the dock brings it forward.
+    private func switchTo(_ placement: ZCSwitcherPlacement) {
+        guard !isTransitioning else { return }
+        isTransitioning = true
+        scrollView?.isScrollEnabled = false
+        let uuid = placement.appUUID
+        let animator = UIViewPropertyAnimator(duration: Spring.expand.duration,
+                                              dampingRatio: Spring.expand.damping) { [self] in
+            backdrop?.effect = nil
+            titleContainer?.alpha = 0
+            for other in placements where other !== placement {
+                other.view.alpha = 0
+                other.shadowView?.alpha = 0
+            }
+            placement.view.center = placement.savedCenter
+            placement.view.transform = placement.savedTransform
+            placement.view.layer.cornerRadius = placement.savedCornerRadius
+            placement.decoratedVC.appSceneVC.view?.layer.cornerRadius = placement.savedSceneCornerRadius
+            placement.shadowView?.alpha = 0
+        }
+        animator.addCompletion { [weak self] _ in
+            guard let self else { return }
+            let valid = placement.isStillValid
+                && dockManager?.apps.contains { $0.appUUID == uuid && $0.view === placement.view } == true
+            teardown()
+            if valid {
+                dockManager?.bringMultitaskViewToFront(uuid: uuid)
+            }
+        }
+        animator.startAnimation()
+    }
+
+    /// Closes a card's app after its upward swipe, then settles the deck
+    /// around the gap.
+    private func close(_ placement: ZCSwitcherPlacement, velocityY: CGFloat) {
+        placement.isClosing = true
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        let travel = placement.previewRect.maxY + 60
+        let initialVelocity = min(max(-velocityY / max(travel, 30), 0), 5)
+        let timing = UISpringTimingParameters(dampingRatio: Spring.close.damping,
+                                              initialVelocity: CGVector(dx: 0, dy: initialVelocity))
+        let animator = UIViewPropertyAnimator(duration: Spring.close.duration, timingParameters: timing)
+        animator.addAnimations {
+            placement.view.center.y -= travel
+            placement.view.alpha = 0
+            placement.shadowView?.center.y -= travel
+            placement.shadowView?.alpha = 0
+            placement.titleIconView?.alpha = 0
+            placement.titleLabel?.alpha = 0
+        }
+        animator.addCompletion { [weak self] _ in
+            guard let self else { return }
+            let valid = placement.isStillValid
+                && dockManager?.apps.contains { $0.appUUID == placement.appUUID && $0.view === placement.view } == true
+            restore(placement)
+            placements.removeAll { $0 === placement }
+            placement.shadowView?.removeFromSuperview()
+            placement.titleIconView?.removeFromSuperview()
+            placement.titleLabel?.removeFromSuperview()
+            if valid {
+                placement.decoratedVC.closeWindow()
+            }
+            reflow()
+        }
+        animator.startAnimation()
+    }
+
+    /// Settles the deck after a card leaves: the rest slide into their
+    /// new places, or the switcher closes when none are left.
+    private func reflow() {
+        guard let dockManager else { return }
+        if placements.isEmpty {
+            dismiss(goHome: true)
+            return
+        }
+        for (index, placement) in placements.enumerated() {
+            placement.index = index
+        }
+        let hostView = dockManager.windowHostingView
+        layout = ZCSwitcherLayout(screenSize: hostView.bounds.size,
+                                  safeTop: dockManager.keyWindow?.safeAreaInsets.top ?? 0,
+                                  safeBottom: dockManager.keyWindow?.safeAreaInsets.bottom ?? 0,
+                                  cardCount: placements.count)
+        let page = min(startPage, placements.count - 1)
+        startPage = page
+        scrollView?.contentSize = CGSize(width: layout?.contentWidth ?? 0,
+                                         height: hostView.bounds.height)
+        let animator = UIViewPropertyAnimator(duration: Spring.reflow.duration,
+                                              dampingRatio: Spring.reflow.damping) { [self] in
+            scrollView?.contentOffset.x = layout?.offset(forPage: page) ?? 0
+            layoutDeck(pageFloat: CGFloat(page), animated: true)
+        }
+        animator.startAnimation()
+    }
+
+    /// Closes the switcher. With `goHome`, the windows then go into the
+    /// dock and the Home Screen shows, as tapping outside iOS's switcher
+    /// does; without it, the windows stand as they did before.
+    func dismiss(goHome: Bool) {
+        guard isOpen else { return }
+        if isTransitioning {
+            teardown()
+            if goHome {
+                dockManager?.minimizeAllWindows()
+            }
+            return
+        }
+        isTransitioning = true
+        scrollView?.isScrollEnabled = false
+        let animator = UIViewPropertyAnimator(duration: Spring.dismiss.duration,
+                                              dampingRatio: Spring.dismiss.damping) { [self] in
+            backdrop?.effect = nil
+            titleContainer?.alpha = 0
+            for placement in placements {
+                placement.view.alpha = 0
+                placement.view.transform = placement.view.transform.scaledBy(x: 0.86, y: 0.86)
+                placement.shadowView?.alpha = 0
+            }
+        }
+        animator.addCompletion { [weak self] _ in
+            guard let self else { return }
+            teardown()
+            if goHome {
+                dockManager?.minimizeAllWindows()
+            }
+        }
+        animator.startAnimation()
+    }
+
+    /// Closes the switcher at once, windows restored in the same breath:
+    /// for the paths that act on the windows right after, like bringing
+    /// one forward or closing them all.
+    func dismissImmediately() {
+        guard isOpen else { return }
+        teardown()
+    }
+
+    // MARK: - Giving the windows back
+
+    /// Restores one window to exactly what it was before it was borrowed.
+    private func restore(_ placement: ZCSwitcherPlacement) {
+        placement.reboundAnimator?.stopAnimation(true)
+        placement.reboundAnimator = nil
+        let view = placement.view
+        view.layer.removeAllAnimations()
+        view.transform = placement.savedTransform
+        view.center = placement.savedCenter
+        view.alpha = placement.savedAlpha
+        view.isHidden = placement.savedHidden
+        view.clipsToBounds = placement.savedClipsToBounds
+        view.layer.cornerRadius = placement.savedCornerRadius
+        view.layer.cornerCurve = placement.savedCornerCurve
+        view.layer.maskedCorners = placement.savedMaskedCorners
+        view.layer.shadowOpacity = placement.savedShadowOpacity
+        view.isUserInteractionEnabled = placement.savedInteraction
+        view.accessibilityElementsHidden = placement.savedAccessibilityHidden
+        let sceneView = placement.decoratedVC.appSceneVC.view
+        sceneView?.layer.masksToBounds = placement.savedSceneMasksToBounds
+        sceneView?.layer.cornerRadius = placement.savedSceneCornerRadius
+        sceneView?.layer.maskedCorners = placement.savedSceneMaskedCorners
+        for (decoration, wasHidden) in placement.decorations {
+            decoration.isHidden = wasHidden
+        }
+        placement.decorations = []
+        placement.dragOffsetY = 0
+    }
+
+    /// Ends the switcher: every window restored, the stacking as it was,
+    /// focus given back, and the switcher's own views gone.
+    private func teardown() {
+        watchdog?.invalidate()
+        watchdog = nil
+        for placement in placements {
+            restore(placement)
+        }
+        // The stacking as it was: the original subviews that are still
+        // there, in their original order.
+        if let hostView = dockManager?.windowHostingView {
+            for view in originalSubviewOrder where view.superview === hostView {
+                hostView.bringSubviewToFront(view)
+            }
+        }
+        for placement in placements {
+            placement.shadowView?.removeFromSuperview()
+        }
+        backdrop?.removeFromSuperview()
+        overlay?.removeFromSuperview()
+        backdrop = nil
+        overlay = nil
+        scrollView = nil
+        titleContainer = nil
+        placements = []
+        layout = nil
+        draggedPlacement = nil
+        isOpen = false
+        isTransitioning = false
+        dockManager?.isDockInUse = false
+        dockManager?.scheduleAutoTuck()
+        if let responder = savedFirstResponder, (responder as? UIView)?.window != nil {
+            responder.becomeFirstResponder()
+        }
+        savedFirstResponder = nil
+    }
+
+    // MARK: - Watching
+
+    /// Once a second, as the study's switcher does: a window that left,
+    /// went to Picture in Picture, or a screen that changed size ends or
+    /// reshapes the deck before anything can go stale.
+    private func validate() {
+        guard isOpen, let dockManager else { return }
+        let hostView = dockManager.windowHostingView
+        if hostView.bounds != presentedBounds || hostView.window == nil {
+            teardown()
+            return
+        }
+        guard !isTransitioning else { return }
+        let gone = placements.filter { placement in
+            !placement.isStillValid
+                || dockManager.apps.contains { $0.appUUID == placement.appUUID && $0.view === placement.view } == false
+                || PiPManager.shared?.isPiP(withDecoratedVC: placement.decoratedVC) == true
+        }
+        guard !gone.isEmpty else { return }
+        for placement in gone {
+            restore(placement)
+            placement.shadowView?.removeFromSuperview()
+            placement.titleIconView?.removeFromSuperview()
+            placement.titleLabel?.removeFromSuperview()
+        }
+        placements.removeAll { placement in gone.contains { $0 === placement } }
+        reflow()
+    }
+
+    /// A window left the dock: the deck settles at once rather than at
+    /// the next watch.
+    func taskDidLeave() {
+        validate()
+    }
+}
+
+// MARK: - Scrolling
+
+extension ZCTaskSwitcherController: UIScrollViewDelegate {
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard isOpen, !isTransitioning else { return }
+        layoutDeck(pageFloat: currentPageFloat, animated: false)
+    }
+
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        startPage = Int(currentPageFloat.rounded())
+        // A scroll takes over from any card springing back.
+        for placement in placements {
+            placement.reboundAnimator?.stopAnimation(true)
+            placement.reboundAnimator = nil
+            placement.dragOffsetY = 0
+        }
+    }
+
+    func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint,
+                                   targetContentOffset: UnsafeMutablePointer<CGPoint>) {
+        guard let layout else { return }
+        let page = layout.snapPage(pageFloat: currentPageFloat, velocity: velocity.x, startPage: startPage)
+        startPage = page
+        targetContentOffset.pointee.x = layout.offset(forPage: page)
+    }
+}
+
+// MARK: - Card drag direction
+
+extension ZCTaskSwitcherController: UIGestureRecognizerDelegate {
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard let pan = gestureRecognizer as? UIPanGestureRecognizer, let overlay else {
+            return true
+        }
+        return zcSwitcherIsCardDrag(velocity: pan.velocity(in: overlay))
+    }
+}
+
+private extension UIWindow {
+    /// The first responder inside a view, found by walking it: the focus
+    /// the switcher gives back when it closes.
+    func firstResponder(in view: UIView) -> UIResponder? {
+        if view.isFirstResponder {
+            return view
+        }
+        for subview in view.subviews {
+            if let responder = firstResponder(in: subview) {
+                return responder
+            }
+        }
+        return nil
+    }
+}

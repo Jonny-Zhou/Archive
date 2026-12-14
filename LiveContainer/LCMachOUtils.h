@@ -27,9 +27,17 @@ bool checkCodeSignature(const char* path);
 // Returns whether it copied a fresh file.
 bool LCRefreshTweakLoaderCopy(NSString *tweakFolder);
 
-// Refreshes as above, then makes sure the copy passes library validation
-// in this process, re-signing it synchronously when it does not. Guest
-// launch calls this before dlopen, whose load command names this file.
-// Returns whether the copy is valid (or no signing identity is available,
-// in which case there is nothing better to do than proceed).
+// Refreshes as above, then makes sure the copy is signed with the
+// tweaks' identity: a fresh copy from the bundle is always re-signed,
+// because the bundle's signature passes the check in the host process
+// (whose provisioning relaxes library validation) yet fails it in a
+// guest process, where validation is enforced — the exact failure that
+// used to send users to sign TweakLoader by hand after every update.
+// A copy that was already there is re-signed when its signature does
+// not validate here. Guest launch calls this before dlopen, whose load
+// command names this file; the host calls it at launch too, so the copy
+// is ready before any guest asks. Returns whether the copy is valid
+// (or no signing identity is available, in which case there is nothing
+// better to do than proceed). Each step is logged to
+// .TweakLoader.signlog in the folder.
 bool LCEnsureTweakLoaderSigned(NSString *tweakFolder);

@@ -24,7 +24,7 @@ struct HomeEdgeButton: View {
 
         ZStack {
             if isShown {
-                HomeButton(action: model.goHome)
+                HomeButton(action: model.goHome, doubleTapAction: model.openTaskSwitcher)
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.8)))
             }
         }

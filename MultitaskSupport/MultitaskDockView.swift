@@ -480,9 +480,62 @@ class AppInfoProvider {
 
     // MARK: - Home Button Actions
 
-    /// When Home last acted, so a double tap counts once: there is no
-    /// double-tap action, and the second tap finds the windows already
-    /// on their way into the dock.
+    /// The card switcher a double tap on the home button opens.
+    private(set) lazy var taskSwitcher: ZCTaskSwitcherController = {
+        let switcher = ZCTaskSwitcherController()
+        switcher.dockManager = self
+        return switcher
+    }()
+
+    /// Whether the card switcher is up.
+    var isTaskSwitcherOpen: Bool {
+        taskSwitcher.isOpen
+    }
+
+    /// When each app's window last came forward, so the switcher can
+    /// order its cards most recent first.
+    private var lastUsedAt: [String: TimeInterval] = [:]
+
+    /// Opens the card switcher. Returns false when there are no windows
+    /// to switch between, or the windows are native scenes the switcher
+    /// doesn't borrow, so the home button can go home instead.
+    @discardableResult
+    func openTaskSwitcher() -> Bool {
+        guard isDockEnabled() else { return false }
+        // Native-window mode gives each app its own scene; the switcher
+        // borrows virtual windows, so it stays out of that mode.
+        guard UserDefaults.lcShared().integer(forKey: "LCMultitaskMode") != 1 else { return false }
+        return taskSwitcher.present()
+    }
+
+    /// The switcher's cards: the running windows it can borrow, most
+    /// recent first. A window in Picture in Picture keeps its picture and
+    /// stays out of the deck.
+    func switcherTasks() -> [(app: DockAppModel, decoratedVC: DecoratedAppSceneViewController, view: UIView)] {
+        let hostView = windowHostingView
+        let candidates: [(app: DockAppModel, decoratedVC: DecoratedAppSceneViewController, view: UIView)] =
+            apps.compactMap { app in
+                guard let view = app.view, view.superview === hostView,
+                      let decoratedVC = view._viewDelegate() as? DecoratedAppSceneViewController,
+                      PiPManager.shared?.isPiP(withDecoratedVC: decoratedVC) != true else {
+                    return nil
+                }
+                return (app, decoratedVC, view)
+            }
+        return candidates.sorted { a, b in
+            let aTime = lastUsedAt[a.app.appUUID] ?? 0
+            let bTime = lastUsedAt[b.app.appUUID] ?? 0
+            if aTime != bTime {
+                return aTime > bTime
+            }
+            let aIndex = hostView.subviews.firstIndex(of: a.view) ?? 0
+            let bIndex = hostView.subviews.firstIndex(of: b.view) ?? 0
+            return aIndex > bIndex
+        }
+    }
+
+    /// When Home last acted, so a stray extra tap in the same moment
+    /// doesn't minimize the windows twice.
     private var lastGoHomeTime: TimeInterval = 0
 
     /// The home button's tap: every window goes into the dock and the Home
@@ -493,12 +546,21 @@ class AppInfoProvider {
             return
         }
         lastGoHomeTime = now
+        // Home from the switcher gives the windows back first, then puts
+        // them in the dock as usual.
+        if taskSwitcher.isOpen {
+            taskSwitcher.dismiss(goHome: true)
+            return
+        }
         minimizeAllWindows()
         scheduleAutoTuck()
     }
 
     /// The home button's long press: every running app closes.
     func closeAllApps() {
+        if taskSwitcher.isOpen {
+            taskSwitcher.dismissImmediately()
+        }
         let closing = apps
         guard !closing.isEmpty else {
             return
@@ -655,6 +717,8 @@ class AppInfoProvider {
     
     @objc public func removeRunningApp(_ appUUID: String) {
         guard isDockEnabled() else { return }
+        lastUsedAt[appUUID] = nil
+        taskSwitcher.taskDidLeave()
 
         DispatchQueue.main.async {
             withAnimation(Constants.appsAnimation) {
@@ -766,6 +830,11 @@ class AppInfoProvider {
     
     // Find and bring corresponding multitask view to front
     func bringMultitaskViewToFront(uuid: String, from center: CGPoint? = nil) -> Bool {
+        // The switcher gives its windows back before one comes forward,
+        // so it comes forward from the state it was in, not from a card.
+        if taskSwitcher.isOpen {
+            taskSwitcher.dismissImmediately()
+        }
         guard let windowScene = keyWindow?.windowScene else {
             return false
         }
@@ -776,6 +845,7 @@ class AppInfoProvider {
             return false
         }
         passURLSchemeToView(targetView)
+        lastUsedAt[uuid] = Date().timeIntervalSince1970
         scheduleAutoTuck()
         // On iPhone it may be coming forward into a half of the split screen.
         if let decoratedVC = targetView._viewDelegate() as? DecoratedAppSceneViewController,
@@ -850,6 +920,7 @@ class AppInfoProvider {
         
         let appName = appInfo?.displayName() ?? "Unknown App"
         let appModel = DockAppModel(appName: appName, appUUID: appUUID, appInfo: appInfo, view: view)
+        lastUsedAt[appUUID] = Date().timeIntervalSince1970
         
         DispatchQueue.main.async {
             withAnimation(Constants.appsAnimation) {
@@ -1331,9 +1402,9 @@ struct DockAddAppButton: View {
 
 // MARK: - Home Button
 /// The home button under the plus, as a phone's home button behaves: a tap
-/// goes back to the Home Screen with the apps still running, and a long
-/// press closes every app. A finger that moves is dragging the dock, so
-/// the press lets go instead.
+/// goes back to the Home Screen with the apps still running, a double tap
+/// opens the card switcher, and a long press closes every app. A finger
+/// that moves is dragging the dock, so the press lets go instead.
 @available(iOS 16.0, *)
 struct DockHomeButton: View {
     @EnvironmentObject var dockManager: MultitaskDockManager
@@ -1341,9 +1412,14 @@ struct DockHomeButton: View {
     @State private var isPressing = false
     @State private var didLongPress = false
     @State private var longPressWorkItem: DispatchWorkItem?
+    /// A tap waiting to see whether a second one follows it, as a phone's
+    /// home button waits before it acts on a single press.
+    @State private var pendingTapWorkItem: DispatchWorkItem?
 
     /// How long a press takes to count as a long one.
     private let longPressDuration: TimeInterval = 0.5
+    /// How long a tap waits for a second tap to make it a double one.
+    private let doubleTapWindow: TimeInterval = 0.3
 
     var body: some View {
         let iconSize = dockManager.adaptiveIconSize
@@ -1375,12 +1451,17 @@ struct DockHomeButton: View {
             .accessibilityAction {
                 dockManager.goHome()
             }
+            .accessibilityAction(named: Text(verbatim: "zc.multitask.appSwitcher".loc)) {
+                dockManager.openTaskSwitcher()
+            }
             .accessibilityAction(named: Text(verbatim: "zc.multitask.closeAllApps".loc)) {
                 dockManager.closeAllApps()
             }
             .onDisappear {
                 longPressWorkItem?.cancel()
                 longPressWorkItem = nil
+                pendingTapWorkItem?.cancel()
+                pendingTapWorkItem = nil
                 isPressing = false
                 isPressed = false
                 dockManager.isDockInUse = false
@@ -1395,6 +1476,8 @@ struct DockHomeButton: View {
         dockManager.cancelAutoTuck()
         let workItem = DispatchWorkItem { [self] in
             didLongPress = true
+            pendingTapWorkItem?.cancel()
+            pendingTapWorkItem = nil
             dockManager.closeAllApps()
         }
         longPressWorkItem = workItem
@@ -1421,7 +1504,27 @@ struct DockHomeButton: View {
             return
         }
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        dockManager.goHome()
+        // The second tap of a pair opens the switcher; the first waits a
+        // moment to see whether it is one of a pair, and goes home when
+        // no second tap comes. With the switcher up, a tap goes home.
+        if dockManager.isTaskSwitcherOpen {
+            pendingTapWorkItem?.cancel()
+            pendingTapWorkItem = nil
+            dockManager.goHome()
+        } else if pendingTapWorkItem != nil {
+            pendingTapWorkItem?.cancel()
+            pendingTapWorkItem = nil
+            if !dockManager.openTaskSwitcher() {
+                dockManager.goHome()
+            }
+        } else {
+            let workItem = DispatchWorkItem { [self] in
+                pendingTapWorkItem = nil
+                dockManager.goHome()
+            }
+            pendingTapWorkItem = workItem
+            DispatchQueue.main.asyncAfter(deadline: .now() + doubleTapWindow, execute: workItem)
+        }
     }
 }
 

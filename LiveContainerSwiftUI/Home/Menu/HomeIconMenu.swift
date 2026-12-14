@@ -28,6 +28,20 @@ struct HomeIconMenu: View {
     @Environment(HomeAnimationStore.self) private var animation
 
     var body: some View {
+        // The tint rides inside the menu's own content: a context menu
+        // takes its items' symbol color from the content's environment,
+        // and the tint on the icon outside it (HomeIconCell) never
+        // reached the items, which kept zContainer's pink. Primary makes
+        // the symbols monochrome, black on light glass and white on dark,
+        // as iOS's menus draw them.
+        Group {
+            menuItems
+        }
+        .tint(.primary)
+    }
+
+    @ViewBuilder
+    private var menuItems: some View {
         if !model.isEditing || model.isMenuDragging {
             switch item {
             case .app:
@@ -59,7 +73,10 @@ struct HomeIconMenu: View {
     /// Settings' Animation item: its submenu turns the animation on or off
     /// and picks its effect, the effect showing checkmarked while it plays.
     /// Picking an effect turns the animation on with it. It writes the same
-    /// store Settings > Animation does, so the two stay in step.
+    /// store Settings > Animation does, so the two stay in step. The
+    /// effects are a picker, so the checkmark and the tap are the system's
+    /// own: a button whose label carried the checkmark as a second view
+    /// rendered in the menu but never took the tap.
     private var animationMenu: some View {
         Menu {
             Button(
@@ -71,19 +88,30 @@ struct HomeIconMenu: View {
 
             Divider()
 
-            ForEach(HomeAnimationEffect.allCases) { effect in
-                Button {
-                    animation.effect = effect
-                    animation.isEnabled = true
-                } label: {
+            Picker("zc.home.animationManagement".loc, selection: effectSelection) {
+                ForEach(HomeAnimationEffect.allCases) { effect in
                     Label(effect.title, systemImage: effect.symbol)
-                    if animation.isEnabled && animation.effect == effect {
-                        Image(systemName: "checkmark")
-                    }
+                        .tag(Optional(effect))
                 }
             }
+            .pickerStyle(.inline)
         } label: {
             Label("zc.home.animationManagement".loc, systemImage: "sparkles")
+        }
+        .tint(.primary)
+    }
+
+    /// The effect the picker shows checkmarked: the one playing, and none
+    /// while the animation is off. Picking one turns the animation on
+    /// with it.
+    private var effectSelection: Binding<HomeAnimationEffect?> {
+        Binding {
+            animation.isEnabled ? animation.effect : nil
+        } set: { effect in
+            if let effect {
+                animation.effect = effect
+                animation.isEnabled = true
+            }
         }
     }
 
@@ -100,6 +128,7 @@ struct HomeIconMenu: View {
         } label: {
             Label("zc.home.addApp".loc, systemImage: "plus")
         }
+        .tint(.primary)
         .disabled(coordinator.isInstalling)
     }
 }

@@ -344,8 +344,11 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     // folder: the guest binary's load command names it, and dyld refuses
     // the guest outright when its signature fails library validation.
     // Refresh is keyed to a sidecar hash of the bundle copy (never a byte
-    // compare, which signing would always trip), and a copy whose
-    // signature does not validate is re-signed here, before any dlopen.
+    // compare, which signing would always trip), a fresh copy is signed
+    // with the tweaks' identity (the bundle's signature is not enough
+    // in a guest process), and a copy whose signature does not validate
+    // is re-signed here, before any dlopen. The host also does this at
+    // launch, so after an update the copy is ready before a guest asks.
     if(!LCEnsureTweakLoaderSigned(tweakFolder)) {
         return @"TweakLoader could not be signed, so the app cannot open. Please try opening it again from zContainer's home screen.";
     }

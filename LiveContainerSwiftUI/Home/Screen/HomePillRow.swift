@@ -32,7 +32,7 @@ struct HomePillRow: View {
 
         ZStack {
             if content == .homeButton {
-                HomeButton(action: model.goHome)
+                HomeButton(action: model.goHome, doubleTapAction: model.openTaskSwitcher)
                     .scaleEffect(homeButtonScale)
                     .transition(transition)
             } else {
