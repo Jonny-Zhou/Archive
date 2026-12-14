@@ -5,9 +5,10 @@
 
 import SwiftUI
 
-/// The screen open over the Home Screen: zContainer's Settings, or an app's
-/// settings. The Home button at the bottom goes back to the Home Screen from
-/// any of its pages, or on an iPad, beside the edge the iPad's own Home
+/// The screen open over the Home Screen: zContainer's Settings or Sources,
+/// or an app's settings. The Home button at the bottom goes back to the Home
+/// Screen from any of its pages, or on an iPad, beside the edge the iPad's
+/// own Home
 /// button is on as it's turned. Settings on an iPad wide enough for its
 /// sidebar shows the button at the bottom of the sidebar instead, while that
 /// edge is the bottom.
@@ -29,6 +30,8 @@ struct HomePresentedScreenView: View {
             switch screen {
             case .settings(let deepLink):
                 SettingsView(deepLink: deepLink)
+            case .sources:
+                ZCSourcesScreen()
             case .appSettings(let app):
                 HomeAppSettingsScreen(app: app)
             }

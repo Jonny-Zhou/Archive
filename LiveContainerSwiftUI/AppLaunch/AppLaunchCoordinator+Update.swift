@@ -20,7 +20,7 @@ extension AppLaunchCoordinator {
     ///   installed.
     /// - Throws: `AppInstallError.running` when the copy is open, or why
     ///   Face ID couldn't run.
-    func updateTarget(for incoming: LCAppInfo, bundleIdentifier: String, folderStem: String, replacesFolder: String?) async throws -> AppReplaceOption? {
+    func updateTarget(for incoming: LCAppInfo, bundleIdentifier: String, folderStem: String, replacesFolder: String?, confirmUpdate: Bool = true) async throws -> AppReplaceOption? {
         let visible = sharedModel.apps.filter { $0.appInfo.bundleIdentifier() == bundleIdentifier }
         let hidden = sharedModel.hiddenApps.filter { $0.appInfo.bundleIdentifier() == bundleIdentifier }
 
@@ -53,8 +53,10 @@ extension AppLaunchCoordinator {
         }
 
         try checkNotRunning(target)
-        guard await confirm(confirmation(forReplacing: target, with: incoming)) else {
-            return nil
+        if confirmUpdate {
+            guard await confirm(confirmation(forReplacing: target, with: incoming)) else {
+                return nil
+            }
         }
         return AppReplaceOption(isReplace: true, nameOfFolderToInstall: target.appInfo.relativeBundlePath, appToReplace: target)
     }

@@ -14,7 +14,7 @@ import SwiftUI
 struct HomeIconCell: View {
     /// The icon.
     let item: HomeItem
-    /// The app behind the icon, or nil for Settings.
+    /// The app behind the icon, or nil for Settings and Sources.
     let app: LCAppModel?
     /// Where things go on this screen.
     let metrics: HomeMetrics

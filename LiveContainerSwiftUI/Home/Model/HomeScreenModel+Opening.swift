@@ -6,12 +6,13 @@
 import SwiftUI
 
 /// Opening things from the Home Screen: apps, which zoom open from their icon
-/// before zContainer turns into them, Settings and an app's settings, which
-/// open over the Home Screen, and the actions in an app's long-press menu.
+/// before zContainer turns into them, Settings, Sources and an app's
+/// settings, which open over the Home Screen, and the actions in an app's
+/// long-press menu.
 extension HomeScreenModel {
     /// Opens what an icon stands for, unless edit mode is on or search covers
-    /// the icons: Settings, or the app, after Face ID when the app is locked.
-    /// A folder opens in edit mode too, as on iOS.
+    /// the icons: Settings, Sources, or the app, after Face ID when the app
+    /// is locked. A folder opens in edit mode too, as on iOS.
     func open(_ item: HomeItem) {
         guard !isSearching, drag == nil else {
             return
@@ -26,6 +27,9 @@ extension HomeScreenModel {
         switch item {
         case .settings:
             present(.settings(nil))
+            noteOpenedBehindScreen(item)
+        case .sources:
+            present(.sources)
             noteOpenedBehindScreen(item)
         case .app(let key):
             guard let app = apps[key] else {

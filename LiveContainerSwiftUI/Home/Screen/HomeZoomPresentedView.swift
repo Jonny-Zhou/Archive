@@ -117,6 +117,8 @@ struct HomeZoomPresentedView: View {
         switch screen {
         case .settings:
             HomeSettingsArtwork(size: side, cornerRadius: radius)
+        case .sources:
+            HomeSourcesArtwork(size: side, cornerRadius: radius)
         case .appSettings(let app):
             HomeAppIconImage(app: app, isDark: darkModeIcon)
                 .frame(width: side, height: side)

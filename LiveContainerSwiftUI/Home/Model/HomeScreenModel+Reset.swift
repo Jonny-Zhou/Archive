@@ -8,8 +8,9 @@ import SwiftUI
 /// Settings > General > Reset > Reset Home Screen Layout.
 extension HomeScreenModel {
     /// Lays the Home Screen out again the way a first launch with no saved
-    /// order does: Settings alone in the dock, and the apps on the pages in
-    /// the order they were added. The first page shows when it's done.
+    /// order does: Settings alone in the dock, Sources first on the first
+    /// page, and the apps after it on the pages in the order they were
+    /// added. The first page shows when it's done.
     func resetLayout() {
         if isEditing {
             endEditing()

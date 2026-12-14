@@ -199,9 +199,9 @@ final class HomeScreenModel {
     /// How many times the iPad's dock has bounced, for being full when an
     /// icon was held over it. The dock bounces each time it goes up.
     var dockBounces = 0
-    /// The icon whose screen, Settings or an app's settings, zooms out of its
-    /// place among the dock's recent apps rather than out of its own icon,
-    /// while the screen it was opened with shows.
+    /// The icon whose screen, Settings, Sources or an app's settings, zooms
+    /// out of its place among the dock's recent apps rather than out of its
+    /// own icon, while the screen it was opened with shows.
     var zoomsFromRecent: HomeItem?
 
     /// Loads the saved layout, or makes the first one from LiveContainer's
@@ -379,6 +379,9 @@ final class HomeScreenModel {
         switch route {
         case .home, .app, .certificate, .certificateFile, .zeusRequests:
             showHomeScreen()
+        case .sources:
+            present(.sources)
+            noteOpenedBehindScreen(.sources)
         }
     }
 }

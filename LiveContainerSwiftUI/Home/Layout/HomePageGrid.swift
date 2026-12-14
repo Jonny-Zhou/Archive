@@ -104,8 +104,9 @@ struct HomePageGrid: Equatable, Sendable {
         self.occupants = occupants
     }
 
-    /// The places an item takes, across and down: one for an app, Settings
-    /// or a folder of one place, and a widget's or a big folder's block.
+    /// The places an item takes, across and down: one for an app, Settings,
+    /// Sources or a folder of one place, and a widget's or a big folder's
+    /// block.
     static func span(of item: HomeItem, widgets: [String: HomeWidget], folders: [String: HomeFolder] = [:]) -> (columns: Int, rows: Int) {
         switch item {
         case .widget(let id):
@@ -116,7 +117,7 @@ struct HomePageGrid: Equatable, Sendable {
             if let folder = folders[id] {
                 return folder.size.span
             }
-        case .app, .settings:
+        case .app, .settings, .sources:
             break
         }
         return (1, 1)

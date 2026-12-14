@@ -7,12 +7,14 @@ import Foundation
 
 extension HomeLayout {
     /// The layout the Home Screen starts with when none is saved: Settings in
-    /// the dock and the apps on the pages in LiveContainer's custom order
-    /// when one was saved, then in the order they were installed. No widgets
-    /// are added; the person adds the ones they want.
+    /// the dock, Sources first on the first page, and the apps after it on
+    /// the pages in LiveContainer's custom order when one was saved, then in
+    /// the order they were installed. No widgets are added; the person adds
+    /// the ones they want.
     @MainActor
     static func firstLaunch(apps: [LCAppModel], customOrder: [String]) -> HomeLayout {
         var layout = HomeLayout()
+        layout.append(.sources)
         for key in firstLaunchOrder(of: apps, customOrder: customOrder) {
             layout.append(.app(key))
         }

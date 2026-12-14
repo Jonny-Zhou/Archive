@@ -6,8 +6,8 @@
 import Foundation
 
 /// One thing on the Home Screen: an app inside zContainer, zContainer's own
-/// Settings, a folder of them, or a widget. The layout saves each item as its
-/// `id`.
+/// Settings or Sources, a folder of them, or a widget. The layout saves each
+/// item as its `id`.
 enum HomeItem: Hashable, Identifiable, Sendable {
     /// An installed app, by its key: its bundle ID and the folder it is
     /// installed in, as `bundleId:relativeBundlePath`. The key stays the same
@@ -18,6 +18,10 @@ enum HomeItem: Hashable, Identifiable, Sendable {
     /// zContainer's Settings. It can be moved but not removed.
     case settings
 
+    /// zContainer's Sources, where apps are found and installed from
+    /// AltStore sources. Like Settings, it can be moved but not removed.
+    case sources
+
     /// A folder, by the id of its entry in the layout's `folders`.
     case folder(String)
 
@@ -25,13 +29,16 @@ enum HomeItem: Hashable, Identifiable, Sendable {
     /// `widgets`. It goes on the pages only, never in the dock or a folder.
     case widget(String)
 
-    /// The text the layout is saved as: `settings`, or `app:` and the app's key.
+    /// The text the layout is saved as: `settings`, `sources`, or `app:` and
+    /// the app's key.
     var id: String {
         switch self {
         case .app(let key):
             "app:\(key)"
         case .settings:
             "settings"
+        case .sources:
+            "sources"
         case .folder(let id):
             "folder:\(id)"
         case .widget(let id):
@@ -58,10 +65,12 @@ enum HomeItem: Hashable, Identifiable, Sendable {
     }
 
     /// Reads an item from the text `id` makes. Returns nil for text that
-    /// names no app, Settings, folder or widget.
+    /// names no app, Settings, Sources, folder or widget.
     init?(id: String) {
         if id == "settings" {
             self = .settings
+        } else if id == "sources" {
+            self = .sources
         } else if id.hasPrefix("app:"), id.count > 4 {
             self = .app(String(id.dropFirst(4)))
         } else if id.hasPrefix("folder:"), id.count > 7 {

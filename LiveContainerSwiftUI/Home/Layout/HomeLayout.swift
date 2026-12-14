@@ -676,8 +676,9 @@ struct HomeLayout: Codable, Equatable, Sendable {
 
     /// Brings the layout in line with the apps the Home Screen shows. Apps that
     /// were removed or hidden leave their slot or their folder, apps not yet
-    /// placed take the next free slot in the order given, and Settings comes
-    /// back if it went missing. Icons listed twice keep their first place.
+    /// placed take the next free slot in the order given, and Settings and
+    /// Sources come back if they went missing. Icons listed twice keep their
+    /// first place.
     /// Folders left with nothing in them go, as do any no icon stands for, and
     /// widgets no item stands for. Widgets stay on the pages.
     mutating func reconcile(withAppKeys keys: [String]) {
@@ -689,7 +690,7 @@ struct HomeLayout: Codable, Equatable, Sendable {
             switch item {
             case .app(let key):
                 shown.contains(key) && placed.insert(item).inserted
-            case .settings:
+            case .settings, .sources:
                 placed.insert(item).inserted
             case .folder, .widget:
                 false
@@ -699,7 +700,7 @@ struct HomeLayout: Codable, Equatable, Sendable {
             switch item {
             case .app(let key):
                 return shown.contains(key) && placed.insert(item).inserted
-            case .settings:
+            case .settings, .sources:
                 return placed.insert(item).inserted
             case .folder(let id):
                 guard keptFolders[id] == nil, var folder = savedFolders[id] else {
@@ -745,6 +746,13 @@ struct HomeLayout: Codable, Equatable, Sendable {
                 dock.append(.settings)
             } else {
                 append(.settings)
+            }
+        }
+        if !placed.contains(.sources) {
+            if dock.count < Self.dockCapacity {
+                dock.append(.sources)
+            } else {
+                append(.sources)
             }
         }
         for key in keys where placed.insert(.app(key)).inserted {

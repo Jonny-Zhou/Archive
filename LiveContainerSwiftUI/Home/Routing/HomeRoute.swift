@@ -32,6 +32,10 @@ enum HomeRoute: Equatable {
     /// send is read from the group.
     case zeusRequests([UUID])
 
+    /// Adds a source in 软件源, from `source?url=<percent-encoded
+    /// source URL>`, the form AltStore source links take.
+    case sources(URL)
+
     /// Reads the route from a URL zContainer was opened with, either a link
     /// with its own scheme or a file it was asked to open. Returns nil for URLs
     /// zContainer doesn't handle.
@@ -57,6 +61,13 @@ enum HomeRoute: Equatable {
             // A link that names no request still brings up zContainer.
             let ids = Self.requestIDs(in: url)
             self = ids.isEmpty ? .home : .zeusRequests(ids)
+        case "source":
+            guard let value = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                .queryItems?.first(where: { $0.name == "url" })?.value,
+                  let sourceURL = URL(string: value) else {
+                return nil
+            }
+            self = .sources(sourceURL)
         default:
             return nil
         }

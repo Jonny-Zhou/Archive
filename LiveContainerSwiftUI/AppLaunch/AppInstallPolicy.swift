@@ -18,4 +18,14 @@ enum AppInstallPolicy: Equatable, Sendable {
     /// other is turned away. `replacesFolder` is the folder of the copy to
     /// replace, when Zeus knows it.
     case fromZeus(bundleIdentifier: String, replacesFolder: String?)
+
+    /// Replaces the installed copy without the one-tap question, or
+    /// installs as new when no copy is installed: the 软件源 built-in
+    /// app's installs, where tapping 更新 (or 全部更新） is the
+    /// confirmation already (Jonny's LC fork replaces in place the
+    /// same way). Face ID for locked/hidden copies and the
+    /// not-running check still apply, and several copies still ask
+    /// which one. When `bundleIdentifier` is set, an IPA holding any
+    /// other bundle ID is turned away, as with Zeus's requests.
+    case fromSources(bundleIdentifier: String?, replacesFolder: String?)
 }

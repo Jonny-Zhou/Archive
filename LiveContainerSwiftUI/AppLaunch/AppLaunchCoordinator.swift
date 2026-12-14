@@ -463,6 +463,11 @@ final class AppLaunchCoordinator {
                 throw AppInstallError.bundleMismatch(expected: expected, found: bundleIdentifier)
             }
             choice = try await updateTarget(for: newAppInfo, bundleIdentifier: bundleIdentifier, folderStem: folderStem, replacesFolder: replacesFolder)
+        case let .fromSources(expected, replacesFolder):
+            if let expected, bundleIdentifier != expected {
+                throw AppInstallError.bundleMismatch(expected: expected, found: bundleIdentifier)
+            }
+            choice = try await updateTarget(for: newAppInfo, bundleIdentifier: bundleIdentifier, folderStem: folderStem, replacesFolder: replacesFolder, confirmUpdate: false)
         }
         guard let choice else {
             return .cancelled

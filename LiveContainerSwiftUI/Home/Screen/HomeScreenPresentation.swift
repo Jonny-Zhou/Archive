@@ -5,8 +5,8 @@
 
 import SwiftUI
 
-/// Opens Settings or an app's settings over the Home Screen. The screen
-/// zooms out of its icon and covers the Home Screen, the way an app
+/// Opens Settings, Sources or an app's settings over the Home Screen. The
+/// screen zooms out of its icon and covers the Home Screen, the way an app
 /// opens, and dragging it down closes it again. The zoom is the Home
 /// Screen's own (HomeZoomPresentedView) rather than the system's: the
 /// system's zoom shrinks the Home Screen into a frame of the window's

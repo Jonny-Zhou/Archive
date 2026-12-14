@@ -510,7 +510,7 @@ extension HomeScreenModel {
             true
         case .folder(let id):
             layout.folders[id]?.isBig == true
-        case .app, .settings:
+        case .app, .settings, .sources:
             false
         }
     }
@@ -555,7 +555,7 @@ extension HomeScreenModel {
                 return center
             }
             span = folder.size.span
-        case .app, .settings:
+        case .app, .settings, .sources:
             return center
         }
         return CGPoint(
@@ -879,9 +879,9 @@ extension HomeScreenModel {
         }
     }
 
-    /// Whether an icon shows a minus badge in edit mode. Settings and folders
-    /// can't be removed, and a shared app has to be made private again in its
-    /// settings first, as in LiveContainer.
+    /// Whether an icon shows a minus badge in edit mode. Settings, Sources
+    /// and folders can't be removed, and a shared app has to be made private
+    /// again in its settings first, as in LiveContainer.
     func isRemovable(_ item: HomeItem) -> Bool {
         guard case .app(let key) = item, let app = apps[key] else {
             return false

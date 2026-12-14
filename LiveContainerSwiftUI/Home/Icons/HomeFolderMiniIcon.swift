@@ -5,9 +5,9 @@
 
 import SwiftUI
 
-/// One of the small icons on a folder's icon: an app's icon or Settings',
-/// in the shape of an app icon, or an empty space where the folder has no
-/// more icons.
+/// One of the small icons on a folder's icon: an app's icon, Settings' or
+/// Sources', in the shape of an app icon, or an empty space where the folder
+/// has no more icons.
 struct HomeFolderMiniIcon: View {
     /// The icon, or nil for an empty space.
     let item: HomeItem?
@@ -31,6 +31,8 @@ struct HomeFolderMiniIcon: View {
                 }
             case .settings?:
                 HomeSettingsArtwork(size: size, cornerRadius: cornerRadius)
+            case .sources?:
+                HomeSourcesArtwork(size: size, cornerRadius: cornerRadius)
             case .folder?, .widget?, nil:
                 Color.clear
             }

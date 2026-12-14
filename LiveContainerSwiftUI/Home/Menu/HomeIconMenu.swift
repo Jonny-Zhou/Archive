@@ -11,7 +11,8 @@ import SwiftUI
 /// Edit Home Screen and shortcuts: Edit Wallpaper, which opens the photo
 /// picker at once, Tweak Management, Animation, whose submenu turns the
 /// particle animation on or off and picks its effect, and Add App, whose
-/// submenu asks how. In edit mode the menu is empty, so a long press picks
+/// submenu asks how; Sources' has Edit Home Screen alone. In edit mode the
+/// menu is empty, so a long press picks
 /// the icon up instead, except a folder's: its long press opens this menu,
 /// so its size can be picked there, and it is moved by dragging it out of
 /// the menu. A drag out of the menu starts edit mode while the menu is
@@ -20,7 +21,7 @@ import SwiftUI
 struct HomeIconMenu: View {
     /// The icon the menu belongs to.
     let item: HomeItem
-    /// The app behind the icon, or nil for Settings.
+    /// The app behind the icon, or nil for Settings and Sources.
     let app: LCAppModel?
     /// Whether the icon is a recent app in the iPad's dock.
     var isRecent = false
@@ -75,6 +76,8 @@ struct HomeIconMenu: View {
                 }
                 animationMenu
                 addAppMenu
+            case .sources:
+                Button("zc.home.editHomeScreen".loc, systemImage: .homeScreenSymbol, action: model.beginEditingAfterMenu)
             case .widget:
                 Button("zc.home.editHomeScreen".loc, systemImage: .homeScreenSymbol, action: model.beginEditingAfterMenu)
                 Button("zc.widget.remove".loc, systemImage: "minus.circle", role: .destructive) {

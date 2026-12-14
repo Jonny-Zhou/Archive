@@ -79,6 +79,10 @@ final class HomeRouter {
             openCertificateFile(url)
         case .zeusRequests(let ids):
             Task { await takeZeusRequests(ids) }
+        case .sources:
+            // The sources screen parses the link itself
+            // (host "source", url query), as the fork's page did.
+            ZCSourcesScreen.parkPendingSourceURL(url)
         }
         return route
     }

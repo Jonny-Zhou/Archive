@@ -229,7 +229,8 @@ private struct AppThemePreview: View {
         }
     }
 
-    /// An app's icon, Settings', or a folder with its first icons in it.
+    /// An app's icon, Settings' or Sources', or a folder with its first icons
+    /// in it.
     @ViewBuilder
     private func icon(_ item: HomeItem, size: Double) -> some View {
         let corner = size * HomeDesign.iconCornerFraction
@@ -247,6 +248,8 @@ private struct AppThemePreview: View {
             .clipShape(.rect(cornerRadius: corner, style: .continuous))
         case .settings:
             HomeSettingsArtwork(size: size, cornerRadius: corner)
+        case .sources:
+            HomeSourcesArtwork(size: size, cornerRadius: corner)
         case .folder(let id):
             folder(model.layout.folders[id]?.items ?? [], size: size, corner: corner)
         case .widget:

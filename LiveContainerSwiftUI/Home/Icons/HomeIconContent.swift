@@ -5,13 +5,13 @@
 
 import SwiftUI
 
-/// What an icon shows: the app's icon, the Settings icon or a folder's, with
-/// its name under it unless it is in the dock, in a frame the width of its
-/// column so long names have room.
+/// What an icon shows: the app's icon, the Settings or Sources icon, or a
+/// folder's, with its name under it unless it is in the dock, in a frame the
+/// width of its column so long names have room.
 struct HomeIconContent: View {
     /// The icon to show.
     let item: HomeItem
-    /// The app behind the icon, or nil for Settings.
+    /// The app behind the icon, or nil for Settings and Sources.
     let app: LCAppModel?
     /// Where things go on this screen.
     let metrics: HomeMetrics
@@ -32,6 +32,8 @@ struct HomeIconContent: View {
             switch item {
             case .settings:
                 HomeSettingsIcon(metrics: metrics, showsLabel: showsLabel, zoomSource: zoomSource)
+            case .sources:
+                HomeSourcesIcon(metrics: metrics, showsLabel: showsLabel, zoomSource: zoomSource)
             case .app:
                 if let app {
                     HomeAppIcon(app: app, metrics: metrics, showsLabel: showsLabel, darkModeIcon: darkModeIcon, zoomSource: zoomSource)

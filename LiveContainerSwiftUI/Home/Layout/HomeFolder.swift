@@ -6,8 +6,9 @@
 import Foundation
 
 /// A folder on the Home Screen: its name and the icons in it, in order. Like
-/// iOS, folders hold apps and Settings, never other folders, and fill their
-/// pages of nine from the top left with no gaps. A folder can also be big:
+/// iOS, folders hold apps, Settings and Sources, never other folders, and
+/// fill their pages of nine from the top left with no gaps. A folder can
+/// also be big:
 /// it then takes a block of the page's places, as a widget does, and shows
 /// its first icons in the block, one to a place, each opening its app with
 /// a tap. Opening the folder still shows every icon, in pages of nine.

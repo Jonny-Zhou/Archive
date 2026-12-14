@@ -31,12 +31,12 @@ extension HomeScreenModel {
         dockContents(of: displayedLayout)
     }
 
-    /// Whether an item can be among the dock's recent apps: Settings or an
-    /// app on the Home Screen, unless it's in the dock already, or in a
+    /// Whether an item can be among the dock's recent apps: Settings, Sources
+    /// or an app on the Home Screen, unless it's in the dock already, or in a
     /// folder there.
     func isShowableRecent(_ item: HomeItem) -> Bool {
         switch item {
-        case .settings:
+        case .settings, .sources:
             break
         case .app(let key):
             guard apps[key] != nil else {
@@ -76,8 +76,8 @@ extension HomeScreenModel {
         HomeLayoutStorage.saveDockRecents(dockRecentsStore)
     }
 
-    /// Notes that an app or Settings was opened, for the dock's recent apps,
-    /// which change over half a second, as on iPadOS.
+    /// Notes that an app, Settings or Sources was opened, for the dock's
+    /// recent apps, which change over half a second, as on iPadOS.
     func noteOpened(_ item: HomeItem) {
         guard showsDockRecents else {
             return
@@ -93,9 +93,9 @@ extension HomeScreenModel {
         HomeLayoutStorage.saveDockRecents(recents)
     }
 
-    /// Notes that Settings opened once its screen has zoomed out over the
-    /// dock, so the dock's recent apps change behind it, as they change
-    /// behind an app opening on iPadOS.
+    /// Notes that Settings or Sources opened once its screen has zoomed out
+    /// over the dock, so the dock's recent apps change behind it, as they
+    /// change behind an app opening on iPadOS.
     func noteOpenedBehindScreen(_ item: HomeItem) {
         Task { [weak self] in
             try? await Task.sleep(for: HomeDesign.padDockRecentsBehindScreen)
@@ -124,7 +124,7 @@ extension HomeScreenModel {
 
     /// Opens a recent app from the iPad's dock, unless edit mode is on or
     /// search covers it: the app zooms open from its place there, and
-    /// Settings zooms out of it.
+    /// Settings and Sources zoom out of it.
     func openRecent(_ item: HomeItem) {
         guard !isSearching, drag == nil, !isEditing else {
             return
@@ -133,6 +133,10 @@ extension HomeScreenModel {
         case .settings:
             zoomsFromRecent = item
             present(.settings(nil))
+            noteOpenedBehindScreen(item)
+        case .sources:
+            zoomsFromRecent = item
+            present(.sources)
             noteOpenedBehindScreen(item)
         case .app(let key):
             guard let app = apps[key] else {

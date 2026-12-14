@@ -22,6 +22,8 @@ extension Transaction {
 enum HomePresentedScreen: Identifiable {
     /// zContainer's Settings, on its list or pushed to the deep link's page.
     case settings(SettingsDeepLink?)
+    /// zContainer's Sources.
+    case sources
     /// One app's settings.
     case appSettings(LCAppModel)
 
@@ -29,11 +31,13 @@ enum HomePresentedScreen: Identifiable {
         sourceItem?.id ?? "appSettings"
     }
 
-    /// The icon the screen zooms out of: Settings, or the app's icon.
+    /// The icon the screen zooms out of: Settings, Sources, or the app's icon.
     var sourceItem: HomeItem? {
         switch self {
         case .settings:
             .settings
+        case .sources:
+            .sources
         case .appSettings(let app):
             app.homeKey.map(HomeItem.app)
         }
