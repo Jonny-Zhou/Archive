@@ -249,7 +249,7 @@ jobs:
           _cur = _src["apps"][0]
           def _vt(v, b):
               # Compare as SideStore does: version components first, then the
-              # build. The build is the full version string since 2.0.6.21
+              # build. The build is the full version string since 2.0.6.22
               # (so SideStore shows no "(build)"); older entries carry a
               # plain count. Both parse into component tuples, so a build
               # from either scheme orders against the other.

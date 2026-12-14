@@ -19,12 +19,8 @@ struct HomeWallpaperImage: View {
 
         Color.black
             .overlay {
-                // The wallpaper fades in over the black once it has loaded.
-                // Its opacity comes from whether there is a wallpaper, not
-                // from an insertion transition, so nothing can leave it
-                // stuck invisible over the black.
-                ZStack {
-                    if let image = wallpaper.image {
+                if let image = wallpaper.image {
+                    ZStack {
                         Image(uiImage: image)
                             .resizable()
                             .scaledToFill()
@@ -39,11 +35,11 @@ struct HomeWallpaperImage: View {
                         Color.black
                             .opacity(isDimmed ? HomeDesign.wallpaperDimming : 0)
                     }
+                    .transition(.opacity)
                 }
-                .opacity(wallpaper.image == nil ? 0 : 1)
             }
             .clipped()
-            .animation(HomeDesign.modeChange, value: wallpaper.image == nil)
+            .animation(HomeDesign.modeChange, value: wallpaper.image)
             .animation(HomeDesign.modeChange, value: model.isSearching)
             .animation(HomeDesign.modeChange, value: isDimmed)
             .ignoresSafeArea()

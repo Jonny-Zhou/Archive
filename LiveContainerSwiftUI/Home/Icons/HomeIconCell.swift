@@ -40,6 +40,7 @@ struct HomeIconCell: View {
     var contentScale = 1.0
 
     @Environment(HomeScreenModel.self) private var model
+    @Environment(SystemAppearance.self) private var system
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @GestureState private var isHeld = false
 
@@ -66,11 +67,19 @@ struct HomeIconCell: View {
             // not only what's drawn there: a folder's glass between its small
             // icons, or an app icon's clear corners.
             .contentShape(.rect)
+            // The icon itself stays drawn for the dark Home Screen, as the
+            // rest of it is; only its menu below follows the system.
+            .environment(\.colorScheme, .dark)
         }
         .buttonStyle(HomeIconButtonStyle())
         .accessibilityLabel(title)
         .homeIconMoveActions(for: item, isEnabled: !isRecent)
         .contentShape(.contextMenuPreview, HomeIconPreviewShape(iconSize: metrics.iconSize, cornerRadius: metrics.iconCornerRadius))
+        // The long-press menu looks as iOS's does: light or dark glass as
+        // the system is set, with monochrome icons, not the Home Screen's
+        // forced dark and zContainer's pink.
+        .environment(\.colorScheme, system.isDark ? .dark : .light)
+        .tint(.primary)
         .contextMenu {
             HomeIconMenu(item: item, app: app, isRecent: isRecent)
         }

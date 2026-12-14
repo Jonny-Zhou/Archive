@@ -6,8 +6,9 @@
 import SwiftUI
 
 /// What opens over the Home Screen: Settings and an app's settings, the
-/// question before an app is deleted, the install link question, Files, and
-/// Add to Home Screen's sheet, from an app's long-press menu.
+/// question before an app is deleted, the install link question, Files, the
+/// photo picker for a wallpaper, and Add to Home Screen's sheet, from an
+/// app's long-press menu.
 /// The Home Screen view applies it once, through `homePresentations(zoomNamespace:)`.
 struct HomePresentations: ViewModifier {
     /// The namespace Settings and app settings zoom out of icons in.
@@ -58,15 +59,7 @@ struct HomePresentations: ViewModifier {
                 Button("lc.common.install".loc, action: model.installFromEnteredURL)
                 Button("lc.common.cancel".loc, role: .cancel) { }
             }
-            .confirmationDialog(
-                "zc.home.addApp".loc,
-                isPresented: $model.isChoosingAddition,
-                titleVisibility: .visible
-            ) {
-                Button("lc.appList.installFromIpa".loc, action: model.chooseIPA)
-                Button("lc.appList.installFromUrl".loc, action: model.askForInstallURL)
-                Button("lc.common.cancel".loc, role: .cancel) { }
-            }
+            .wallpaperPicker(isPresented: $model.isPickingWallpaper)
             .betterFileImporter(
                 isPresented: $model.isChoosingIPA,
                 types: [.ipa, .tipa],

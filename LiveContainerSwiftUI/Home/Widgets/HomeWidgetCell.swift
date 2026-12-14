@@ -29,6 +29,7 @@ struct HomeWidgetCell: View {
 
     @Environment(HomeScreenModel.self) private var model
     @Environment(OnboardingModel.self) private var onboarding
+    @Environment(SystemAppearance.self) private var system
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @GestureState private var isHeld = false
     /// The widget showing at the top of a stack.
@@ -42,6 +43,14 @@ struct HomeWidgetCell: View {
         content(shown: shown)
             .contentShape(shape)
             .contentShape(.contextMenuPreview, shape)
+            // The widget itself stays drawn for the dark Home Screen, as
+            // the rest of it is; only its menu below follows the system.
+            .environment(\.colorScheme, .dark)
+        // The long-press menu looks as iOS's does: light or dark glass as
+        // the system is set, with monochrome icons, not the Home Screen's
+        // forced dark and zContainer's pink.
+        .environment(\.colorScheme, system.isDark ? .dark : .light)
+        .tint(.primary)
         .contextMenu {
             HomeIconMenu(item: item, app: nil)
         }

@@ -36081,38 +36081,56 @@
         }
       }
     },
-    "zc.home.animationOff" : {
-      "comment" : "Settings icon's long-press menu: item that turns the particle animation off.",
+    "zc.home.animationManagement" : {
+      "comment" : "Settings icon's long-press menu: item whose submenu turns the particle animation on or off and picks its effect.",
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Turn Off Animation"
+            "value" : "Animation"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "关闭动画"
+            "value" : "动画管理"
           }
         }
       }
     },
-    "zc.home.animationOn" : {
-      "comment" : "Settings icon's long-press menu: item that turns the particle animation on, with the effects in its submenu.",
+    "zc.home.animationTurnOff" : {
+      "comment" : "Settings icon's long-press menu, in the Animation submenu: item that turns the particle animation off, shown while it is on.",
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Turn On Animation"
+            "value" : "Turn Off"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "启用动画"
+            "value" : "关闭"
+          }
+        }
+      }
+    },
+    "zc.home.animationTurnOn" : {
+      "comment" : "Settings icon's long-press menu, in the Animation submenu: item that turns the particle animation on, shown while it is off.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Turn On"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "开启"
           }
         }
       }

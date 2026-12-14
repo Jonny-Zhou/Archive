@@ -286,13 +286,13 @@ extension HomeScreenModel {
         presentedScreen = nil
     }
 
-    /// Asks how to add an app from the Settings icon's long-press menu,
-    /// once the menu has closed. The menu's Add App is a plain button, not
-    /// a submenu, so the menu stays narrow.
-    func chooseAdditionFromMenu() {
+    /// Opens the photo picker to choose a wallpaper, from the Settings
+    /// icon's long-press menu, once the menu has closed, so the picker
+    /// opens over the Home Screen.
+    func pickWallpaperFromMenu() {
         Task { [weak self] in
             try? await Task.sleep(for: HomeDesign.menuCloseDuration)
-            self?.isChoosingAddition = true
+            self?.isPickingWallpaper = true
         }
     }
 

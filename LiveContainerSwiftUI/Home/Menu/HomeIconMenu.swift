@@ -8,9 +8,10 @@ import SwiftUI
 /// The menu a long press on an icon opens, as on the iOS Home Screen. An app's
 /// menu has its own actions first, then Face ID, Edit Home Screen and Remove
 /// App; a folder's has Rename and Edit Home Screen; Settings' has Edit Home
-/// Screen and shortcuts into Settings: Edit Wallpaper, Tweak Management,
-/// the particle animation's switch and effects, and Add App, which asks
-/// how once the menu has closed, so the menu stays narrow. In edit mode the menu is empty, so a long press picks the
+/// Screen and shortcuts: Edit Wallpaper, which opens the photo picker at
+/// once, Tweak Management, Animation, whose submenu turns the particle
+/// animation on or off and picks its effect, and Add App, whose submenu
+/// asks how. In edit mode the menu is empty, so a long press picks the
 /// icon up instead. A drag out of the menu starts edit mode while the menu is
 /// still closing, and changing a closing menu crashes UIKit, so the menus keep
 /// their actions until that drag ends.
@@ -40,15 +41,12 @@ struct HomeIconMenu: View {
                 Button("zc.home.editHomeScreen".loc, systemImage: .homeScreenSymbol, action: model.beginEditingAfterMenu)
             case .settings:
                 Button("zc.home.editHomeScreen".loc, systemImage: .homeScreenSymbol, action: model.beginEditingAfterMenu)
-                Button("zc.home.editWallpaper".loc, systemImage: "camera.macro") {
-                    model.openSettings(at: .wallpaper)
-                }
+                Button("zc.home.editWallpaper".loc, systemImage: "camera.macro", action: model.pickWallpaperFromMenu)
                 Button("zc.home.tweakManagement".loc, systemImage: "puzzlepiece.extension.fill") {
                     model.openSettings(at: .advanced, opensTweaks: true)
                 }
                 animationMenu
-                Button("zc.home.addApp".loc, systemImage: "plus", action: model.chooseAdditionFromMenu)
-                    .disabled(coordinator.isInstalling)
+                addAppMenu
             case .widget:
                 Button("zc.home.editHomeScreen".loc, systemImage: .homeScreenSymbol, action: model.beginEditingAfterMenu)
                 Button("zc.widget.remove".loc, systemImage: "minus.circle", role: .destructive) {
@@ -58,36 +56,50 @@ struct HomeIconMenu: View {
         }
     }
 
-    /// Settings' animation item: while the animation is off it turns it on
-    /// with the effect picked from its submenu; while it's on, its submenu
-    /// turns it off or switches the effect. It writes the same store
-    /// Settings > Animation does, so the two stay in step.
-    @ViewBuilder
+    /// Settings' Animation item: its submenu turns the animation on or off
+    /// and picks its effect, the effect showing checkmarked while it plays.
+    /// Picking an effect turns the animation on with it. It writes the same
+    /// store Settings > Animation does, so the two stay in step.
     private var animationMenu: some View {
-        if animation.isEnabled {
-            Menu {
-                Button("zc.home.animationOff".loc, systemImage: "xmark.circle") {
-                    animation.isEnabled = false
-                }
-                ForEach(HomeAnimationEffect.allCases) { effect in
-                    Button(effect.title, systemImage: effect.symbol) {
-                        animation.effect = effect
+        Menu {
+            Button(
+                animation.isEnabled ? "zc.home.animationTurnOff".loc : "zc.home.animationTurnOn".loc,
+                systemImage: animation.isEnabled ? "xmark.circle" : "checkmark.circle"
+            ) {
+                animation.isEnabled.toggle()
+            }
+
+            Divider()
+
+            ForEach(HomeAnimationEffect.allCases) { effect in
+                Button {
+                    animation.effect = effect
+                    animation.isEnabled = true
+                } label: {
+                    Label(effect.title, systemImage: effect.symbol)
+                    if animation.isEnabled && animation.effect == effect {
+                        Image(systemName: "checkmark")
                     }
                 }
-            } label: {
-                Label("zc.home.animationOff".loc, systemImage: "xmark.circle")
             }
-        } else {
-            Menu {
-                ForEach(HomeAnimationEffect.allCases) { effect in
-                    Button(effect.title, systemImage: effect.symbol) {
-                        animation.effect = effect
-                        animation.isEnabled = true
-                    }
-                }
-            } label: {
-                Label("zc.home.animationOn".loc, systemImage: "sparkles")
-            }
+        } label: {
+            Label("zc.home.animationManagement".loc, systemImage: "sparkles")
         }
+    }
+
+    /// Settings' Add App item: its submenu asks how, from Files or from a
+    /// link, as Settings' Add App row does.
+    private var addAppMenu: some View {
+        Menu {
+            Button("lc.appList.installFromIpa".loc, systemImage: "doc.badge.plus") {
+                model.addAppFromMenu(.ipaFile)
+            }
+            Button("lc.appList.installFromUrl".loc, systemImage: "link") {
+                model.addAppFromMenu(.link)
+            }
+        } label: {
+            Label("zc.home.addApp".loc, systemImage: "plus")
+        }
+        .disabled(coordinator.isInstalling)
     }
 }
