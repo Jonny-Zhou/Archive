@@ -11,6 +11,9 @@ import SwiftUI
 /// side while they move, as iOS's Smart Stack does.
 struct HomeWidgetView: View {
     let widget: HomeWidget
+    /// The widget's item on the Home Screen, or nil where it's only drawn
+    /// (the gallery's previews).
+    var item: HomeItem?
     /// The widget's size on screen.
     let size: CGSize
     let cornerRadius: Double
@@ -34,7 +37,7 @@ struct HomeWidgetView: View {
             if widget.isStack {
                 stack(laidOut: laidOut)
             } else if let kind = widget.kinds.first {
-                HomeWidgetContent(kind: kind, size: widget.size, frameSize: laidOut)
+                HomeWidgetContent(kind: kind, size: widget.size, frameSize: laidOut, widget: widget, item: item)
             }
         }
         .frame(width: laidOut.width, height: laidOut.height)
@@ -55,7 +58,7 @@ struct HomeWidgetView: View {
         ScrollView(.vertical) {
             LazyVStack(spacing: 0) {
                 ForEach(widget.kinds) { kind in
-                    HomeWidgetContent(kind: kind, size: widget.size, frameSize: size)
+                    HomeWidgetContent(kind: kind, size: widget.size, frameSize: size, widget: widget, item: item)
                         .frame(width: size.width, height: size.height)
                         .id(kind)
                 }
@@ -95,6 +98,11 @@ struct HomeWidgetContent: View {
     let size: HomeWidgetSize
     /// The widget's size on screen.
     let frameSize: CGSize
+    /// The widget this content belongs to, for the kinds that carry
+    /// settings of their own (the weather's city).
+    var widget: HomeWidget?
+    /// The widget's item on the Home Screen, or nil in previews.
+    var item: HomeItem?
 
     var body: some View {
         switch kind {
@@ -108,6 +116,14 @@ struct HomeWidgetContent: View {
             HomePhotosWidget(frameSize: frameSize)
         case .reminders:
             HomeRemindersWidget(size: size, frameSize: frameSize)
+        case .clock:
+            HomeClockWidget(frameSize: frameSize)
+        case .lunar:
+            HomeLunarWidget(frameSize: frameSize)
+        case .weather:
+            HomeWeatherWidget(widget: widget ?? HomeWidget(size: size, kinds: [.weather]), item: item, frameSize: frameSize)
+        case .toggles:
+            HomeTogglesWidget(frameSize: frameSize)
         }
     }
 }

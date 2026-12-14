@@ -89,11 +89,14 @@ final class HomeWidgetAppIcons {
         case news = "News"
         case photos = "Photos"
         case reminders = "Reminders"
+        case clock = "Clock"
+        case weather = "Weather"
+        case settings = "Settings"
 
         /// The app a widget is from.
         init(_ kind: HomeWidgetKind) {
             switch kind {
-            case .calendar:
+            case .calendar, .lunar:
                 self = .calendar
             case .maps:
                 self = .maps
@@ -103,6 +106,12 @@ final class HomeWidgetAppIcons {
                 self = .photos
             case .reminders:
                 self = .reminders
+            case .clock:
+                self = .clock
+            case .weather:
+                self = .weather
+            case .toggles:
+                self = .settings
             }
         }
 
@@ -120,6 +129,12 @@ final class HomeWidgetAppIcons {
                 ["Photos", "MobileSlideShow"]
             case .reminders:
                 ["Reminders"]
+            case .clock:
+                ["Clock", "MobileTimer"]
+            case .weather:
+                ["Weather"]
+            case .settings:
+                ["Preferences", "Settings"]
             }
         }
     }

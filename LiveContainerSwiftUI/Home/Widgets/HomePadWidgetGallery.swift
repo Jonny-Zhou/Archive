@@ -256,7 +256,8 @@ private struct HomePadWidgetSizes: View {
     }
 
     private func add() {
-        model.addWidget(HomeWidget(size: size ?? .small, kinds: [kind]))
+        let chosen = size.flatMap { kind.sizes.contains($0) ? $0 : nil } ?? kind.sizes.first ?? .small
+        model.addWidget(HomeWidget(size: chosen, kinds: [kind]))
     }
 
     private enum Design {
@@ -310,11 +311,13 @@ extension HomeWidgetKind {
     /// The color of Add Widget in the gallery: the app's own, as iOS tints it.
     var galleryTint: Color {
         switch self {
-        case .calendar:
+        case .calendar, .lunar:
             Color(red: 239 / 255, green: 82 / 255, blue: 74 / 255)
         case .news:
             Color(red: 250 / 255, green: 45 / 255, blue: 85 / 255)
-        case .maps, .photos, .reminders:
+        case .clock:
+            Color(uiColor: .systemOrange)
+        case .maps, .photos, .reminders, .weather, .toggles:
             Color(uiColor: .systemBlue)
         }
     }

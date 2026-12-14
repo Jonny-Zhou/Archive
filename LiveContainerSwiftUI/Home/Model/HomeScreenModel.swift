@@ -142,6 +142,9 @@ final class HomeScreenModel {
     var widgetResizePreview: HomeLayout?
     /// Whether the widget gallery is open, from edit mode's Edit menu.
     var isAddingWidget = false
+    /// The weather widget whose city is being chosen, while the picker
+    /// shows.
+    var weatherEditItem: HomeItem?
     /// Whether Customize is open, from edit mode's Edit menu.
     var isCustomizing = false
     /// Whether Files is open to pick an IPA to install.

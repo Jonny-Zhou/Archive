@@ -14,11 +14,21 @@ struct HomeWidget: Codable, Equatable, Sendable {
     var size: HomeWidgetSize
     /// The widgets, top first. More than one makes a stack.
     var kinds: [HomeWidgetKind]
+    /// The city a weather widget shows, or nil to follow where you are.
+    var city: HomeWeatherCity?
 
     /// Whether it's a stack of widgets rather than one.
     var isStack: Bool {
         kinds.count > 1
     }
+}
+
+/// A city a weather widget can show instead of where you are: its name as
+/// the widget shows it, and where it is.
+struct HomeWeatherCity: Codable, Equatable, Hashable, Sendable {
+    var name: String
+    var latitude: Double
+    var longitude: Double
 }
 
 /// The sizes iOS offers widgets in.
@@ -66,6 +76,15 @@ enum HomeWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
     case photos
     /// Reminders' list.
     case reminders
+    /// The time, large, with the date under it.
+    case clock
+    /// The date with the lunar calendar's day and the solar term.
+    case lunar
+    /// The weather where you are, or in a chosen city.
+    case weather
+    /// Switches for zContainer itself: its theme, its animation, its
+    /// wallpaper, and its Sources' updates.
+    case toggles
 
     var id: Self {
         self
@@ -85,6 +104,14 @@ enum HomeWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
             "zc.widget.photos".loc
         case .reminders:
             "zc.widget.reminders".loc
+        case .clock:
+            "zc.widget.clock".loc
+        case .lunar:
+            "zc.widget.lunar".loc
+        case .weather:
+            "zc.widget.weather".loc
+        case .toggles:
+            "zc.widget.toggles".loc
         }
     }
 
@@ -101,6 +128,14 @@ enum HomeWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
             "zc.widget.photos.featured".loc
         case .reminders:
             "zc.widget.reminders.list".loc
+        case .clock:
+            "zc.widget.clock.time".loc
+        case .lunar:
+            "zc.widget.lunar.almanac".loc
+        case .weather:
+            "zc.widget.weather.now".loc
+        case .toggles:
+            "zc.widget.toggles.switches".loc
         }
     }
 
@@ -117,12 +152,27 @@ enum HomeWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
             "zc.widget.photos.detail".loc
         case .reminders:
             "zc.widget.reminders.detail".loc
+        case .clock:
+            "zc.widget.clock.detail".loc
+        case .lunar:
+            "zc.widget.lunar.detail".loc
+        case .weather:
+            "zc.widget.weather.detail".loc
+        case .toggles:
+            "zc.widget.toggles.detail".loc
         }
     }
 
     /// The sizes the widget comes in, as iOS offers it.
     var sizes: [HomeWidgetSize] {
-        HomeWidgetSize.allCases
+        switch self {
+        case .clock, .lunar, .weather:
+            [.small]
+        case .toggles:
+            [.medium]
+        case .calendar, .maps, .news, .photos, .reminders:
+            HomeWidgetSize.allCases
+        }
     }
 }
 

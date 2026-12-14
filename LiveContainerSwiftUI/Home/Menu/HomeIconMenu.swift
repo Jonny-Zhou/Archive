@@ -79,6 +79,11 @@ struct HomeIconMenu: View {
             case .sources:
                 Button("zc.home.editHomeScreen".loc, systemImage: .homeScreenSymbol, action: model.beginEditingAfterMenu)
             case .widget:
+                if model.widget(for: item)?.kinds.contains(.weather) == true {
+                    Button("zc.widget.editWidget".loc, systemImage: "pencil") {
+                        model.weatherEditItem = item
+                    }
+                }
                 Button("zc.home.editHomeScreen".loc, systemImage: .homeScreenSymbol, action: model.beginEditingAfterMenu)
                 Button("zc.widget.remove".loc, systemImage: "minus.circle", role: .destructive) {
                     model.requestRemoval(of: item)

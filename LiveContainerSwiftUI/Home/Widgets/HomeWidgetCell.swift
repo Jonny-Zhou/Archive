@@ -154,7 +154,7 @@ struct HomeWidgetCell: View {
 
         return ZStack(alignment: .topLeading) {
             HomeWidgetBackground()
-            HomeWidgetView(widget: laidOutWidget, size: laidOut, cornerRadius: metrics.widgetCornerRadius, shownKind: $shownKind, contentScale: metrics.widgetContentScale, showsRim: false)
+            HomeWidgetView(widget: laidOutWidget, item: item, size: laidOut, cornerRadius: metrics.widgetCornerRadius, shownKind: $shownKind, contentScale: metrics.widgetContentScale, showsRim: false)
         }
         .frame(width: laidOut.width, height: laidOut.height)
         .scaleEffect(x: shown.width / max(laidOut.width, 1), y: shown.height / max(laidOut.height, 1), anchor: .topLeading)

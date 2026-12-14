@@ -25,9 +25,21 @@ extension HomeScreenModel {
         HomeLayoutStorage.save(layout)
     }
 
+    /// Gives a weather widget its city, or nil to follow where you are,
+    /// and saves the layout with it.
+    func setWeatherCity(_ city: HomeWeatherCity?, for item: HomeItem) {
+        guard case .widget(let id) = item, layout.widgets[id] != nil else {
+            return
+        }
+        layout.widgets[id]?.city = city
+        HomeLayoutStorage.save(layout)
+        if let city {
+            HomeWeatherService.shared.refresh(latitude: city.latitude, longitude: city.longitude, placeName: city.name)
+        }
+    }
+
     /// Removes the widget the person asked to remove.
-    func removePendingWidget() {
-        guard case .widget(let id) = pendingWidgetRemoval else {
+    func removePendingWidget() {        guard case .widget(let id) = pendingWidgetRemoval else {
             return
         }
         pendingWidgetRemoval = nil

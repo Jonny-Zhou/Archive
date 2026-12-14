@@ -62,7 +62,7 @@ private struct HomeWidgetGalleryTile: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            HomeWidgetPreview(widget: HomeWidget(size: .small, kinds: [kind]), width: 150)
+            HomeWidgetPreview(widget: HomeWidget(size: kind.sizes.first ?? .small, kinds: [kind]), width: 150)
             Text(kind.title)
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.primary)
@@ -81,7 +81,12 @@ private struct HomeWidgetSizes: View {
     let kind: HomeWidgetKind
 
     @Environment(HomeScreenModel.self) private var model
-    @State private var size = HomeWidgetSize.small
+    @State private var size: HomeWidgetSize
+
+    init(kind: HomeWidgetKind) {
+        self.kind = kind
+        _size = State(initialValue: kind.sizes.first ?? .small)
+    }
 
     var body: some View {
         VStack(spacing: 0) {

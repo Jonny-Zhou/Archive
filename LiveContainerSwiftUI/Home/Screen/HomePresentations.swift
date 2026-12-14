@@ -44,6 +44,9 @@ struct HomePresentations: ViewModifier {
                 Text("zc.widget.removeMessage".loc)
             }
             .modifier(HomeWidgetGalleryPresentation(isPresented: $model.isAddingWidget))
+            .sheet(item: $model.weatherEditItem) { item in
+                HomeWeatherCityPicker(item: item)
+            }
             .sheet(isPresented: $model.isCustomizing) {
                 HomeCustomizeSheet()
             }

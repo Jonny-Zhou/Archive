@@ -40,9 +40,9 @@ final class HomeWidgetAccess {
             HomeReminders.shared.canAsk
         case .photos:
             HomeFeaturedPhotos.shared.canAsk
-        case .maps:
+        case .maps, .weather:
             HomeMapLocation.shared.canAsk
-        case .news:
+        case .news, .clock, .lunar, .toggles:
             false
         }
     }
@@ -55,14 +55,14 @@ final class HomeWidgetAccess {
             await HomeReminders.shared.requestAccess()
         case .photos:
             await HomeFeaturedPhotos.shared.requestAccess()
-        case .maps:
+        case .maps, .weather:
             HomeMapLocation.shared.requestAccess()
             // Location's question answers through the location manager;
             // the next question waits until this one is answered.
             while HomeMapLocation.shared.canAsk, !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(300))
             }
-        case .news:
+        case .news, .clock, .lunar, .toggles:
             break
         }
     }
