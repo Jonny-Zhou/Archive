@@ -68,7 +68,7 @@ struct HomeBigFolderCell: View {
                     .accessibilityLabel(model.title(of: inner))
                     .position(layout.centers[index])
                 }
-                // The thumbnail of the icons past the tile's slots opens
+                // The stack of the icons past the tile's slots opens
                 // the folder, as the glass around the icons does.
                 if let overflowCenter = layout.overflowCenter {
                     Button(action: open) {
