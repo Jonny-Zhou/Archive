@@ -332,9 +332,18 @@ extension HomeScreenModel {
 
     /// Puts the dropped icon into the icon it was let go over: at the end of
     /// the folder, or into a new folder made there, holding both, which then
-    /// opens, as on iOS. The icons that joined it go in after it.
+    /// opens, as on iOS. The icons that joined it go in after it. A target
+    /// that is no longer there — its folder gone, or a folder or widget
+    /// somehow let through — drops the icon where it was going instead of
+    /// merging into nothing.
     private func commitMerge() {
         guard let drag, let target = drag.mergeTarget else {
+            commitDrop()
+            return
+        }
+        logFolderMerge("commitMerge item=\(drag.item.id) target=\(target.id) extras=\(drag.extras.map(\.id))")
+        guard !drag.item.isFolder, !drag.item.isWidget, !target.isWidget else {
+            logFolderMerge("commitMerge refused: item or target cannot merge")
             commitDrop()
             return
         }
@@ -342,6 +351,11 @@ extension HomeScreenModel {
         var newFolder: String?
         let folder: String
         if case .folder(let id) = target {
+            guard merged.folders[id] != nil else {
+                logFolderMerge("commitMerge refused: folder \(id) is gone")
+                commitDrop()
+                return
+            }
             merged.remove(drag.item)
             merged.insert(drag.item, at: .folder(id, index: .max))
             folder = id
@@ -349,16 +363,38 @@ extension HomeScreenModel {
             newFolder = id
             folder = id
         } else {
+            logFolderMerge("commitMerge refused: makeFolder declined")
             commitDrop()
             return
         }
-        for extra in drag.extras {
+        for extra in drag.extras where !extra.isFolder && !extra.isWidget {
             merged.remove(extra)
             merged.insert(extra, at: .folder(folder, index: .max))
         }
         finishDrop(with: merged)
+        logFolderMerge("commitMerge done folder=\(folder) new=\(newFolder != nil)")
         if let newFolder {
             openFolder(newFolder)
+        }
+    }
+
+    /// Leaves a breadcrumb for a folder merge in Documents/ZCFolderMerge.log,
+    /// so a crash on this path can be told from the last line written.
+    /// Best-effort only: a failed write is dropped, never thrown.
+    private func logFolderMerge(_ message: String) {
+        let stamp = ISO8601DateFormatter().string(from: Date())
+        let line = "\(stamp) \(message)\n"
+        guard let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("ZCFolderMerge.log"),
+              let data = line.data(using: .utf8) else {
+            return
+        }
+        if let handle = try? FileHandle(forWritingTo: url) {
+            defer { try? handle.close() }
+            _ = try? handle.seekToEnd()
+            try? handle.write(contentsOf: data)
+        } else {
+            try? data.write(to: url)
         }
     }
 
@@ -745,6 +781,7 @@ extension HomeScreenModel {
         guard var drag, let items = layout.folders[id]?.items else {
             return
         }
+        logFolderMerge("openFolderWithDrag folder=\(id) item=\(drag.item.id)")
         pendingMerge = nil
         mergeTask = nil
         reflowTask?.cancel()

@@ -66,10 +66,13 @@ struct HomePresentedScreenView: View {
 /// in Dark Mode as the desktop dims it, with a light scrim over
 /// it so text and glass cards stay readable over bright parts.
 /// It follows the wallpaper as it changes, since it reads the
-/// same store the desktop does. Pages inside the presented
-/// screen's navigation containers wear it as their own
-/// background too (the containers paint over the one behind
-/// the screen), so it is not private to this file.
+/// same store the desktop does. It lives only here, behind the
+/// whole screen: the pages inside wear no wallpaper of their
+/// own, so a push or pop slides the pages over a still picture
+/// instead of splicing two copies of it at different offsets
+/// (ZC 2.0.0.42). PresentedNavigationTransparency clears the
+/// navigation containers' own backgrounds so this one shows
+/// through wherever a page lets it.
 struct PresentedWallpaperBackground: View {
     @Environment(WallpaperStore.self) private var wallpaper
     @Environment(SystemAppearance.self) private var system
@@ -113,9 +116,11 @@ struct PresentedWallpaperBackground: View {
 /// stacks, the split view's columns, the sources page's
 /// navigation view — and clears their views' backgrounds
 /// and their pages' views' backgrounds. Pages push after it
-/// first runs, so it keeps watch on a slow timer while the
-/// screen is up, clearing only what isn't clear yet; the
-/// pages' own scroll backgrounds are hidden separately
+/// first runs, so it keeps watch on a fast timer while the
+/// screen is up, clearing only what isn't clear yet: a page
+/// sliding in is clear from its first frames instead of
+/// arriving opaque and clearing a beat later (ZC 2.0.0.42).
+/// The pages' own scroll backgrounds are hidden separately
 /// (the screen's `scrollContentBackground`, the glass
 /// forms), and sheets keep their own presentation
 /// background behind the cleared views, so they look as
@@ -141,7 +146,12 @@ private final class PresentedNavigationTransparencyView: UIView {
             return
         }
         scheduleClear()
-        let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
+        // Twenty times a second, so a page pushed mid-transition
+        // is cleared within a frame or two of appearing. The walk
+        // is small — the window's controllers and their pages —
+        // and clear() skips what's already clear, so the steady
+        // cost is a short walk that changes nothing.
+        let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
             self?.clearBackgrounds()
         }
         RunLoop.main.add(timer, forMode: .common)

@@ -604,14 +604,115 @@ class AppInfoProvider {
     /// button, so the app under it keeps everything else.
     static let floatingHomeButtonFrameSize: CGFloat = 68
 
-    /// The floating button over the multitask windows, while
-    /// 「App 内主屏幕按钮」 is on. TweakLoader's button covers
-    /// single-task guests from inside their process; a
-    /// multitask guest's windows are hosted here, so its
-    /// button is hosted here too.
+    /// The floating button, while 「屏幕悬浮按钮」 is on: over the
+    /// multitask windows, over the built-in screens (Settings,
+    /// Sources, an app's settings), and on the Home Screen itself.
+    /// TweakLoader's button covers single-task guests from inside
+    /// their process; a multitask guest's windows are hosted here,
+    /// so its button is hosted here too, and the built-ins and the
+    /// Home Screen live in this window as well.
     private var floatingHomeButtonController: UIHostingController<AnyView>?
     /// Where the button's frame stood when its drag began.
     private var floatingHomeButtonDragStart: CGPoint?
+
+    /// Whether a built-in screen (Settings, Sources, an app's
+    /// settings) is presented over the Home Screen, which the Home
+    /// Screen's zoom view reports as it comes and goes.
+    private(set) var builtInScreenPresented = false
+
+    /// What the button's tap does on the Home Screen and over a
+    /// built-in screen, wired by the Home Screen to its model:
+    /// pressing Home one step at a time — close the built-in, close
+    /// a folder, search or edit mode, or back to the first page.
+    private var floatingButtonHomeAction: (() -> Void)?
+    /// Opens the card switcher from the Home Screen, wired the same
+    /// way; false when there is nothing to switch between.
+    private var floatingButtonSwitcherAction: (() -> Bool)?
+
+    /// Where the floating button is acting: over a multitask
+    /// guest's window, over a built-in screen, or on the Home
+    /// Screen itself.
+    enum FloatingHomeButtonContext {
+        case guest, builtIn, desktop
+    }
+
+    var floatingHomeButtonContext: FloatingHomeButtonContext {
+        if builtInScreenPresented {
+            return .builtIn
+        }
+        if frontmostVisibleApp != nil {
+            return .guest
+        }
+        return .desktop
+    }
+
+    /// Wires the floating button's Home Screen actions, which the
+    /// Home Screen and its zoom view hand over as they appear.
+    func wireFloatingHomeButton(home: @escaping () -> Void, switcher: @escaping () -> Bool) {
+        floatingButtonHomeAction = home
+        floatingButtonSwitcherAction = switcher
+    }
+
+    /// Notes a built-in screen coming or going, and brings the
+    /// button up to date for it: above the screen while it is up,
+    /// back on the Home Screen once it closes.
+    func setBuiltInScreenPresented(_ presented: Bool) {
+        builtInScreenPresented = presented
+        refreshFloatingHomeButton()
+    }
+
+    /// The same, without making the manager when it hasn't been:
+    /// a built-in closing has nothing to tell a button that was
+    /// never wired.
+    static func setBuiltInScreenPresentedIfCreated(_ presented: Bool) {
+        guard isCreated else {
+            return
+        }
+        shared.setBuiltInScreenPresented(presented)
+    }
+
+    /// The floating button's tap, wherever it stands: over a guest
+    /// it puts the windows in the dock, as pressing Home does;
+    /// over a built-in it closes the built-in; on the Home Screen
+    /// it presses Home there — folder, search and edit mode close
+    /// a step at a time, then the first page comes back.
+    func floatingButtonGoHome() {
+        switch floatingHomeButtonContext {
+        case .guest:
+            goHome()
+        case .builtIn, .desktop:
+            if let floatingButtonHomeAction {
+                floatingButtonHomeAction()
+            } else {
+                goHome()
+            }
+        }
+    }
+
+    /// The floating button's double tap: the card switcher. Over a
+    /// built-in the switcher can't deck — its cards live in the
+    /// windows' host view, under the built-in's cover — so the
+    /// built-in closes first and the switcher decks once it's
+    /// gone; with nothing to switch between, the close stands and
+    /// the double tap lands home either way. Says whether the
+    /// double tap was taken, so the button can fall back to going
+    /// home when it wasn't.
+    @discardableResult
+    func floatingButtonOpenSwitcher() -> Bool {
+        switch floatingHomeButtonContext {
+        case .builtIn:
+            floatingButtonHomeAction?()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                guard let self else {
+                    return
+                }
+                _ = self.floatingButtonSwitcherAction?() ?? self.openTaskSwitcher()
+            }
+            return true
+        case .guest, .desktop:
+            return floatingButtonSwitcherAction?() ?? openTaskSwitcher()
+        }
+    }
 
     /// Whether the floating button has hidden itself for
     /// want of a touch (Jonny 2026-12-15: five untouched
@@ -622,36 +723,63 @@ class AppInfoProvider {
     @Published private(set) var floatingHomeButtonAutoHidden = false
     /// The pending auto-hide.
     private var floatingHomeButtonIdleWorkItem: DispatchWorkItem?
-    /// Watches touches anywhere on the window without
-    /// taking them, so the button knows the screen is in
-    /// use. It lives on the key window while the button
-    /// shows and comes off when it doesn't.
-    private var floatingHomeButtonTouchObserver: FloatingHomeButtonTouchObserver?
+    /// Whether touches anywhere on the screen count as the screen
+    /// being in use: they do while the button shows. The watch
+    /// itself sits on UIWindow.sendEvent (FloatingHomeButton.swift),
+    /// which every touch passes through on its way in — a gesture
+    /// recognizer on the window missed touches on a multitask
+    /// guest's content, which go to the guest's scene and never
+    /// reach recognizers in this process, so only touches on this
+    /// process's own views (the quick bar among them) brought the
+    /// button back.
+    private var floatingHomeButtonTouchMonitorActive = false
 
     /// How long the screen may go untouched before the
     /// button hides.
     private static let floatingHomeButtonIdleDelay: TimeInterval = 5.0
 
-    /// Whether the floating button shows: the appearance
-    /// setting is on, a multitask window is on stage, and
-    /// the app in front hasn't turned its home button off.
-    /// Native-window mode keeps each app in its own scene,
-    /// which a button in this window can't cover, so it
-    /// stays out there.
+    /// A touch began somewhere in the app, as the touch monitor
+    /// reports it: the button shows again and its five seconds
+    /// start over, while it is on stage at all.
+    static func noteFloatingButtonScreenTouch() {
+        guard isCreated else {
+            return
+        }
+        shared.noteFloatingButtonScreenTouch()
+    }
+
+    private func noteFloatingButtonScreenTouch() {
+        guard floatingHomeButtonTouchMonitorActive else {
+            return
+        }
+        noteFloatingHomeButtonActivity()
+    }
+
+    /// Whether the floating button shows: the appearance setting
+    /// is on, and where it stands allows it. Over a built-in
+    /// screen and on the Home Screen it always shows. Over a
+    /// multitask guest it shows while a window is on stage and
+    /// the app in front hasn't turned its home button off;
+    /// native-window mode keeps each guest in its own scene,
+    /// which a button in this window can't cover, so over guests
+    /// it stays out there — the Home Screen and the built-ins
+    /// still get it, being in this window either way.
     var floatingHomeButtonShouldShow: Bool {
         guard UserDefaults.standard.bool(forKey: "LCShowHomeButtonInApps") else {
             return false
         }
-        guard isDockEnabled() else {
-            return false
+        switch floatingHomeButtonContext {
+        case .builtIn, .desktop:
+            return true
+        case .guest:
+            guard isDockEnabled() else {
+                return false
+            }
+            guard let front = frontmostVisibleApp else {
+                return false
+            }
+            return !(front.appInfo?.hideHomeButton ?? false)
         }
-        guard UserDefaults.lcShared().integer(forKey: "LCMultitaskMode") != 1 else {
-            return false
-        }
-        guard let front = frontmostVisibleApp else {
-            return false
-        }
-        return !(front.appInfo?.hideHomeButton ?? false)
     }
 
     /// The app whose window is in front on stage, or nil when
@@ -669,8 +797,9 @@ class AppInfoProvider {
     }
 
     /// Brings the floating button's hosting view up to date:
-    /// attached above the windows (and the dock) while it
-    /// shows, hidden while it doesn't.
+    /// attached to the window and brought to its front — above
+    /// the windows, the dock and a built-in screen's cover alike —
+    /// while it shows, hidden while it doesn't.
     func refreshFloatingHomeButton() {
         DispatchQueue.main.async {
             guard let window = self.keyWindow else {
@@ -692,8 +821,9 @@ class AppInfoProvider {
             window.bringSubviewToFront(controller.view)
             let shows = self.floatingHomeButtonShouldShow
             controller.view.isHidden = !shows
-            self.updateFloatingHomeButtonTouchObserver(shows: shows, in: window)
+            self.floatingHomeButtonTouchMonitorActive = shows
             if shows {
+                FloatingHomeButtonTouchMonitor.install()
                 // Coming on stage counts as a touch: the
                 // button shows, and hides five untouched
                 // seconds later.
@@ -722,23 +852,6 @@ class AppInfoProvider {
         }
         floatingHomeButtonIdleWorkItem = workItem
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.floatingHomeButtonIdleDelay, execute: workItem)
-    }
-
-    /// Puts the touch observer on the window while the
-    /// button shows, and takes it off when it doesn't.
-    private func updateFloatingHomeButtonTouchObserver(shows: Bool, in window: UIWindow) {
-        if shows {
-            if floatingHomeButtonTouchObserver == nil {
-                let observer = FloatingHomeButtonTouchObserver { [weak self] in
-                    self?.noteFloatingHomeButtonActivity()
-                }
-                window.addGestureRecognizer(observer)
-                floatingHomeButtonTouchObserver = observer
-            }
-        } else if let observer = floatingHomeButtonTouchObserver {
-            observer.view?.removeGestureRecognizer(observer)
-            floatingHomeButtonTouchObserver = nil
-        }
     }
 
     /// The button's resting frame: against the side it was
@@ -1174,6 +1287,9 @@ class AppInfoProvider {
                     vc.minimizeWindow()
                 }
             }
+            // The windows off stage, the floating button stands on
+            // the Home Screen now.
+            self.refreshFloatingHomeButton()
         }
     }
     

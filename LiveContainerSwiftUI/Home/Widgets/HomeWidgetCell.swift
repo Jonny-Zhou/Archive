@@ -153,7 +153,17 @@ struct HomeWidgetCell: View {
         let laidOut = widgetSize == widget.size ? size : HomeWidgetResize.frameSize(widgetSize, on: metrics)
 
         return ZStack(alignment: .topLeading) {
-            HomeWidgetBackground()
+            // Behind the content, which paints its own background over the
+            // whole widget: the opaque card for iOS's widgets, and nothing
+            // for a glass one, whose frosted background has to let the
+            // wallpaper through — an opaque layer here would stop it. A
+            // stack with a glass widget in it leaves this clear too; its
+            // opaque widgets still paint their own cards.
+            if widget.kinds.contains(where: \.usesGlassBackground) {
+                Color.clear
+            } else {
+                HomeWidgetBackground()
+            }
             HomeWidgetView(widget: laidOutWidget, item: item, size: laidOut, cornerRadius: metrics.widgetCornerRadius, shownKind: $shownKind, contentScale: metrics.widgetContentScale, showsRim: false)
         }
         .frame(width: laidOut.width, height: laidOut.height)

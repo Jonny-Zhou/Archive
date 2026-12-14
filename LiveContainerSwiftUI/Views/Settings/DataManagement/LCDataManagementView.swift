@@ -94,6 +94,7 @@ struct LCDataManagementView : View {
                 }
 
             }
+            .listRowBackground(LCGlassRowBackground())
             
             Section {
                 Button {
@@ -102,6 +103,7 @@ struct LCDataManagementView : View {
                     Text("lc.settings.clearIconCache".loc)
                 }
             }
+            .listRowBackground(LCGlassRowBackground())
             
             Section {
                 ForEach(folderPaths, id:\.desc) { path in
@@ -125,7 +127,9 @@ struct LCDataManagementView : View {
                     }
                 }
             }
+            .listRowBackground(LCGlassRowBackground())
         }
+        .lcGlassForm()
         .navigationTitle("lc.settings.dataManagement".loc)
         .navigationBarTitleDisplayMode(.inline)
         .alert("lc.common.error".loc, isPresented: $errorShow){

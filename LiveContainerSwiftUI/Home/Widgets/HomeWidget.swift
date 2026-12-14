@@ -163,15 +163,28 @@ enum HomeWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// The sizes the widget comes in, as iOS offers it.
+    /// The sizes the widget comes in, as iOS offers it. The gallery offers
+    /// each of these and the resize handle moves between them, so a kind's
+    /// content has to draw at every size listed here.
     var sizes: [HomeWidgetSize] {
         switch self {
-        case .clock, .lunar, .weather:
-            [.small]
-        case .toggles:
-            [.medium]
+        case .clock, .lunar, .weather, .toggles:
+            [.small, .medium]
         case .calendar, .maps, .news, .photos, .reminders:
             HomeWidgetSize.allCases
+        }
+    }
+
+    /// Whether the widget sits on frosted glass, the wallpaper showing
+    /// through it, instead of the opaque card iOS's own widgets have.
+    /// zContainer's own four widgets are glass, as its folders and
+    /// settings rows are; the ones drawn after iOS's keep iOS's card.
+    var usesGlassBackground: Bool {
+        switch self {
+        case .clock, .lunar, .weather, .toggles:
+            true
+        case .calendar, .maps, .news, .photos, .reminders:
+            false
         }
     }
 }

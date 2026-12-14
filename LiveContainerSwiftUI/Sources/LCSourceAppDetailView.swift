@@ -297,9 +297,6 @@ struct LCSourceAppDetailView: View {
                 } .listRowBackground(LCGlassRowBackground())
             }
         }.lcGlassForm()
-        // The desktop's wallpaper behind the page, as
-        // behind the segments (ZC 2.0.0.40).
-        .background { PresentedWallpaperBackground() }
         // 图标主色随图标一起到（与列表卡同一套取色）：
         // 按钮先以兜底色显示，图标加载后换成图标色。
         .task(id: SourceIconView.LoadID(url: app.iconURL, generation: iconCache.retryGeneration)) {
@@ -459,7 +456,6 @@ struct LCSourceAppVersionDetailView: View {
                 }
             } .listRowBackground(LCGlassRowBackground())
         }.lcGlassForm()
-        .background { PresentedWallpaperBackground() }
         .navigationTitle(versionTitle)
         .navigationBarTitleDisplayMode(.inline)
     }

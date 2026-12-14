@@ -146,7 +146,13 @@ struct HomePageIcons: View {
         if let frame = folderFrame(of: slot, in: shown) {
             return frame
         }
+        // The dragged icon's placement keeps its origin slot
+        // while the preview has it elsewhere — in the dock or
+        // in a folder it hovered open — so the page it came
+        // from can be one shorter than its origin index.
         guard case .page(let page, let index) = slot,
+              shown.pages.indices.contains(page),
+              shown.pages[page].indices.contains(index),
               case .folder = shown.pages[page][index] else {
             return nil
         }

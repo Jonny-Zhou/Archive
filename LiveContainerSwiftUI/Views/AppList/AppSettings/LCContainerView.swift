@@ -97,6 +97,7 @@ struct LCContainerView : View {
                 } footer: {
                     Text("lc.container.defaultContainerDesc".loc)
                 }
+                .listRowBackground(LCGlassRowBackground())
                 
                 Section {
                     Toggle(isOn: $container.spoofIdentifierForVendor) {
@@ -117,6 +118,7 @@ struct LCContainerView : View {
                         }
                     }
                 }
+                .listRowBackground(LCGlassRowBackground())
 
                 Section {
                     if inUse {
@@ -158,6 +160,7 @@ struct LCContainerView : View {
                         
                     }
                 }
+                .listRowBackground(LCGlassRowBackground())
             } else {
                 Section {
                     if container.bookmarkResolved {
@@ -167,6 +170,7 @@ struct LCContainerView : View {
                     }
 
                 }
+                .listRowBackground(LCGlassRowBackground())
                 
                 Section {
                     Button(role:.destructive) {
@@ -175,8 +179,10 @@ struct LCContainerView : View {
                         Text("lc.container.removeContainer".loc)
                     }
                 }
+                .listRowBackground(LCGlassRowBackground())
             }
         }
+        .lcGlassForm()
         .navigationTitle(container.name)
         .navigationBarTitleDisplayMode(.inline)
         .onDisappear(perform: saveTypedFields)

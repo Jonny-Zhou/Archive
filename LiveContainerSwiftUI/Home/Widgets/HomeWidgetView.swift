@@ -117,13 +117,13 @@ struct HomeWidgetContent: View {
         case .reminders:
             HomeRemindersWidget(size: size, frameSize: frameSize)
         case .clock:
-            HomeClockWidget(frameSize: frameSize)
+            HomeClockWidget(size: size, frameSize: frameSize)
         case .lunar:
-            HomeLunarWidget(frameSize: frameSize)
+            HomeLunarWidget(size: size, frameSize: frameSize)
         case .weather:
-            HomeWeatherWidget(widget: widget ?? HomeWidget(size: size, kinds: [.weather]), item: item, frameSize: frameSize)
+            HomeWeatherWidget(widget: widget ?? HomeWidget(size: size, kinds: [.weather]), item: item, size: size, frameSize: frameSize)
         case .toggles:
-            HomeTogglesWidget(frameSize: frameSize)
+            HomeTogglesWidget(size: size, frameSize: frameSize)
         }
     }
 }

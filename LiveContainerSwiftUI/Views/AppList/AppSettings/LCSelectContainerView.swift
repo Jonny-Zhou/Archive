@@ -30,10 +30,13 @@ struct LCSelectContainerView : View{
                             .foregroundStyle(.gray)
                     }
                 }
+                .listRowBackground(LCGlassRowBackground())
                 if unusedContainers.count == 0 {
                     Text("lc.container.selectUnused.noUnused".loc)
+                        .listRowBackground(LCGlassRowBackground())
                 }
             }
+            .lcGlassForm()
             .environment(\.editMode, .constant(.active))
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

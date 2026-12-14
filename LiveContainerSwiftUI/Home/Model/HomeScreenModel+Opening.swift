@@ -154,7 +154,14 @@ extension HomeScreenModel {
         if HomeScreenPresentation.coversHomeScreen {
             isCoveredByScreen = true
         }
-        presentedSourceFrame = screen.sourceItem.flatMap(iconFrame(of:)) ?? centeredIconFrame()
+        // Opened from the iPad dock's recent apps, the screen zooms
+        // out of its place there, where the finger was, not out of
+        // its icon on a page.
+        if let item = screen.sourceItem, zoomsFromRecent == item, let recent = recentFrame(of: item) {
+            presentedSourceFrame = recent
+        } else {
+            presentedSourceFrame = screen.sourceItem.flatMap(iconFrame(of:)) ?? centeredIconFrame()
+        }
         presentedZoomProgress = 0
         isDismissingPresentedScreen = false
         if HomeScreenPresentation.coversHomeScreen {
@@ -190,6 +197,9 @@ extension HomeScreenModel {
         withTransaction(.noAnimation) {
             presentedScreen = nil
         }
+        // The built-in screen is gone: the floating Home button
+        // stands on the Home Screen again.
+        MultitaskDockManager.setBuiltInScreenPresentedIfCreated(false)
     }
 
     /// Hands the status bar back to the Home Screen once the screen over it
@@ -198,6 +208,7 @@ extension HomeScreenModel {
     func presentedScreenDidClose() {
         isCoveredByScreen = false
         zoomsFromRecent = nil
+        MultitaskDockManager.setBuiltInScreenPresentedIfCreated(false)
         // Settings and app settings cover the Home Screen full screen, which
         // takes it off the window until now.
         if #available(iOS 16.0, *), MultitaskDockManager.hasWindows {

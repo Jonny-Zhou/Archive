@@ -22,7 +22,9 @@ struct LCLicensesView: View {
             } footer: {
                 Text("lc.about.licensesFooter".loc)
             }
+            .listRowBackground(LCGlassRowBackground())
         }
+        .lcGlassForm()
         .navigationTitle("lc.about.licenses".loc)
         .navigationBarTitleDisplayMode(.inline)
     }

@@ -7,9 +7,10 @@ import CoreLocation
 import Foundation
 
 /// The weather a weather widget shows: where, how warm, what the sky is
-/// doing, and today's high and low. It comes from Open-Meteo, which needs
-/// no key, and is kept for half an hour so the Home Screen doesn't ask
-/// again on every look.
+/// doing, and today's high and low, with the hours and days ahead for the
+/// medium widget. It comes from Open-Meteo, which needs no key, and is
+/// kept for half an hour so the Home Screen doesn't ask again on every
+/// look.
 struct HomeWeather: Codable, Equatable {
     /// The place's name as the widget shows it.
     var placeName: String
@@ -26,9 +27,19 @@ struct HomeWeather: Codable, Equatable {
     var isDay: Bool
     /// When this was fetched.
     var fetchedAt: Date
+    /// The hours from the current one on, or nil in a reading kept from
+    /// before the forecast was fetched.
+    var hourly: [HomeWeatherHour]?
+    /// Today and the days after it, or nil as above.
+    var daily: [HomeWeatherDay]?
 
     /// The symbol for the weather, day or night as it is there.
     var symbol: String {
+        Self.symbol(code: code, isDay: isDay)
+    }
+
+    /// The symbol for a weather code, day or night as it is there.
+    static func symbol(code: Int, isDay: Bool) -> String {
         switch code {
         case 0:
             isDay ? "sun.max.fill" : "moon.stars.fill"
@@ -90,6 +101,40 @@ struct HomeWeather: Codable, Equatable {
     }
 }
 
+/// One hour of a weather reading's forecast: the hour where the weather
+/// is, how warm it will be, and what the sky will be doing.
+struct HomeWeatherHour: Codable, Equatable {
+    /// The hour of the day, 0 to 23, where the weather is.
+    var hour: Int
+    /// The temperature then, in Celsius.
+    var temperature: Double
+    /// Open-Meteo's weather code (WMO).
+    var code: Int
+    /// Whether it's day then, where the weather is.
+    var isDay: Bool
+
+    /// The symbol for the hour's weather.
+    var symbol: String {
+        HomeWeather.symbol(code: code, isDay: isDay)
+    }
+}
+
+/// One day of a weather reading's forecast.
+struct HomeWeatherDay: Codable, Equatable {
+    /// The day of the week, 1 for Sunday to 7 for Saturday.
+    var weekday: Int
+    /// The day's high and low, in Celsius.
+    var high: Double
+    var low: Double
+    /// Open-Meteo's weather code (WMO) for the day.
+    var code: Int
+
+    /// The symbol for the day's weather.
+    var symbol: String {
+        HomeWeather.symbol(code: code, isDay: true)
+    }
+}
+
 /// Fetches and keeps the weather widgets' weather, one reading per place,
 /// refreshed when it's more than half an hour old.
 @MainActor
@@ -128,7 +173,9 @@ final class HomeWeatherService {
     /// for where you are, the name is looked up from the coordinate.
     func refresh(latitude: Double, longitude: Double, placeName: String?) {
         let key = Self.key(latitude: latitude, longitude: longitude)
-        if let kept = readings[key], Date().timeIntervalSince(kept.fetchedAt) < Self.freshness {
+        // A reading kept from before the forecast was fetched counts as
+        // stale, so the medium widget gets its hours and days promptly.
+        if let kept = readings[key], kept.hourly != nil, kept.daily != nil, Date().timeIntervalSince(kept.fetchedAt) < Self.freshness {
             return
         }
         guard !fetching.contains(key) else {
@@ -147,16 +194,18 @@ final class HomeWeatherService {
         }
     }
 
-    /// Asks Open-Meteo for a place's weather now and today's range.
+    /// Asks Open-Meteo for a place's weather now, today's range, and the
+    /// hours and days ahead.
     private static func fetch(latitude: Double, longitude: Double, placeName: String?) async -> HomeWeather? {
         var components = URLComponents(string: "https://api.open-meteo.com/v1/forecast")!
         components.queryItems = [
             URLQueryItem(name: "latitude", value: String(latitude)),
             URLQueryItem(name: "longitude", value: String(longitude)),
             URLQueryItem(name: "current", value: "temperature_2m,weather_code,is_day"),
-            URLQueryItem(name: "daily", value: "temperature_2m_max,temperature_2m_min"),
+            URLQueryItem(name: "hourly", value: "temperature_2m,weather_code,is_day"),
+            URLQueryItem(name: "daily", value: "weather_code,temperature_2m_max,temperature_2m_min"),
             URLQueryItem(name: "timezone", value: "auto"),
-            URLQueryItem(name: "forecast_days", value: "1"),
+            URLQueryItem(name: "forecast_days", value: "4"),
         ]
         guard let url = components.url,
               let (data, _) = try? await URLSession.shared.data(from: url),
@@ -176,8 +225,64 @@ final class HomeWeatherService {
             low: response.daily.low.first ?? response.current.temperature,
             code: response.current.code,
             isDay: response.current.isDay == 1,
-            fetchedAt: Date()
+            fetchedAt: Date(),
+            hourly: Self.hours(from: response),
+            daily: Self.days(from: response)
         )
+    }
+
+    /// The hours from the current one on, five of them: Open-Meteo's
+    /// hourly times are the place's own, "2026-12-15T14:00", and its
+    /// current time says which of them the place is in.
+    private static func hours(from response: Response) -> [HomeWeatherHour] {
+        let hourly = response.hourly
+        let count = min(hourly.time.count, hourly.temperature.count, hourly.code.count, hourly.isDay.count)
+        guard count > 0 else {
+            return []
+        }
+        // The current hour is the last hourly time at or before now;
+        // the times sort as they read, so the strings compare directly.
+        let start = (0..<count).last { hourly.time[$0] <= response.current.time } ?? 0
+        return (start..<min(start + 5, count)).map { index in
+            HomeWeatherHour(
+                hour: Self.hour(of: hourly.time[index]),
+                temperature: hourly.temperature[index],
+                code: hourly.code[index],
+                isDay: hourly.isDay[index] == 1
+            )
+        }
+    }
+
+    /// The hour of an Open-Meteo time, "2026-12-15T14:00".
+    private static func hour(of time: String) -> Int {
+        let parts = time.split(separator: "T")
+        guard parts.count == 2, let hour = Int(parts[1].prefix(2)) else {
+            return 0
+        }
+        return hour
+    }
+
+    /// Today and the days after it, each with its weekday, taken from
+    /// Open-Meteo's dates, "2026-12-15", as calendar dates in their own
+    /// right — a date's weekday doesn't depend on where it's read.
+    private static func days(from response: Response) -> [HomeWeatherDay] {
+        let daily = response.daily
+        let count = min(daily.time.count, daily.code.count, daily.high.count, daily.low.count)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0) ?? .current
+        return (0..<count).map { index in
+            let parts = daily.time[index].split(separator: "-").compactMap { Int($0) }
+            var weekday = 1
+            if parts.count == 3, let date = calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2])) {
+                weekday = calendar.component(.weekday, from: date)
+            }
+            return HomeWeatherDay(
+                weekday: weekday,
+                high: daily.high[index],
+                low: daily.low[index],
+                code: daily.code[index]
+            )
+        }
     }
 
     /// A place's name from its coordinate, its city or district.
@@ -190,11 +295,27 @@ final class HomeWeatherService {
     /// Open-Meteo's answer, the parts the widget shows.
     private struct Response: Decodable {
         struct Current: Decodable {
+            var time: String
             var temperature: Double
             var code: Int
             var isDay: Int
 
             enum CodingKeys: String, CodingKey {
+                case time
+                case temperature = "temperature_2m"
+                case code = "weather_code"
+                case isDay = "is_day"
+            }
+        }
+
+        struct Hourly: Decodable {
+            var time: [String]
+            var temperature: [Double]
+            var code: [Int]
+            var isDay: [Int]
+
+            enum CodingKeys: String, CodingKey {
+                case time
                 case temperature = "temperature_2m"
                 case code = "weather_code"
                 case isDay = "is_day"
@@ -202,16 +323,21 @@ final class HomeWeatherService {
         }
 
         struct Daily: Decodable {
+            var time: [String]
+            var code: [Int]
             var high: [Double]
             var low: [Double]
 
             enum CodingKeys: String, CodingKey {
+                case time
+                case code = "weather_code"
                 case high = "temperature_2m_max"
                 case low = "temperature_2m_min"
             }
         }
 
         var current: Current
+        var hourly: Hourly
         var daily: Daily
     }
 }

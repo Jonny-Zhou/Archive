@@ -15,6 +15,7 @@ struct LCStorageManagementView: View {
             )
             LCInstalledAppsSection(breakdown: model.breakdown)
         }
+        .lcGlassForm()
         .navigationTitle("lc.settings.storageManagement".loc)
         .navigationBarTitleDisplayMode(.inline)
         .task {

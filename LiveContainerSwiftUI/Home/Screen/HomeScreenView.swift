@@ -18,40 +18,60 @@ struct HomeScreenView: View {
     @Environment(OnboardingModel.self) private var onboarding
     @Environment(WallpaperStore.self) private var wallpaper
     @Environment(SystemAppearance.self) private var system
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var zoomNamespace
 
     var body: some View {
         let presence = model.searchPresence
 
         ZStack {
-            // The Home Screen is laid out from the screen's top left corner,
-            // as on iOS. A reader that covers the whole screen reads its safe
-            // area as empty, so the outer reader stays in the safe area and
-            // the insets are where the whole screen sits around it.
-            GeometryReader { safeArea in
-                GeometryReader { screen in
-                    HomeSpringboard(
-                        metrics: HomeMetrics(
-                            size: screen.size,
-                            safeArea: Self.insets(of: safeArea.size, within: screen.frame(in: .named(Self.safeAreaSpace))),
-                            isPhone: SharedModel.isPhone
-                        ),
-                        zoomNamespace: zoomNamespace
-                    )
+            // The desktop itself — wallpaper, particles and icons in
+            // one group, so a screen zooming open over it recedes the
+            // whole of it a little, as iOS's does, by the zoom's
+            // progress. The dimming over it stays full screen.
+            ZStack {
+                // The wallpaper a touch larger than the screen, so
+                // receding to 0.95 still covers it edge to edge and
+                // no seam of the window's own wallpaper shows around
+                // it.
+                HomeWallpaperImage()
+                    .scaleEffect(1.053)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                // The particle animation, over the wallpaper and
+                // under the icons.
+                HomeAnimationOverlay()
+
+                // The Home Screen is laid out from the screen's top left corner,
+                // as on iOS. A reader that covers the whole screen reads its safe
+                // area as empty, so the outer reader stays in the safe area and
+                // the insets are where the whole screen sits around it.
+                GeometryReader { safeArea in
+                    GeometryReader { screen in
+                        HomeSpringboard(
+                            metrics: HomeMetrics(
+                                size: screen.size,
+                                safeArea: Self.insets(of: safeArea.size, within: screen.frame(in: .named(Self.safeAreaSpace))),
+                                isPhone: SharedModel.isPhone
+                            ),
+                            zoomNamespace: zoomNamespace
+                        )
+                    }
+                    .ignoresSafeArea()
                 }
-                .ignoresSafeArea()
+                .coordinateSpace(.named(Self.safeAreaSpace))
+                // Search's keyboard leaves the Home Screen where it is.
+                .ignoresSafeArea(.keyboard)
+                // Search covers the Home Screen for touches and for VoiceOver alike.
+                .allowsHitTesting(!model.isSearching)
+                .accessibilityHidden(model.isSearching)
             }
-            .coordinateSpace(.named(Self.safeAreaSpace))
-            // Search's keyboard leaves the Home Screen where it is.
-            .ignoresSafeArea(.keyboard)
-            // Search covers the Home Screen for touches and for VoiceOver alike.
-            .allowsHitTesting(!model.isSearching)
-            .accessibilityHidden(model.isSearching)
+            .scaleEffect(desktopScale)
 
             // A screen zooming open over the Home Screen dims it a
-            // little, by the zoom's progress. The Home Screen itself
-            // never shrinks, so no frame of window background shows
-            // around it as the system's zoom left.
+            // little, by the zoom's progress, over the whole screen
+            // while the desktop recedes under it.
             Color.black
                 .opacity(0.22 * Double(model.presentedZoomProgress))
                 .ignoresSafeArea()
@@ -95,14 +115,6 @@ struct HomeScreenView: View {
             }
         }
         .animation(HomeDesign.modeChange, value: model.isPickingSplitApp)
-        .background {
-            ZStack {
-                HomeWallpaperImage()
-                // The particle animation, over the wallpaper and under
-                // everything the ZStack draws.
-                HomeAnimationOverlay()
-            }
-        }
         // The Home Screen is drawn for a dark wallpaper, whatever the
         // appearance setting. Screens opened over it keep the setting.
         .environment(\.colorScheme, .dark)
@@ -139,6 +151,28 @@ struct HomeScreenView: View {
         .onChange(of: coordinator.appSettingsCloseRequests) {
             model.closeAppSettings()
         }
+        .onAppear {
+            // The floating Home button stands on the Home Screen too
+            // while its setting is on: wire its actions to this
+            // model and bring it up to date. With the setting off
+            // the dock manager is left unmade, as it was.
+            if UserDefaults.standard.bool(forKey: "LCShowHomeButtonInApps") {
+                let homeModel = model
+                MultitaskDockManager.shared.wireFloatingHomeButton(
+                    home: { [weak homeModel] in homeModel?.goHome() },
+                    switcher: { [weak homeModel] in homeModel?.openTaskSwitcher() ?? false }
+                )
+                MultitaskDockManager.shared.refreshFloatingHomeButton()
+            }
+        }
+    }
+
+    /// How far the desktop has receded under a screen zooming open
+    /// over it: full size at rest, a twentieth smaller once the
+    /// screen covers it, by the zoom's progress. With Reduce Motion
+    /// the desktop stays put and only the dimming plays.
+    private var desktopScale: CGFloat {
+        reduceMotion ? 1 : 1 - 0.05 * model.presentedZoomProgress
     }
 
     /// The coordinate space of the safe area, which the whole screen is

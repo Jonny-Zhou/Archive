@@ -31,6 +31,7 @@ struct LCAboutView: View {
             } footer: {
                 Text("lc.about.modifiedNotice".loc)
             }
+            .listRowBackground(LCGlassRowBackground())
 
             Section {
                 LCAboutLinkRow(title: "lc.about.sourceCode".loc, detail: LCAboutLinks.display(LCAboutLinks.source),
@@ -51,6 +52,7 @@ struct LCAboutView: View {
             } footer: {
                 Text("lc.about.licenseNotice".loc)
             }
+            .listRowBackground(LCGlassRowBackground())
 
             Section {
                 ForEach(LCAcknowledgement.all) { item in
@@ -60,7 +62,9 @@ struct LCAboutView: View {
                 Text("lc.about.acknowledgements".loc)
                 .settingsSectionHeader()
             }
+            .listRowBackground(LCGlassRowBackground())
         }
+        .lcGlassForm()
         .navigationTitle("lc.about.title".loc)
         .navigationBarTitleDisplayMode(.inline)
     }

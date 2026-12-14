@@ -25,12 +25,14 @@ struct LCMultitaskSettingView: View {
         List {
             Section {
                 if(UIApplication.shared.supportsMultipleScenes) {
-                    Picker(selection: $multitaskMode) {
-                        Text("lc.settings.multitaskMode.virtualWindow".loc).tag(MultitaskMode.virtualWindow)
-                        Text("lc.settings.multitaskMode.nativeWindow".loc).tag(MultitaskMode.nativeWindow)
-                    } label: {
-                        Text("lc.settings.multitaskMode".loc)
-                    }
+                    LCGlassPickerLink(
+                        title: "lc.settings.multitaskMode".loc,
+                        selection: $multitaskMode,
+                        options: [
+                            .init(value: .virtualWindow, title: "lc.settings.multitaskMode.virtualWindow".loc),
+                            .init(value: .nativeWindow, title: "lc.settings.multitaskMode.nativeWindow".loc),
+                        ]
+                    )
                 }
                 Toggle(isOn: $launchInMultitaskMode) {
                     Text("lc.settings.autoLaunchInMultitaskMode".loc)
@@ -65,6 +67,7 @@ struct LCMultitaskSettingView: View {
 
                 }
             }
+            .listRowBackground(LCGlassRowBackground())
             
             Section {
                 VStack(alignment: .leading, spacing: 12) {
@@ -103,7 +106,9 @@ struct LCMultitaskSettingView: View {
                     Text("lc.settings.shakeToHideDock".loc)
                 }
             }
+            .listRowBackground(LCGlassRowBackground())
         }
+        .lcGlassForm()
         .navigationTitle("lc.appBanner.multitask".loc)
         .navigationBarTitleDisplayMode(.inline)
     }

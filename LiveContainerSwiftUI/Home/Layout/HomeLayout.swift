@@ -276,11 +276,16 @@ struct HomeLayout: Codable, Equatable, Sendable {
             guard !item.isFolder, !item.isWidget else {
                 return false
             }
-            guard let count = folders[id]?.items.count else {
+            guard folders[id] != nil else {
                 append(item)
                 return true
             }
             remove(item)
+            // The count is taken after the removal: an item
+            // already in this folder leaves it one shorter,
+            // and inserting at the old count would be past
+            // its end.
+            let count = folders[id]?.items.count ?? 0
             folders[id]?.items.insert(item, at: min(max(index, 0), count))
         }
         return true

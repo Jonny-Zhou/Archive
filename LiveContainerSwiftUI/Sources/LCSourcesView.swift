@@ -215,11 +215,6 @@ struct LCSourcesView: View {
                     sourcesScrollView
                 }
             }
-            // The desktop's wallpaper behind the segments:
-            // the navigation view paints its own background
-            // over the presented screen's, so the segments
-            // carry the wallpaper themselves (ZC 2.0.0.40).
-            .background { PresentedWallpaperBackground() }
             .navigationTitle("lc.tabView.sources".loc)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {

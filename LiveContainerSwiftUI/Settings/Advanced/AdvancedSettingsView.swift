@@ -54,15 +54,14 @@ struct AdvancedSettingsView: View {
                     LabeledContent("zc.settings.advanced.jit".loc, value: jitEnabler.displayName)
                 }
 
-                Picker("zc.settings.advanced.emulator".loc, selection: $selected32BitEmulator) {
-                    Text("lc.common.none".loc)
-                        .tag("")
-                    ForEach(sharedModel.arm32EmuApps, id: \.self) { app in
-                        Text(app.displayName)
-                            .tag(app.appInfo.relativeBundlePath ?? "")
-                    }
-                }
-                .pickerStyle(.navigationLink)
+                LCGlassPickerLink(
+                    title: "zc.settings.advanced.emulator".loc,
+                    selection: $selected32BitEmulator,
+                    options: [LCGlassPickerView<String>.Option(value: "", title: "lc.common.none".loc)]
+                        + sharedModel.arm32EmuApps.map {
+                            LCGlassPickerView<String>.Option(value: $0.appInfo.relativeBundlePath ?? "", title: $0.displayName)
+                        }
+                )
             } footer: {
                 Text("zc.settings.advanced.emulatorFooter".loc)
             }

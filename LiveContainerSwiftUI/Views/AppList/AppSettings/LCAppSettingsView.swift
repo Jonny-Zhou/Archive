@@ -71,24 +71,15 @@ struct LCAppSettingsView: View {
                         .multilineTextAlignment(.trailing)
                 }
                 if !model.uiIsShared {
-                    Menu {
-                        Picker(selection: $model.uiTweakFolder , label: Text("")) {
-                            Label("lc.common.none".loc, systemImage: "nosign").tag(Optional<String>(nil))
-                            ForEach(sharedModel.tweakFolderNames, id:\.self) { folderName in
-                                Text(folderName).tag(Optional(folderName))
-                            }
-                        }
-                    } label: {
-                        HStack {
-                            Text("lc.appSettings.tweakFolder".loc)
-                                .foregroundColor(.primary)
-                            Spacer()
-                            Text(model.uiTweakFolder ?? "lc.common.none".loc)
-                                .multilineTextAlignment(.trailing)
-                        }
-                    }
-                    
-                    
+                    LCGlassPickerLink(
+                        title: "lc.appSettings.tweakFolder".loc,
+                        selection: $model.uiTweakFolder,
+                        options: [LCGlassPickerView<String?>.Option(value: nil, title: "lc.common.none".loc)]
+                            + sharedModel.tweakFolderNames.map {
+                                LCGlassPickerView<String?>.Option(value: $0, title: $0)
+                            },
+                        valueTitle: model.uiTweakFolder ?? "lc.common.none".loc
+                    )
                 } else {
                     HStack {
                         Text("lc.appSettings.tweakFolder".loc)
@@ -115,6 +106,7 @@ struct LCAppSettingsView: View {
                 Text("lc.common.data".loc)
                 .settingsSectionHeader()
             }
+            .listRowBackground(LCGlassRowBackground())
             
             Section {
                 List{
@@ -126,6 +118,7 @@ struct LCAppSettingsView: View {
                             Text(model.uiContainers[i].name)
                         }
                     }
+                    .listRowBackground(LCGlassRowBackground())
                 }
                 if(model.uiContainers.count < SharedModel.keychainAccessGroupCount) {
                     Button {
@@ -151,6 +144,7 @@ struct LCAppSettingsView: View {
                 Text("lc.common.container".loc)
                 .settingsSectionHeader()
             }
+            .listRowBackground(LCGlassRowBackground())
             
             
             Section {
@@ -210,14 +204,14 @@ struct LCAppSettingsView: View {
                     }
                 }
                 if model.uiIs32bit {
-                    Picker(selection: $model.uiSelected32BitEmulator) {
-                        Text("lc.common.default".loc).tag("")
-                        ForEach(sharedModel.arm32EmuApps, id: \.self) { app in
-                            Text(app.appInfo.displayName()).tag(app.appInfo.relativeBundlePath!)
-                        }
-                    } label: {
-                        Text("lc.appSettings.selected32BitEmulator".loc)
-                    }
+                    LCGlassPickerLink(
+                        title: "lc.appSettings.selected32BitEmulator".loc,
+                        selection: $model.uiSelected32BitEmulator,
+                        options: [LCGlassPickerView<String>.Option(value: "", title: "lc.common.default".loc)]
+                            + sharedModel.arm32EmuApps.map {
+                                LCGlassPickerView<String>.Option(value: $0.appInfo.relativeBundlePath!, title: $0.appInfo.displayName() ?? "")
+                            }
+                    )
                 }
             } footer: {
 
@@ -229,6 +223,7 @@ struct LCAppSettingsView: View {
                     }
                 
             }
+            .listRowBackground(LCGlassRowBackground())
 
             Section {
                 Toggle(isOn: $model.uiIsLocked) {
@@ -253,17 +248,21 @@ struct LCAppSettingsView: View {
                         .transition(.opacity.combined(with: .slide))
                 }
             }
+            .listRowBackground(LCGlassRowBackground())
             
             if #available(iOS 16.0, *) {
                 Section {
-                    Picker(selection: $model.uiIsMultitaskModeSpecificed) {
-                        Text("lc.common.default".loc).tag(MultitaskSpecified.default)
-                        Text("lc.common.no".loc).tag(MultitaskSpecified.no)
-                        Text("lc.common.yes".loc).tag(MultitaskSpecified.yes)
-                    } label: {
-                        Text("lc.appBanner.multitask".loc)
-                    }
+                    LCGlassPickerLink(
+                        title: "lc.appBanner.multitask".loc,
+                        selection: $model.uiIsMultitaskModeSpecificed,
+                        options: [
+                            .init(value: .default, title: "lc.common.default".loc),
+                            .init(value: .no, title: "lc.common.no".loc),
+                            .init(value: .yes, title: "lc.common.yes".loc),
+                        ]
+                    )
                 }
+                .listRowBackground(LCGlassRowBackground())
             }
 
             AppHomeButtonSection(model: model)
@@ -272,26 +271,30 @@ struct LCAppSettingsView: View {
                 NavigationLink {
                     if let supportedLanguage = model.supportedLanguages {
                         Form {
-                            Picker(selection: $model.uiSelectedLanguage) {
-                                Text("lc.common.auto".loc).tag("")
-                                
-                                ForEach(supportedLanguage, id:\.self) { language in
-                                    if language != "Base" {
-                                        VStack(alignment: .leading) {
-                                            Text(Locale(identifier: language).localizedString(forIdentifier: language) ?? language)
-                                            Text("\(Locale.current.localizedString(forIdentifier: language) ?? "") - \(language)")
-                                                .font(.footnote)
-                                                .foregroundStyle(.gray)
+                            Section {
+                                Picker(selection: $model.uiSelectedLanguage) {
+                                    Text("lc.common.auto".loc).tag("")
+                                    
+                                    ForEach(supportedLanguage, id:\.self) { language in
+                                        if language != "Base" {
+                                            VStack(alignment: .leading) {
+                                                Text(Locale(identifier: language).localizedString(forIdentifier: language) ?? language)
+                                                Text("\(Locale.current.localizedString(forIdentifier: language) ?? "") - \(language)")
+                                                    .font(.footnote)
+                                                    .foregroundStyle(.gray)
+                                            }
+                                            .tag(language)
                                         }
-                                        .tag(language)
-                                    }
 
+                                    }
+                                } label: {
+                                    Text("lc.common.language".loc)
                                 }
-                            } label: {
-                                Text("lc.common.language".loc)
+                                .pickerStyle(.inline)
                             }
-                            .pickerStyle(.inline)
+                            .listRowBackground(LCGlassRowBackground())
                         }
+                        .lcGlassForm()
                         .settingsPageMargins()
 
                     } else {
@@ -315,6 +318,7 @@ struct LCAppSettingsView: View {
                     
                 }
             }
+            .listRowBackground(LCGlassRowBackground())
             
             Section {
                 Toggle(isOn: $model.uiFixFilePickerNew) {
@@ -332,17 +336,21 @@ struct LCAppSettingsView: View {
             } footer: {
                 Text("lc.appSettings.useLCBundleIdDesc".loc)
             }
+            .listRowBackground(LCGlassRowBackground())
             
             if SharedModel.isPhone {
                 Section {
-                    Picker(selection: $model.uiOrientationLock) {
-                        Text("lc.common.disabled".loc).tag(LCOrientationLock.Disabled)
-                        Text("lc.apppSettings.orientationLock.landscape".loc).tag(LCOrientationLock.Landscape)
-                        Text("lc.apppSettings.orientationLock.portrait".loc).tag(LCOrientationLock.Portrait)
-                    } label: {
-                        Text("lc.apppSettings.orientationLock".loc)
-                    }
+                    LCGlassPickerLink(
+                        title: "lc.apppSettings.orientationLock".loc,
+                        selection: $model.uiOrientationLock,
+                        options: [
+                            .init(value: .Disabled, title: "lc.common.disabled".loc),
+                            .init(value: .Landscape, title: "lc.apppSettings.orientationLock.landscape".loc),
+                            .init(value: .Portrait, title: "lc.apppSettings.orientationLock.portrait".loc),
+                        ]
+                    )
                 }
+                .listRowBackground(LCGlassRowBackground())
             }
             
             Section {
@@ -363,6 +371,7 @@ struct LCAppSettingsView: View {
             } footer: {
                 Text("lc.appSettings.hideLiveContainerDesc".loc)
             }
+            .listRowBackground(LCGlassRowBackground())
             
             if #available(iOS 16.0, *) {
                 Section {
@@ -372,6 +381,7 @@ struct LCAppSettingsView: View {
                 } footer: {
                     Text("lc.appSettings.classicModeDesc".loc)
                 }
+                .listRowBackground(LCGlassRowBackground())
             }
             
             Section {
@@ -381,6 +391,7 @@ struct LCAppSettingsView: View {
             } footer: {
                 Text("lc.appSettings.fspoofSDKVersionDesc".loc)
             }
+            .listRowBackground(LCGlassRowBackground())
 
             
             Section {
@@ -390,6 +401,7 @@ struct LCAppSettingsView: View {
             } footer: {
                 Text("lc.appSettings.fixFilePickerDesc".loc)
             }
+            .listRowBackground(LCGlassRowBackground())
             
             Section {
                 Button("lc.appSettings.forceSign".loc) {
@@ -399,6 +411,7 @@ struct LCAppSettingsView: View {
             } footer: {
                 Text("lc.appSettings.forceSignDesc".loc)
             }
+            .listRowBackground(LCGlassRowBackground())
             
             Section {
                 HStack {
@@ -417,8 +430,10 @@ struct LCAppSettingsView: View {
                 Text("lc.common.statistics")
                 .settingsSectionHeader()
             }
+            .listRowBackground(LCGlassRowBackground())
 
         }
+        .lcGlassForm()
         .navigationTitle(appInfo.displayName())
         .navigationBarTitleDisplayMode(.inline)
         .alert("lc.common.error".loc, isPresented: $errorShow) {

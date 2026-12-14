@@ -37060,19 +37060,19 @@
       }
     },
     "zc.settings.apps.homeButtonOffEverywhere" : {
-      "comment" : "An app's settings: footer under the Home Button switch while Home Button in Apps is off in Settings > Appearance, as it is at first.",
+      "comment" : "An app's settings: footer under the Home Button switch while Floating Home Button is off in Settings > Appearance, as it is at first.",
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Turn on Home Button in Apps in Settings > Appearance to show it over apps."
+            "value" : "Turn on Floating Home Button in Settings > Appearance to show it over apps."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "请在“设置 > 外观”中打开“App 内主屏幕按钮”，以在 App 上方显示它。"
+            "value" : "请在“设置 > 外观”中打开“屏幕悬浮按钮”，以在 App 上方显示它。"
           }
         }
       }
@@ -37528,55 +37528,55 @@
       }
     },
     "zc.settings.appearance.homeButtonInApps" : {
-      "comment" : "Settings > Appearance: switch that shows the Home button over the apps zContainer opens.",
+      "comment" : "Settings > Appearance: switch that shows the floating Home button on the Home Screen, over Settings and Sources, and over the apps zContainer opens.",
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Home Button in Apps"
+            "value" : "Floating Home Button"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "App 内主屏幕按钮"
+            "value" : "屏幕悬浮按钮"
           }
         }
       }
     },
     "zc.settings.appearance.homeButtonInAppsFooter" : {
-      "comment" : "Settings > Appearance: footer under the Home Button in Apps switch.",
+      "comment" : "Settings > Appearance: footer under the Floating Home Button switch.",
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Shows a Home button inside your apps."
+            "value" : "Shows a floating Home button on the Home Screen, in Settings and Sources, and inside your apps."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在你的 App 内显示一个主屏幕按钮。"
+            "value" : "在主屏幕、设置、软件源和你的 App 内显示一个悬浮主屏幕按钮。"
           }
         }
       }
     },
     "zc.settings.appearance.homeButtonOpacity" : {
-      "comment" : "Settings > Appearance: slider for how solid the floating Home button is over multitask apps, as the quick bar's opacity sets the bar's.",
+      "comment" : "Settings > Appearance: slider for how solid the floating Home button is, as the quick bar's opacity sets the bar's.",
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Home Button Opacity"
+            "value" : "Floating Button Opacity"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "主屏幕按钮透明度"
+            "value" : "悬浮按钮透明度"
           }
         }
       }

@@ -14,9 +14,6 @@ struct SettingsPageView: View {
     @EnvironmentObject private var sharedModel: SharedModel
 
     var body: some View {
-        // The desktop's wallpaper behind every page, as
-        // behind the list: the navigation container paints
-        // over the presented screen's own background.
         Group {
             switch page {
             case .zeus, .attention:
@@ -50,6 +47,5 @@ struct SettingsPageView: View {
                 }
             }
         }
-        .background { PresentedWallpaperBackground() }
     }
 }

@@ -130,11 +130,13 @@ struct PSMultiValue: View {
     }
     
     var body: some View {
-        Picker(delegate.localize(title), selection: $realValue) {
-            ForEach(values.indices, id:\.self) { i in
-                Text(delegate.localize(titles[i])).tag(values[i])
+        LCGlassPickerLink(
+            title: delegate.localize(title),
+            selection: $realValue,
+            options: zip(values, titles).map {
+                LCGlassPickerView<AnyHashable>.Option(value: $0, title: delegate.localize($1))
             }
-        }
+        )
         .onChange(of: realValue) { newValue in
             delegate.set(key: key, val: realValue)
         }
@@ -235,6 +237,7 @@ struct PSGroup: View {
         } footer: {
             Text(delegate.localize(footerText))
         }
+        .listRowBackground(LCGlassRowBackground())
     }
     
 }
@@ -327,7 +330,9 @@ struct AppPreferencePageView : View {
                 ForEach(children.indices, id: \.self) { i in
                     children[i]
                 }
+                .listRowBackground(LCGlassRowBackground())
             }
+            .lcGlassForm()
 
     }
 }

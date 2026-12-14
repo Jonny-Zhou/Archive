@@ -28,14 +28,15 @@ struct HomeFolderTile: View {
     /// While the folder changes size, where it is coming from:
     /// its old span and the size the tile had when the change
     /// began, the size it is heading to, and the resize's own
-    /// progress between them (2.0.0.40: the progress is the
-    /// cell's animatable value, handed in explicitly — deriving
-    /// it from the tile's changing size let the icons' blend
-    /// drift out of step with the glass whenever width and
-    /// height moved at different rates). The icons' places are
-    /// interpolated between the old layout and the new by that
-    /// progress, so no icon ever jumps between a slot and the
-    /// overflow grid mid-animation.
+    /// progress between them (2.0.0.40: the progress is handed
+    /// in explicitly — deriving it from the tile's changing
+    /// size let the icons' blend drift out of step with the
+    /// glass whenever width and height moved at different
+    /// rates; 2.0.0.42: the cell samples it from its resize
+    /// clock). The icons' places are interpolated between the
+    /// old layout and the new by that progress, so no icon
+    /// ever jumps between a slot and the overflow grid
+    /// mid-animation.
     var resize: (fromSpan: (columns: Int, rows: Int), fromSize: CGSize, toSize: CGSize, progress: CGFloat)? = nil
 
     var body: some View {
@@ -87,7 +88,7 @@ struct HomeFolderTile: View {
         }
         let from = settled(resize.fromSpan, resize.fromSize)
         let to = settled(span, resize.toSize)
-        return from + (to - from) * resize.progress
+        return from + (to - from) * min(max(resize.progress, 0), 1)
     }
 
     /// One layout of the tile's icons: the side a slot's icon is

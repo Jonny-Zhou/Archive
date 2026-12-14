@@ -35,6 +35,58 @@ struct HomeWidgetBackground: View {
     }
 }
 
+/// A glass widget's background: frosted glass the wallpaper shows through,
+/// as zContainer's folders and settings rows wear — real Liquid Glass on
+/// iOS 26 and later, a regular material before that — under a frost scrim
+/// (black in Dark, white in Light) that gives the widget's type a floor to
+/// stand on over a bright wallpaper, and a soft highlight along the top.
+/// It fills its frame square; the widget's own clipping rounds it, and the
+/// rim (HomeWidgetRim) draws its edge light. On iOS 26 it's UIKit's glass,
+/// as the folders' is, so it tilts as one with the widget as it jiggles.
+struct HomeWidgetGlassBackground: View {
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        ZStack {
+            if #available(iOS 26.0, *), SharedModel.isLiquidGlassEnabled {
+                HomeWidgetGlassEffectView(isDark: colorScheme == .dark)
+            } else {
+                Rectangle()
+                    .fill(.regularMaterial)
+            }
+            Rectangle()
+                .fill(colorScheme == .dark ? Color.black.opacity(0.10) : Color.white.opacity(0.16))
+            LinearGradient(
+                stops: [
+                    .init(color: .white.opacity(colorScheme == .dark ? 0.10 : 0.22), location: 0),
+                    .init(color: .white.opacity(0), location: 0.45),
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Regular Liquid Glass filling its frame, in the widget's appearance.
+@available(iOS 26.0, *)
+private struct HomeWidgetGlassEffectView: UIViewRepresentable {
+    /// Whether the widget is in Dark Mode, which the glass follows.
+    let isDark: Bool
+
+    func makeUIView(context: Context) -> UIVisualEffectView {
+        let view = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
+        view.isUserInteractionEnabled = false
+        return view
+    }
+
+    func updateUIView(_ view: UIVisualEffectView, context: Context) {
+        view.overrideUserInterfaceStyle = isDark ? .dark : .light
+    }
+}
+
 /// The light along a widget's left and right edges, as iOS 26.5 draws one
 /// on every widget: a hairline of white at the very edge, and a fainter one
 /// inside it, fading out where the edges round into the corners, and none

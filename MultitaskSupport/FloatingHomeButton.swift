@@ -2,19 +2,23 @@
 //  FloatingHomeButton.swift
 //  LiveContainer
 //
-//  The floating Home button over multitask apps, for the
-//  「App 内主屏幕按钮」 appearance setting. TweakLoader draws
-//  its own button inside single-task guests; a multitask guest
-//  lives in the LiveProcess extension, whose windows can't
-//  cover zContainer's, so the button for multitask lives here
-//  in the host layer instead: a small round glass button in
-//  its own hosting view above the windows, doing what the
-//  dock's Home button does — a tap goes home, a double tap
-//  opens the card switcher, a long press closes every app.
-//  It drags to either side of the screen and stays where it
-//  was left. Its opacity is set in Settings > Appearance,
-//  and five untouched seconds hide it until the next touch
-//  anywhere on the screen (2.0.0.40).
+//  The floating Home button, for the 「屏幕悬浮按钮」 appearance
+//  setting. TweakLoader draws its own button inside
+//  single-task guests; a multitask guest lives in the
+//  LiveProcess extension, whose windows can't cover
+//  zContainer's, so the button for multitask lives here in the
+//  host layer instead: a small round glass button in its own
+//  hosting view on the window, above the windows, the built-in
+//  screens and the Home Screen alike, doing what pressing Home
+//  does wherever it stands — a tap goes home (the windows into
+//  the dock over a guest, the built-in closed over Settings or
+//  Sources, folder/search/edit closed and then the first page
+//  on the Home Screen), a double tap opens the card switcher,
+//  a long press closes every app. It drags to either side of
+//  the screen and stays where it was left. Its opacity is set
+//  in Settings > Appearance, and five untouched seconds hide
+//  it until the next touch anywhere on the screen (2.0.0.40;
+//  the Home Screen and the built-ins gained it in 2.0.0.42).
 //
 
 import SwiftUI
@@ -61,7 +65,7 @@ struct FloatingHomeButtonView: View {
             // The set opacity while the screen is in use;
             // gone after five untouched seconds, back on
             // the next touch anywhere (the dock manager
-            // watches the window's touches and owns the
+            // watches the app's touches and owns the
             // count).
             .opacity(dockManager.floatingHomeButtonAutoHidden ? 0 : homeButtonOpacity)
             .animation(.easeInOut(duration: 0.3), value: dockManager.floatingHomeButtonAutoHidden)
@@ -82,10 +86,10 @@ struct FloatingHomeButtonView: View {
             .accessibilityHint("zc.home.homeButtonHint".loc)
             .accessibilityAddTraits(AccessibilityTraits.isButton)
             .accessibilityAction {
-                dockManager.goHome()
+                dockManager.floatingButtonGoHome()
             }
             .accessibilityAction(named: Text(verbatim: "zc.multitask.appSwitcher".loc)) {
-                dockManager.openTaskSwitcher()
+                dockManager.floatingButtonOpenSwitcher()
             }
             .accessibilityAction(named: Text(verbatim: "zc.multitask.closeAllApps".loc)) {
                 dockManager.closeAllApps()
@@ -139,21 +143,24 @@ struct FloatingHomeButtonView: View {
         // The second tap of a pair opens the switcher; the
         // first waits a moment to see whether it is one of a
         // pair, and goes home when no second tap comes. With
-        // the switcher up, a tap goes home.
+        // the switcher up, a tap goes home. Going home is
+        // whatever Home means where the button stands — over a
+        // guest, over a built-in screen, or on the Home Screen
+        // (the dock manager knows).
         if dockManager.isTaskSwitcherOpen {
             pendingTapWorkItem?.cancel()
             pendingTapWorkItem = nil
-            dockManager.goHome()
+            dockManager.floatingButtonGoHome()
         } else if pendingTapWorkItem != nil {
             pendingTapWorkItem?.cancel()
             pendingTapWorkItem = nil
-            if !dockManager.openTaskSwitcher() {
-                dockManager.goHome()
+            if !dockManager.floatingButtonOpenSwitcher() {
+                dockManager.floatingButtonGoHome()
             }
         } else {
             let workItem = DispatchWorkItem { [self] in
                 pendingTapWorkItem = nil
-                dockManager.goHome()
+                dockManager.floatingButtonGoHome()
             }
             pendingTapWorkItem = workItem
             DispatchQueue.main.asyncAfter(deadline: .now() + doubleTapWindow, execute: workItem)
@@ -175,26 +182,44 @@ struct FloatingHomeButtonView: View {
     }
 }
 
-/// Watches touches anywhere on the window without taking
-/// them: it reports each touch's beginning and fails at
-/// once, so no gesture or control under it ever feels it.
-/// The dock manager puts it on the key window while the
-/// floating Home button shows, so a touch anywhere counts
-/// as the screen being in use.
-final class FloatingHomeButtonTouchObserver: UIGestureRecognizer {
-    private let onTouch: () -> Void
+/// Watches touches beginning anywhere in the app without
+/// taking them, so the floating Home button knows the screen
+/// is in use and comes back from its five-second hide on any
+/// touch at all. The watch sits on UIWindow.sendEvent, which
+/// every touch passes through on its way into the app — a
+/// gesture recognizer on the window, as this was before,
+/// never saw touches on a multitask guest's content: those
+/// are delivered to the guest's scene and don't reach
+/// recognizers in this process, so only touches on this
+/// process's own views brought the button back. The dock
+/// manager installs the watch the first time the button shows
+/// and decides, per touch, whether it counts.
+enum FloatingHomeButtonTouchMonitor {
+    private static var installed = false
 
-    init(onTouch: @escaping () -> Void) {
-        self.onTouch = onTouch
-        super.init(target: nil, action: nil)
-        cancelsTouchesInView = false
-        delaysTouchesBegan = false
-        delaysTouchesEnded = false
+    static func install() {
+        guard !installed else {
+            return
+        }
+        installed = true
+        guard let original = class_getInstanceMethod(UIWindow.self, #selector(UIWindow.sendEvent(_:))),
+              let watch = class_getInstanceMethod(UIWindow.self, #selector(UIWindow.zc_sendEventWatchingForFloatingButton(_:))) else {
+            return
+        }
+        method_exchangeImplementations(original, watch)
     }
+}
 
-    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
-        super.touchesBegan(touches, with: event)
-        onTouch()
-        state = .failed
+extension UIWindow {
+    /// sendEvent with the floating button's watch on it: a touch
+    /// beginning anywhere is reported, then the event goes on
+    /// its way untouched.
+    @objc func zc_sendEventWatchingForFloatingButton(_ event: UIEvent) {
+        if event.type == .touches,
+           let touches = event.allTouches,
+           touches.contains(where: { $0.phase == .began }) {
+            MultitaskDockManager.noteFloatingButtonScreenTouch()
+        }
+        zc_sendEventWatchingForFloatingButton(event)
     }
 }

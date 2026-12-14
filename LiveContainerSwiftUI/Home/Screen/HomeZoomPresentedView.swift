@@ -6,55 +6,76 @@
 import SwiftUI
 import UIKit
 
-/// A screen over the Home Screen, opening the way
-/// MimicStore's apps open (Jonny 2026-12-15, who found
-/// that transition the natural one): the screen settles
-/// in from a slight scale and a fade on a soft spring,
-/// anchored at its icon so it still emanates from there,
-/// and dragging it down pulls it back toward the icon,
-/// letting go past a point to close it. The Home Screen
-/// itself never shrinks — it only dims — so no frame of
-/// window background ever shows around it, which the
-/// system's zoom transition left white in Light Mode and
-/// black in Dark. The cover presenting this view doesn't
-/// animate; the motion here is the whole transition.
-/// (Before 2.0.0.40 the screen grew from the icon's exact
-/// frame while its artwork crossfaded into it; the gentler
-/// scale-and-fade replaces that for the built-in apps,
-/// Settings and Sources, and app settings with them.)
+/// A screen over the Home Screen, zooming out of its icon and back
+/// into it the way iOS opens an app: the screen grows from the icon's
+/// frame to fill the screen while its icon's artwork crossfades into
+/// it, the Home Screen receding a little behind it (HomeScreenView
+/// scales it by the same progress), and a swipe in from the left edge
+/// pulls it back toward the icon, letting go past a point to close
+/// it. The cover presenting this view doesn't animate and its
+/// background is clear, so the Home Screen shows around the growing
+/// screen the whole way — no frame of window background, white in
+/// Light Mode and black in Dark, ever shows, which the system's zoom
+/// transition left. With Reduce Motion the screen simply fades in
+/// place instead. (2.0.0.40 replaced the icon growth with a slight
+/// scale-and-fade; Jonny asked for the icon zoom back in 2.0.0.42,
+/// and for the close swipe to move to the left edge, where it can't
+/// be mistaken for scrolling a long page.)
 struct HomeZoomPresentedView: View {
     /// Which screen to show.
     let screen: HomePresentedScreen
 
     @Environment(HomeScreenModel.self) private var model
+    @Environment(\.prefersDarkAppIcons) private var darkModeIcon
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// How far the zoom has come, from 0 at the icon to 1 full screen.
     @State private var progress: CGFloat = 0
-    /// The progress when a drag down began, or nil while no drag runs.
+    /// The progress when an edge swipe began, or nil while none runs.
     @State private var dragStartProgress: CGFloat?
 
     var body: some View {
         GeometryReader { geo in
             let size = geo.size
             let frame = sourceFrame(in: size)
-            let scale = zoomScale
+            let scale = zoomScale(frame: frame, size: size)
+            let offset = zoomOffset(frame: frame, size: size)
             let radius = zoomRadius(frame: frame, scale: scale)
 
-            HomePresentedScreenView(screen: screen)
-                .opacity(contentOpacity)
-                .clipShape(RoundedRectangle(cornerRadius: radius / max(scale, 0.01), style: .continuous))
-                .scaleEffect(scale, anchor: zoomAnchor(frame: frame, size: size))
-                .frame(width: size.width, height: size.height)
+            ZStack {
+                HomePresentedScreenView(screen: screen)
+                    .opacity(contentOpacity)
+                    .clipShape(RoundedRectangle(cornerRadius: radius / max(scale, 0.01), style: .continuous))
+                    .scaleEffect(scale, anchor: .center)
+                    .offset(offset)
+
+                artwork(side: size.width * scale, radius: radius)
+                    .position(x: size.width / 2 + offset.width, y: size.height / 2 + offset.height)
+                    .opacity(artworkOpacity)
+                    .allowsHitTesting(false)
+            }
+            .frame(width: size.width, height: size.height)
         }
         .ignoresSafeArea()
         .background {
-            HomeZoomDismissPan(
-                onChanged: { translationY in dragChanged(translationY) },
-                onEnded: { translationY, velocityY in dragEnded(translationY, velocityY) }
+            HomeZoomEdgeDismissPan(
+                onChanged: { translationX in dragChanged(translationX) },
+                onEnded: { translationX, velocityX, cancelled in
+                    dragEnded(translationX, velocityX, cancelled: cancelled)
+                }
             )
         }
         .onAppear {
             animateIn()
+            // The floating Home button floats over built-in screens
+            // too while its setting is on: wire its actions to this
+            // model and mark a built-in as presented, now that the
+            // cover is in the window and the button can come above it.
+            let homeModel = model
+            MultitaskDockManager.shared.wireFloatingHomeButton(
+                home: { [weak homeModel] in homeModel?.goHome() },
+                switcher: { [weak homeModel] in homeModel?.openTaskSwitcher() ?? false }
+            )
+            MultitaskDockManager.shared.setBuiltInScreenPresented(true)
         }
         .onChange(of: model.isDismissingPresentedScreen) { _, dismissing in
             if dismissing {
@@ -77,34 +98,72 @@ struct HomeZoomPresentedView: View {
         return frame
     }
 
-    /// The scale the screen settles in from, MimicStore's:
-    /// a slight shrink, not the icon's size.
-    private static let restingScale: CGFloat = 0.92
-
-    /// The screen's scale at the transition's progress:
-    /// MimicStore's resting scale at the start, full size
-    /// at the end.
-    private var zoomScale: CGFloat {
-        Self.restingScale + (1 - Self.restingScale) * progress
+    /// The screen's scale at the zoom's progress: the icon's width
+    /// over the screen's at the start, full size at the end. With
+    /// Reduce Motion it stays full size and only the fade plays.
+    private func zoomScale(frame: CGRect, size: CGSize) -> CGFloat {
+        guard !reduceMotion else {
+            return 1
+        }
+        let start = frame.width / max(size.width, 1)
+        return start + (1 - start) * progress
     }
 
-    /// Where the scale is anchored: the icon's center, so
-    /// the screen emanates from its icon as it settles.
-    private func zoomAnchor(frame: CGRect, size: CGSize) -> UnitPoint {
-        UnitPoint(x: frame.midX / max(size.width, 1), y: frame.midY / max(size.height, 1))
+    /// The screen's offset from the middle at the zoom's progress: at
+    /// the icon's center at the start, centered at the end.
+    private func zoomOffset(frame: CGRect, size: CGSize) -> CGSize {
+        guard !reduceMotion else {
+            return .zero
+        }
+        return CGSize(width: (frame.midX - size.width / 2) * (1 - progress),
+                      height: (frame.midY - size.height / 2) * (1 - progress))
     }
 
     /// The screen's corner radius on screen: the icon's at the start,
     /// square once it fills the screen.
     private func zoomRadius(frame: CGRect, scale: CGFloat) -> CGFloat {
+        guard !reduceMotion else {
+            return 0
+        }
         let iconRadius = model.metrics?.iconCornerRadius ?? frame.width * HomeDesign.iconCornerFraction
         return iconRadius * (1 - progress)
     }
 
-    /// The screen fades in as it settles, MimicStore's
-    /// combined scale-and-fade.
+    /// The screen's own content fades in as it grows, over its icon:
+    /// fully there a third of the way in, while the artwork over it
+    /// is still mostly solid, so the growing shape never goes
+    /// see-through. With Reduce Motion the fade is the whole
+    /// transition, spread over all of it.
     private var contentOpacity: Double {
-        Double(min(max(progress, 0), 1))
+        if reduceMotion {
+            return Double(min(max(progress, 0), 1))
+        }
+        return Double(min(max(progress / 0.35, 0), 1))
+    }
+
+    /// The icon's artwork fades out as the screen grows out of it,
+    /// starting once the content under it is nearly solid and gone
+    /// by halfway, so the two together always cover the shape.
+    private var artworkOpacity: Double {
+        guard !reduceMotion else {
+            return 0
+        }
+        return Double(1 - min(max((progress - 0.25) / 0.25, 0), 1))
+    }
+
+    /// The icon's artwork, growing with the screen until it fades.
+    @ViewBuilder
+    private func artwork(side: CGFloat, radius: CGFloat) -> some View {
+        switch screen {
+        case .settings:
+            HomeSettingsArtwork(size: side, cornerRadius: radius)
+        case .sources:
+            HomeSourcesArtwork(size: side, cornerRadius: radius)
+        case .appSettings(let app):
+            HomeAppIconImage(app: app, isDark: darkModeIcon)
+                .frame(width: side, height: side)
+                .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+        }
     }
 
     // MARK: - Playing the zoom
@@ -116,7 +175,7 @@ struct HomeZoomPresentedView: View {
                 model.presentedZoomProgress = 1
             }
         } else {
-            withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
+            withAnimation(.spring(response: 0.42, dampingFraction: 0.92)) {
                 progress = 1
                 model.presentedZoomProgress = 1
             }
@@ -133,7 +192,7 @@ struct HomeZoomPresentedView: View {
                 finish()
             }
         } else {
-            withAnimation(.spring(response: 0.38, dampingFraction: 0.86), completionCriteria: .logicallyComplete) {
+            withAnimation(.spring(response: 0.42, dampingFraction: 0.92), completionCriteria: .logicallyComplete) {
                 progress = 0
                 model.presentedZoomProgress = 0
             } completion: {
@@ -142,25 +201,27 @@ struct HomeZoomPresentedView: View {
         }
     }
 
-    // MARK: - Dragging it closed
+    // MARK: - Swiping it closed from the left edge
 
-    private func dragChanged(_ translationY: CGFloat) {
+    private func dragChanged(_ translationX: CGFloat) {
         let start = dragStartProgress ?? progress
         dragStartProgress = start
-        let height = model.metrics?.size.height ?? 800
-        let dragged = min(max(start - translationY / (height * 0.85), 0), 1)
+        let width = model.metrics?.size.width ?? 400
+        // Dragging right shrinks the screen back toward its icon;
+        // dragging left of where the swipe began does nothing.
+        let dragged = min(max(start - translationX / (width * 0.7), 0), start)
         withTransaction(.noAnimation) {
             progress = dragged
             model.presentedZoomProgress = dragged
         }
     }
 
-    private func dragEnded(_ translationY: CGFloat, _ velocityY: CGFloat) {
+    private func dragEnded(_ translationX: CGFloat, _ velocityX: CGFloat, cancelled: Bool) {
         dragStartProgress = nil
-        if translationY > 110 || velocityY > 700 {
+        if !cancelled, progress < 0.55 || velocityX > 700 {
             model.dismissPresentedScreen()
         } else {
-            withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
+            withAnimation(.spring(response: 0.42, dampingFraction: 0.92)) {
                 progress = 1
                 model.presentedZoomProgress = 1
             }
@@ -168,14 +229,18 @@ struct HomeZoomPresentedView: View {
     }
 }
 
-/// The drag down that closes a zoomed screen, as a pan over the whole
-/// screen: it begins only on a downward drag that no scroll view
-/// under the finger wants (one scrolled down keeps its scroll), and
-/// while it runs the screen's scroll views rest, so the drag moves
-/// the screen and not its content.
-private struct HomeZoomDismissPan: UIViewRepresentable {
+/// The swipe in from the left edge that closes a zoomed screen, as a
+/// pan over the whole screen: it begins only on a rightward,
+/// sideways-dominant drag that starts within a finger's width of
+/// the left edge, and only while no page is pushed over the
+/// screen's root — deeper in, the same swipe is the navigation
+/// back gesture and keeps its job. While it runs the screen's
+/// scroll views rest, so the swipe moves the screen and not its
+/// content, and a long page's vertical scrolling can never be
+/// mistaken for it.
+private struct HomeZoomEdgeDismissPan: UIViewRepresentable {
     var onChanged: (CGFloat) -> Void
-    var onEnded: (CGFloat, CGFloat) -> Void
+    var onEnded: (CGFloat, CGFloat, Bool) -> Void
 
     func makeUIView(context: Context) -> UIView {
         let view = UIView()
@@ -197,9 +262,13 @@ private struct HomeZoomDismissPan: UIViewRepresentable {
 
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         var onChanged: (CGFloat) -> Void = { _ in }
-        var onEnded: (CGFloat, CGFloat) -> Void = { _, _ in }
+        var onEnded: (CGFloat, CGFloat, Bool) -> Void = { _, _, _ in }
         private var pan: UIPanGestureRecognizer?
         private var restedScrollPans: [UIPanGestureRecognizer] = []
+
+        /// How close to the left edge a swipe must start, in points,
+        /// to count as an edge swipe.
+        private static let edgeWidth: CGFloat = 24
 
         /// Puts the pan on the presented screen's root view, where
         /// touches anywhere on the screen reach it.
@@ -226,12 +295,12 @@ private struct HomeZoomDismissPan: UIViewRepresentable {
             case .began:
                 restScrollViews(in: view)
             case .changed:
-                onChanged(pan.translation(in: view).y)
+                onChanged(pan.translation(in: view).x)
             case .ended:
-                onEnded(pan.translation(in: view).y, pan.velocity(in: view).y)
+                onEnded(pan.translation(in: view).x, pan.velocity(in: view).x, false)
                 wakeScrollViews()
             case .cancelled, .failed:
-                onEnded(0, 0)
+                onEnded(0, 0, true)
                 wakeScrollViews()
             default:
                 break
@@ -243,14 +312,21 @@ private struct HomeZoomDismissPan: UIViewRepresentable {
                 return false
             }
             let velocity = pan.velocity(in: view)
-            guard velocity.y > 0, abs(velocity.y) > abs(velocity.x) * 1.2 else {
+            guard velocity.x > 0, abs(velocity.x) > abs(velocity.y) * 1.2 else {
                 return false
             }
-            let point = pan.location(in: view)
-            if let scrollView = scrollView(at: point, in: view), scrollView.contentOffset.y > 0.5 {
+            // Where the finger landed, not where it has reached by
+            // the time the pan is asked: the edge is judged at the
+            // touch's start.
+            let translation = pan.translation(in: view)
+            let location = pan.location(in: view)
+            let start = CGPoint(x: location.x - translation.x, y: location.y - translation.y)
+            guard start.x <= Self.edgeWidth else {
                 return false
             }
-            return true
+            // A page pushed over the root keeps the edge swipe for
+            // going back; only at the root does it close the screen.
+            return !hasPushedPage(at: start, in: view)
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
@@ -258,20 +334,24 @@ private struct HomeZoomDismissPan: UIViewRepresentable {
             true
         }
 
-        /// The scroll view a touch at `point` lands in, if any.
-        private func scrollView(at point: CGPoint, in view: UIView) -> UIScrollView? {
-            var hit = view.hitTest(point, with: nil)
-            while let current = hit {
-                if let scrollView = current as? UIScrollView {
-                    return scrollView
+        /// Whether a navigation page is pushed over its root under
+        /// the touch: the responder chain from the touched view
+        /// passes through its view controllers, navigation ones
+        /// included.
+        private func hasPushedPage(at point: CGPoint, in view: UIView) -> Bool {
+            var responder: UIResponder? = view.hitTest(point, with: nil)
+            while let current = responder {
+                if let navigation = current as? UINavigationController,
+                   navigation.viewControllers.count > 1 {
+                    return true
                 }
-                hit = current.superview
+                responder = current.next
             }
-            return nil
+            return false
         }
 
-        /// Rests every scroll view's pan while the drag runs, so the
-        /// screen moves and its content doesn't bounce with it.
+        /// Rests every scroll view's pan while the swipe runs, so the
+        /// screen moves and its content doesn't slide with it.
         private func restScrollViews(in view: UIView) {
             restedScrollPans = []
             collectScrollViews(in: view) { scrollView in

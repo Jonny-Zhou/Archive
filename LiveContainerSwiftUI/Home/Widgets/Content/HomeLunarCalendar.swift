@@ -142,6 +142,24 @@ enum HomeLunarCalendar {
         return nil
     }
 
+    /// The solar terms coming from a date on, today's first when one
+    /// falls today: the next `count` of them, in order.
+    static func upcomingTerms(from date: Date, count: Int) -> [SolarTerm] {
+        let calendar = Calendar(identifier: .gregorian)
+        let today = calendar.startOfDay(for: date)
+        let year = calendar.component(.year, from: date)
+        var terms: [SolarTerm] = []
+        for termYear in [year, year + 1] {
+            terms += solarTerms(in: termYear)
+        }
+        return Array(
+            terms
+                .filter { calendar.startOfDay(for: $0.date) >= today }
+                .sorted { $0.date < $1.date }
+                .prefix(count)
+        )
+    }
+
     /// The 24 solar terms of a Gregorian year, found by walking the sun's
     /// longitude day by day and noting each 15-degree crossing.
     private static func solarTerms(in year: Int) -> [SolarTerm] {

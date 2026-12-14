@@ -6,23 +6,25 @@
 import SwiftUI
 
 /// Settings > Appearance: zContainer's app theme, Light, Dark or Automatic as
-/// iOS is, which apps' icons follow too; whether the Home button floats over
-/// the apps you open, which it doesn't until it's turned on here, while
-/// zContainer's own screens always show it; on iPad, whether the dock shows
-/// the apps opened most recently after its icons, as iPadOS's Show Suggested
-/// and Recent Apps in Dock does, on until it's turned off; and zContainer's
-/// own icon on the iPhone's Home Screen, which a second zContainer doesn't
-/// offer, so it keeps the icon that tells it apart.
+/// iOS is, which apps' icons follow too; whether the floating Home button
+/// stands on the screen — on the Home Screen, over Settings and Sources,
+/// and over the apps you open — which it doesn't until it's turned on here;
+/// on iPad, whether the dock shows the apps opened most recently after its
+/// icons, as iPadOS's Show Suggested and Recent Apps in Dock does, on until
+/// it's turned off; and zContainer's own icon on the iPhone's Home Screen,
+/// which a second zContainer doesn't offer, so it keeps the icon that tells
+/// it apart.
 struct AppearanceSettingsView: View {
+    @Environment(HomeScreenModel.self) private var model
     @AppStorage(AppAppearance.storageKey, store: LCUtils.appGroupUserDefault) private var appearance = AppAppearance.automatic
 
-    /// Whether apps show the Home button, which TweakLoader reads as
-    /// "LCShowHomeButtonInApps" before it draws the button over an app. Off
-    /// until it's turned on.
+    /// Whether the floating Home button shows, which TweakLoader also reads
+    /// as "LCShowHomeButtonInApps" before it draws the button over a
+    /// single-task app. Off until it's turned on.
     @AppStorage("LCShowHomeButtonInApps") private var showsHomeButtonInApps = false
 
-    /// How solid the floating Home button is over multitask
-    /// apps, as the quick bar's opacity sets the bar's.
+    /// How solid the floating Home button is, as the quick bar's
+    /// opacity sets the bar's.
     @AppStorage("ZCHomeButtonOpacity", store: LCUtils.appGroupUserDefault) private var homeButtonOpacity: Double = 1.0
 
     /// Whether the iPad's dock shows recent apps, which the Home Screen
@@ -83,5 +85,22 @@ struct AppearanceSettingsView: View {
         .lcGlassForm()
         .navigationTitle("zc.settings.appearance".loc)
         .navigationBarTitleDisplayMode(.inline)
+        .onChange(of: showsHomeButtonInApps) { _, shows in
+            // Turning the button on here shows it over Settings
+            // itself at once; turning it off takes it away. The
+            // zoom view wires the same actions when it appears,
+            // but on iPhone on iOS 17 Settings is a sheet and no
+            // zoom view runs, so the wiring happens here too.
+            if shows {
+                let homeModel = model
+                MultitaskDockManager.shared.wireFloatingHomeButton(
+                    home: { [weak homeModel] in homeModel?.goHome() },
+                    switcher: { [weak homeModel] in homeModel?.openTaskSwitcher() ?? false }
+                )
+                MultitaskDockManager.shared.setBuiltInScreenPresented(true)
+            } else {
+                MultitaskDockManager.shared.refreshFloatingHomeButton()
+            }
+        }
     }
 }
