@@ -34879,6 +34879,29 @@
         }
       }
     },
+    "lc.sources.toast.copiedSourceURL" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Source URL copied"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已复制源地址"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已複製源地址"
+          }
+        }
+      }
+    },
     "lc.sources.toast.ignored %@" : {
       "extractionState" : "manual",
       "localizations" : {

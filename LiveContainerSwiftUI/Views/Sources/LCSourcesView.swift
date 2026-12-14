@@ -603,7 +603,15 @@ struct LCSourcesView: View {
                     selectedSourceChip = nil
                 }
                 ForEach(viewModel.enabledSources, id: \.id) { item in
-                    sourceChip(title: item.source?.name ?? item.displayName, count: item.source?.apps.count ?? 0, iconURL: item.primaryIconURL, systemImage: nil, isSelected: selectedSourceChip == item.id) {
+                    sourceChip(title: chipTitle(for: item), count: item.source?.apps.count ?? 0, iconURL: item.primaryIconURL, systemImage: nil, isSelected: selectedSourceChip == item.id, longPressAction: {
+                        copySourceURL(item)
+                    }) {
+                        // A long press that just copied the
+                        // URL also lands a button tap on
+                        // release; swallow that one so
+                        // copying never re-filters the page
+                        // (Jonny 2026-12-14).
+                        guard !chipTapSuppressed() else { return }
                         selectedSourceChip = item.id
                     }
                 }
@@ -613,7 +621,44 @@ struct LCSourcesView: View {
         .padding(.horizontal)
     }
 
-    private func sourceChip(title: String, count: Int, iconURL: URL?, systemImage: String?, isSelected: Bool, action: @escaping () -> Void) -> some View {
+    /// When the last chip long press copied a URL.
+    /// The button under the finger still receives its
+    /// tap on release; the tap handler checks this and
+    /// ignores taps landing right after a copy.
+    @State private var lastChipCopyAt: Date?
+
+    private func chipTapSuppressed() -> Bool {
+        guard let lastChipCopyAt else { return false }
+        return Date().timeIntervalSince(lastChipCopyAt) < 0.6
+    }
+
+    /// Long-pressing a source chip copies the source's
+    /// subscription URL (Jonny 2026-12-14), confirmed
+    /// by the reminder bar like the neighbouring copy
+    /// actions.
+    private func copySourceURL(_ item: AltStoreSourcesViewModel.SourceItem) {
+        UIPasteboard.general.string = item.url.absoluteString
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        lastChipCopyAt = Date()
+        showToast(.success, "lc.sources.toast.copiedSourceURL".loc)
+    }
+
+    /// A source chip's title. 91Sign's source name
+    /// carries a slogan after a dash
+    /// (「91Sign官方源-解锁更多好玩的app」), which
+    /// stretches the chip across half the row; the
+    /// chip shows just the name proper (Jonny
+    /// 2026-12-14). Display only — the stored source
+    /// name is untouched.
+    private func chipTitle(for item: AltStoreSourcesViewModel.SourceItem) -> String {
+        let name = item.source?.name ?? item.displayName
+        if name.hasPrefix("91Sign官方源") {
+            return "91Sign官方源"
+        }
+        return name
+    }
+
+    private func sourceChip(title: String, count: Int, iconURL: URL?, systemImage: String?, isSelected: Bool, longPressAction: (() -> Void)? = nil, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 6) {
                 if let iconURL {
@@ -654,6 +699,15 @@ struct LCSourcesView: View {
             .foregroundColor(isSelected ? .white : .primary)
         }
         .buttonStyle(.plain)
+        // Simultaneous, so a quick tap still selects
+        // and a sideways drag still scrolls the row —
+        // the long press only lands when the finger
+        // rests (Jonny 2026-12-14: long press copies
+        // the source URL).
+        .simultaneousGesture(
+            LongPressGesture(minimumDuration: 0.45)
+                .onEnded { _ in longPressAction?() }
+        )
     }
 
     /// The source behind the active chip, if any.
