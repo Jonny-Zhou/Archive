@@ -39,6 +39,15 @@
     self.scaleRatio = 1.0;
     self.isAppTerminationCleanUpCalled = false;
     self.isNativeWindow = [NSUserDefaults.lcSharedDefaults integerForKey:@"LCMultitaskMode" ] == 1;
+
+    if(!bundleId || !dataUUID) {
+        // Without both, the launch dictionary below cannot be built and
+        // the extension has nothing to run. Report and bail out instead
+        // of crashing on a nil dictionary value.
+        NSError *error = [NSError errorWithDomain:@"LiveContainer" code:3 userInfo:@{NSLocalizedDescriptionKey: @"Missing app or container selection. Please try launching the app again."}];
+        [delegate appSceneVC:self didInitializeWithError:error];
+        return nil;
+    }
     
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
@@ -56,13 +65,15 @@
     
     NSExtensionItem *item = [NSExtensionItem new];
     NSMutableArray* bookmarks = [NSMutableArray array];
-    NSMutableDictionary *userInfo = @{
-        @"hostUrlScheme": NSUserDefaults.lcAppUrlScheme,
-        @"selected": _bundleId,
-        @"selectedContainer": _dataUUID,
-        @"bookmarks": bookmarks,
-        @"lcHomePath": NSHomeDirectory(),
-    }.mutableCopy;
+    // setValue:forKey: skips nil values instead of throwing like a
+    // dictionary literal does, so a missing value degrades the launch
+    // instead of crashing the host app.
+    NSMutableDictionary *userInfo = [NSMutableDictionary dictionary];
+    [userInfo setValue:NSUserDefaults.lcAppUrlScheme forKey:@"hostUrlScheme"];
+    [userInfo setValue:_bundleId forKey:@"selected"];
+    [userInfo setValue:_dataUUID forKey:@"selectedContainer"];
+    [userInfo setValue:bookmarks forKey:@"bookmarks"];
+    [userInfo setValue:NSHomeDirectory() forKey:@"lcHomePath"];
     
     NSString* launchAppUrlScheme = [NSUserDefaults.standardUserDefaults stringForKey:@"launchAppUrlScheme"];
     [NSUserDefaults.lcUserDefaults removeObjectForKey:@"launchAppUrlScheme"];
@@ -73,7 +84,9 @@
     NSURL *docURL = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].lastObject;
     if ([NSUserDefaults.standardUserDefaults boolForKey:@"LCSharePrivateDataWithLiveProcess"]) {
         NSData* bookmarkData = [docURL bookmarkDataWithOptions:(1<<11) includingResourceValuesForKeys:0 relativeToURL:0 error:0];
-        [bookmarks addObject:bookmarkData];
+        if(bookmarkData) {
+            [bookmarks addObject:bookmarkData];
+        }
     } else {
         bool isSharedApp = false;
         NSBundle* bundle = [LCSharedUtils findBundleWithBundleId:bundleId isSharedAppOut:&isSharedApp];
@@ -81,12 +94,18 @@
         if (!isSharedApp) {
             NSURL *dataURL = [docURL URLByAppendingPathComponent:[NSString stringWithFormat:@"Data/Application/%@", dataUUID]];
             NSURL *tweaksURL = [docURL URLByAppendingPathComponent:@"Tweaks"];
-            [bookmarks addObject:[bundle.bundleURL bookmarkDataWithOptions:(1<<11) includingResourceValuesForKeys:0 relativeToURL:0 error:0]];
+            NSData* bundleBookmark = [bundle.bundleURL bookmarkDataWithOptions:(1<<11) includingResourceValuesForKeys:0 relativeToURL:0 error:0];
+            if(bundleBookmark) {
+                [bookmarks addObject:bundleBookmark];
+            }
             NSData* containerBookmark = [dataURL bookmarkDataWithOptions:(1<<11) includingResourceValuesForKeys:0 relativeToURL:0 error:0];
             if(containerBookmark) {
                 [bookmarks addObject:containerBookmark];
             }
-            [bookmarks addObject:[tweaksURL bookmarkDataWithOptions:(1<<11) includingResourceValuesForKeys:0 relativeToURL:0 error:0]];
+            NSData* tweaksBookmark = [tweaksURL bookmarkDataWithOptions:(1<<11) includingResourceValuesForKeys:0 relativeToURL:0 error:0];
+            if(tweaksBookmark) {
+                [bookmarks addObject:tweaksBookmark];
+            }
         }
     }
     item.userInfo = userInfo;

@@ -64,6 +64,16 @@
     [lcUserDefaults removeObjectForKey:@"selected"];
     [lcUserDefaults removeObjectForKey:@"selectedContainer"];
 
+    if(!bundleId || !dataUUID) {
+        // No app/container selection was written (e.g. the model's selected
+        // container was nil). Opening a window now would hand a nil
+        // dataUUID to AppSceneViewController and crash building its
+        // launch dictionary; fail the launch instead.
+        NSError *error = [NSError errorWithDomain:@"LiveContainer" code:3 userInfo:@{NSLocalizedDescriptionKey: @"Missing app or container selection. Please try launching the app again."}];
+        if (completionHandler) completionHandler(nil, error);
+        return;
+    }
+
     if(!self.liveProcessBundleIdentifier) {
         NSError *error = [NSError errorWithDomain:displayName code:2 userInfo:@{NSLocalizedDescriptionKey: @"LiveProcess extension not found. Please reinstall zContainer and select Keep Extensions"}];
         if (completionHandler) completionHandler(nil, error);

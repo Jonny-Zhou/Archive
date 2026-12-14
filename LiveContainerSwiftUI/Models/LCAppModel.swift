@@ -217,6 +217,15 @@ class LCAppModel: ObservableObject, Hashable {
                 break
             }
         }
+        if self.uiSelectedContainer == nil, let firstContainer = uiContainers.first {
+            // dataUUID points at a container that no longer exists (deleted,
+            // renamed, or never written). Fall back to the first container
+            // and repair the stored default, otherwise the launch path
+            // writes a nil selectedContainer and multitask launch crashes.
+            self.uiSelectedContainer = firstContainer
+            self.uiDefaultDataFolder = firstContainer.folderName
+            appInfo.dataUUID = firstContainer.folderName
+        }
     }
     
     static func == (lhs: LCAppModel, rhs: LCAppModel) -> Bool {
@@ -249,6 +258,16 @@ class LCAppModel: ObservableObject, Hashable {
             }
             if let containerFolderName {
                 uiSelectedContainer = uiContainers.first { $0.folderName == containerFolderName } ?? uiSelectedContainer
+            }
+            if uiSelectedContainer == nil {
+                // Never launch with a nil selected container: the defaults
+                // written below would carry a nil selectedContainer into
+                // the multitask launch path, which crashes on it.
+                uiSelectedContainer = uiContainers.first
+                if let fallback = uiSelectedContainer {
+                    appInfo.dataUUID = fallback.folderName
+                    uiDefaultDataFolder = fallback.folderName
+                }
             }
         }
         let currentDataFolder = containerFolderName ?? uiSelectedContainer?.folderName

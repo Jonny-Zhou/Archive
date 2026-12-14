@@ -360,23 +360,25 @@ static UIImage* LCDrawHomeScreenIcon(NSString* bundlePath, BOOL isDarkIcon) {
     }
     
     UIImage* icon = [self generateLiveContainerWrappedIconWithStyle:style];
-    
-    NSDictionary *payload = @{
-        @"FullScreen": @YES,
-        @"Icon": UIImagePNGRepresentation(icon),
-        @"IgnoreManifestScope": @YES,
-        @"IsRemovable": @YES,
-        @"Label": self.displayName,
-        @"PayloadDescription": [NSString stringWithFormat:@"Web Clip for launching %@ (%@) in zContainer", self.displayName, self.bundlePath.lastPathComponent],
-        @"PayloadDisplayName": self.displayName,
-        @"PayloadIdentifier": self.bundleIdentifier,
-        @"PayloadType": @"com.apple.webClip.managed",
-        @"PayloadUUID": NSUUID.UUID.UUIDString,
-        @"PayloadVersion": @(1),
-        @"Precomposed": @NO,
-        @"toPayloadOrganization": @"zContainer",
-        @"URL": appClipUrl
-    };
+
+    // UIImagePNGRepresentation can return nil (e.g. no icon could be
+    // generated); a dictionary literal would throw on it, so build the
+    // payload with setValue:forKey:, which skips nil values.
+    NSMutableDictionary *payload = [NSMutableDictionary dictionary];
+    [payload setValue:@YES forKey:@"FullScreen"];
+    [payload setValue:UIImagePNGRepresentation(icon) forKey:@"Icon"];
+    [payload setValue:@YES forKey:@"IgnoreManifestScope"];
+    [payload setValue:@YES forKey:@"IsRemovable"];
+    [payload setValue:self.displayName forKey:@"Label"];
+    [payload setValue:[NSString stringWithFormat:@"Web Clip for launching %@ (%@) in zContainer", self.displayName, self.bundlePath.lastPathComponent] forKey:@"PayloadDescription"];
+    [payload setValue:self.displayName forKey:@"PayloadDisplayName"];
+    [payload setValue:self.bundleIdentifier forKey:@"PayloadIdentifier"];
+    [payload setValue:@"com.apple.webClip.managed" forKey:@"PayloadType"];
+    [payload setValue:NSUUID.UUID.UUIDString forKey:@"PayloadUUID"];
+    [payload setValue:@(1) forKey:@"PayloadVersion"];
+    [payload setValue:@NO forKey:@"Precomposed"];
+    [payload setValue:@"zContainer" forKey:@"toPayloadOrganization"];
+    [payload setValue:appClipUrl forKey:@"URL"];
     return @{
         @"ConsentText": @{
             @"default": [NSString stringWithFormat:@"This profile installs a web clip which opens %@ (%@) in zContainer", self.displayName, self.bundlePath.lastPathComponent]
