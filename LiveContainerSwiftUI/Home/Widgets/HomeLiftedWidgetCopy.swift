@@ -24,6 +24,9 @@ struct HomeLiftedWidgetCopy: View {
 
         HomeWidgetView(widget: widget, size: size, cornerRadius: metrics.widgetCornerRadius, shownKind: $shownKind, contentScale: metrics.widgetContentScale)
             .scaleEffect(isUp ? HomeDesign.liftedWidgetScale : 1)
+            // Composited first, so the shadow follows the widget's
+            // rounded shape rather than its square bounds.
+            .compositingGroup()
             .shadow(
                 color: .black.opacity(isUp ? HomeDesign.liftedShadowOpacity : 0),
                 radius: HomeDesign.liftedShadowRadius,

@@ -58,6 +58,10 @@ struct HomeLiftedIconCopy: View {
         // Into a folder, it shrinks away into the folder's icon; deep in a
         // stack, it hides under the ones above.
         .opacity(model.isDroppingIntoFolder ? 0 : isStacked ? (stackDepth < HomeDesign.stackTilts.count ? HomeDesign.stackOpacity : 0) : 1)
+        // The shadow follows the icon's rounded shape, not the square
+        // its artwork arrives in: composited first, so the shadow is
+        // cast by the clipped icon and no dark corners show behind it.
+        .compositingGroup()
         .shadow(
             color: .black.opacity(isUp ? HomeDesign.liftedShadowOpacity : 0),
             radius: HomeDesign.liftedShadowRadius,

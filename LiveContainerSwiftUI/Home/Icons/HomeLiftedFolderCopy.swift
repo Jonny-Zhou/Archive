@@ -25,6 +25,9 @@ struct HomeLiftedFolderCopy: View {
 
         HomeFolderTile(folder: folder, size: size, metrics: metrics, darkModeIcon: darkModeIcon)
             .scaleEffect(isUp ? HomeDesign.liftedWidgetScale : 1)
+            // Composited first, so the shadow follows the tile's
+            // rounded shape rather than its square bounds.
+            .compositingGroup()
             .shadow(
                 color: .black.opacity(isUp ? HomeDesign.liftedShadowOpacity : 0),
                 radius: HomeDesign.liftedShadowRadius,

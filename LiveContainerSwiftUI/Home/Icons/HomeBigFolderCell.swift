@@ -11,11 +11,21 @@ import SwiftUI
 /// takes. In edit mode it jiggles while on screen, its icons open nothing,
 /// a tap opens the folder, and it is moved by dragging it out of its menu,
 /// as a folder of one place is. Its name sits under it, as an icon's does.
-struct HomeBigFolderCell: View {
+///
+/// Its size is animatable: while the folder changes size, the tile and
+/// its icons are laid out from the size the tile has reached, so the
+/// icons grow, shrink and move exactly with the glass, never ahead
+/// of it.
+struct HomeBigFolderCell: View, Animatable {
     /// The folder's item on the page.
     let item: HomeItem
     /// The tile's size on screen, at its size.
-    let size: CGSize
+    var size: CGSize
+
+    var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { AnimatablePair(size.width, size.height) }
+        set { size = CGSize(width: newValue.first, height: newValue.second) }
+    }
     /// Where things go on this page.
     let metrics: HomeMetrics
     /// Whether this folder is being dragged. Its view stays put and hidden
@@ -68,7 +78,7 @@ struct HomeBigFolderCell: View {
                     .accessibilityLabel(model.title(of: inner))
                     .position(layout.centers[index])
                 }
-                // The stack of the icons past the tile's slots opens
+                // The grid of the icons past the tile's slots opens
                 // the folder, as the glass around the icons does.
                 if let overflowCenter = layout.overflowCenter {
                     Button(action: open) {

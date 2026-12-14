@@ -72,7 +72,7 @@ struct HomeFolderZoom: View {
     /// three, centered on the icon, as HomeFolderIcon draws them. A big
     /// folder's icons sit in its tile one to a slot, as HomeFolderTile
     /// draws them; one past the tile's slots comes out of the last slot's
-    /// fanned stack, at its place in the fan, where the closed tile
+    /// two-by-two grid, at its place in the grid, where the closed tile
     /// gathers it.
     private func miniCenter(at index: Int, mini: Double) -> CGPoint {
         if folderSize != .oneByOne {
@@ -82,12 +82,11 @@ struct HomeFolderZoom: View {
             if index < layout.centers.count {
                 center = layout.centers[index]
             } else if let overflowCenter = layout.overflowCenter {
-                let fan = HomeFolderTile.fanPlacement(
-                    index: index - layout.centers.count,
-                    count: min(tileIconCount - layout.centers.count, 3),
+                let cell = HomeFolderTile.overflowPlacement(
+                    index: min(index - layout.centers.count, 3),
                     side: layout.side
                 )
-                center = CGPoint(x: overflowCenter.x + fan.offset.width, y: overflowCenter.y + fan.offset.height)
+                center = CGPoint(x: overflowCenter.x + cell.offset.width, y: overflowCenter.y + cell.offset.height)
             } else {
                 return CGPoint(x: iconFrame.midX, y: iconFrame.midY)
             }
@@ -107,8 +106,8 @@ struct HomeFolderZoom: View {
 
     /// How big an icon shows while the folder is closed: small on a folder
     /// of one place, and in a big folder's tile at the tile's icon size,
-    /// or at its fanned-stack size for one the tile has no slot of its
-    /// own for.
+    /// or at its overflow grid's small size for one the tile has no slot
+    /// of its own for.
     private func closedScale(at index: Int, miniScale: Double) -> Double {
         guard folderSize != .oneByOne else {
             return miniScale
@@ -116,12 +115,8 @@ struct HomeFolderZoom: View {
         let tileMetrics = tileMetrics ?? metrics
         let layout = HomeFolderTile.iconLayout(tileSize: iconFrame.size, span: folderSize.span, count: tileIconCount, metrics: tileMetrics)
         guard index < layout.centers.count else {
-            let fan = HomeFolderTile.fanPlacement(
-                index: index - layout.centers.count,
-                count: min(tileIconCount - layout.centers.count, 3),
-                side: layout.side
-            )
-            return layout.side * 0.72 * fan.scale / metrics.iconSize
+            let cell = HomeFolderTile.overflowPlacement(index: 0, side: layout.side)
+            return cell.mini / metrics.iconSize
         }
         return layout.side / metrics.iconSize
     }
