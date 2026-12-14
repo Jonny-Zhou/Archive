@@ -1,0 +1,179 @@
+{
+ "actions": {
+  "ZCViewAppIntent": {
+   "actionConfiguration": {
+    "actionSummary": {
+     "wrapper": {
+      "otherParameterIdentifiers": [],
+      "summaryString": {
+       "formatString": "查看应用 ${app}",
+       "parameterIdentifiers": [
+        "app"
+       ]
+      }
+     }
+    }
+   },
+   "assistantDefinedSchemaTraits": [],
+   "assistantDefinedSchemas": [],
+   "authenticationPolicy": 0,
+   "availabilityAnnotations": {
+    "LNPlatformNameIOS": {
+     "introducedVersion": "17.0"
+    },
+    "LNPlatformNameWildcard": {
+     "introducedVersion": "*"
+    }
+   },
+   "descriptionMetadata": {
+    "descriptionText": {
+     "alternatives": [],
+     "key": "选择应用并在 zContainer 中打开它。"
+    },
+    "searchKeywords": []
+   },
+   "effectiveBundleIdentifiers": [],
+   "fullyQualifiedTypeName": "LiveContainerSwiftUI.ZCViewAppIntent",
+   "identifier": "ZCViewAppIntent",
+   "isAuthPolExplicit": false,
+   "isDiscoverable": true,
+   "mangledTypeName": "",
+   "mangledTypeNameByBundleIdentifier": {},
+   "mangledTypeNameByBundleIdentifierV2": {},
+   "mangledTypeNameV2": "20LiveContainerSwiftUI15ZCViewAppIntentV",
+   "openAppWhenRun": true,
+   "outputFlags": 0,
+   "parameters": [
+    {
+     "capabilities": 0,
+     "dynamicOptionsSupport": 0,
+     "inputConnectionBehavior": 0,
+     "isInput": false,
+     "isOptional": false,
+     "name": "app",
+     "resolvableInputTypes": [
+      {
+       "kindValue": 0,
+       "valueType": {
+        "entity": {
+         "wrapper": {
+          "typeName": "ZCGuestAppEntity"
+         }
+        }
+       }
+      }
+     ],
+     "title": {
+      "alternatives": [],
+      "key": "应用"
+     },
+     "typeSpecificMetadata": [],
+     "valueType": {
+      "entity": {
+       "wrapper": {
+        "typeName": "ZCGuestAppEntity"
+       }
+      }
+     }
+    }
+   ],
+   "presentationStyle": 0,
+   "requiredCapabilities": [],
+   "supportedModes": 1,
+   "systemProtocolMetadata": [],
+   "systemProtocolMetadataV2": [],
+   "systemProtocols": [],
+   "title": {
+    "alternatives": [],
+    "key": "查看应用"
+   },
+   "typeSpecificMetadata": [],
+   "visibilityMetadata": {
+    "assistantOnly": false,
+    "isDiscoverable": true
+   }
+  }
+ },
+ "assistantEntities": [],
+ "assistantIntentNegativePhrases": [],
+ "assistantIntents": [],
+ "autoShortcuts": [],
+ "entities": {
+  "ZCGuestAppEntity": {
+   "assistantDefinedSchemas": [],
+   "availabilityAnnotations": {
+    "LNPlatformNameIOS": {
+     "introducedVersion": "17.0"
+    },
+    "LNPlatformNameWildcard": {
+     "introducedVersion": "*"
+    }
+   },
+   "defaultQueryIdentifier": "LiveContainerSwiftUI.ZCGuestAppQuery",
+   "displayTypeName": {
+    "alternatives": [],
+    "key": "应用"
+   },
+   "effectiveBundleIdentifiers": [],
+   "entitySyncMetadata": {
+    "entitySyncType": 0
+   },
+   "fullyQualifiedTypeName": "LiveContainerSwiftUI.ZCGuestAppEntity",
+   "mangledTypeName": "20LiveContainerSwiftUI16ZCGuestAppEntityV",
+   "mangledTypeNameByBundleIdentifier": {},
+   "properties": [],
+   "requiredCapabilities": [],
+   "systemProtocolMetadata": [],
+   "systemProtocolMetadataV2": [],
+   "transient": false,
+   "typeName": "ZCGuestAppEntity",
+   "typeSpecificMetadata": [],
+   "visibilityMetadata": {
+    "assistantOnly": false,
+    "isDiscoverable": true
+   }
+  }
+ },
+ "enums": [],
+ "generator": {
+  "name": "xcode-tools",
+  "version": "27B52"
+ },
+ "negativePhrases": [],
+ "queries": {
+  "ZCGuestAppQuery": {
+   "availabilityAnnotations": {
+    "LNPlatformNameIOS": {
+     "introducedVersion": "17.0"
+    },
+    "LNPlatformNameWildcard": {
+     "introducedVersion": "*"
+    }
+   },
+   "capabilities": 66,
+   "defaultQueryForEntity": true,
+   "effectiveBundleIdentifiers": [],
+   "entityType": "ZCGuestAppEntity",
+   "fullyQualifiedIdentifier": "LiveContainerSwiftUI.ZCGuestAppQuery",
+   "identifier": "ZCGuestAppQuery",
+   "mangledTypeName": "20LiveContainerSwiftUI15ZCGuestAppQueryV",
+   "mangledTypeNameByBundleIdentifier": {},
+   "parameters": [],
+   "queryType": "ZCGuestAppQuery",
+   "resultValueType": {
+    "entity": {
+     "wrapper": {
+      "typeName": "ZCGuestAppEntity"
+     }
+    }
+   },
+   "sortingOptions": [],
+   "visibilityMetadata": {
+    "assistantOnly": false,
+    "isDiscoverable": true
+   }
+  }
+ },
+ "shortcutTileColor": 14,
+ "version": 1
+}
