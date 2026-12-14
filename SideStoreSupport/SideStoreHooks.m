@@ -446,7 +446,7 @@ static void SSStyleUpdateMarker(UIStackView* marker)
     label.numberOfLines = 1;
     label.adjustsFontSizeToFitWidth = YES;
     label.minimumScaleFactor = 0.75;
-    // Deep green (#0E7C3E) stays readable on both light card tints.
+    // Deep green (#0E7C3E): readable on the pink/blue card tints in light mode.
     label.textColor = [UIColor colorWithRed:14.0 / 255.0 green:124.0 / 255.0 blue:62.0 / 255.0 alpha:1.0];
     CGFloat pointSize = label.font ? label.font.pointSize : 13;
     label.font = [UIFont systemFontOfSize:pointSize weight:UIFontWeightSemibold];
