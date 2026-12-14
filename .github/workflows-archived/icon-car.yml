@@ -1,0 +1,56 @@
+name: Build Icon Assets.car
+
+# Compiles the AppIcon-only asset catalog with Apple actool on a macOS
+# runner and uploads Assets.car as an artifact. The Linux build cannot run
+# actool, and the SweetPad-compiled car (CELM v2 / gzip pixels) renders
+# blank on iOS 27's UIImage(named:) path, so the shipped
+# Scripts/zc/assets/Assets.car is produced here (CELM v3 / KCBC) and
+# committed back manually. Push to the icon-car-build branch to run.
+
+on:
+  push:
+    branches: [icon-car-build]
+
+permissions:
+  contents: read
+
+jobs:
+  icon-car:
+    name: Compile AppIcon catalog (actool)
+    runs-on: xcode-27
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: |
+          ls -d /Applications/Xcode*.app 2>/dev/null || true
+          for v in 26.2 26.3 26.4 26.1 26.0; do
+            if [ -d "/Applications/Xcode_$v.app" ]; then
+              sudo xcode-select -s "/Applications/Xcode_$v.app"
+              break
+            fi
+          done
+          xcodebuild -version
+          xcrun actool --version || true
+
+      - name: Compile AppIcon catalog
+        run: |
+          set -eux
+          rm -rf /tmp/iconcat /tmp/iconout
+          mkdir -p /tmp/iconcat/Assets.xcassets /tmp/iconout
+          cp -r Resources/Assets.xcassets/AppIcon.appiconset /tmp/iconcat/Assets.xcassets/
+          printf '{\n  "info" : {\n    "author" : "xcode",\n    "version" : 1\n  }\n}\n' > /tmp/iconcat/Assets.xcassets/Contents.json
+          xcrun actool --compile /tmp/iconout --platform iphoneos \
+            --minimum-deployment-target 17.0 --app-icon AppIcon \
+            --output-partial-info-plist /tmp/iconout/partial.plist \
+            --target-device iphone --target-device ipad \
+            --errors --warnings --notices /tmp/iconcat/Assets.xcassets
+          ls -la /tmp/iconout
+          xcrun assetutil --info /tmp/iconout/Assets.car | head -120 || true
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: icon-car
+          path: |
+            /tmp/iconout/Assets.car
+            /tmp/iconout/partial.plist
