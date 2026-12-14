@@ -18,16 +18,16 @@
       "screenshotURLs": [],
       "category": "utilities",
       "version": "2.0.0.26",
-      "versionDate": "2026-12-14T09:33:18Z",
+      "versionDate": "2026-12-14T09:41:31Z",
       "versionDescription": "桌面大文件夹：编辑状态长按文件夹选大小（1×2、2×1、2×2、4×4），大文件夹里直接显示应用图标、点开应用；修复设置打开/关闭过渡时屏幕一圈白框（夜间黑框）",
       "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
-      "size": 11315428,
+      "size": 11377366,
       "versions": [
         {
           "version": "2.0.0.26",
           "versionDate": "2026-12-14T09:33:18Z",
           "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
-          "size": 11315428,
+          "size": 11377366,
           "localizedDescription": "桌面大文件夹：编辑状态长按文件夹选大小（1×2、2×1、2×2、4×4），大文件夹里直接显示应用图标、点开应用；修复设置打开/关闭过渡时屏幕一圈白框（夜间黑框）"
         },
         {
