@@ -22,6 +22,13 @@ struct HomeScreenView: View {
         let presence = model.searchPresence
 
         ZStack {
+            // The particle animation, over the wallpaper (the background
+            // below) and under everything else the ZStack draws. It sits
+            // here rather than in the background with the wallpaper: sharing
+            // the background's layer group with the wallpaper made turning
+            // the animation off leave the background black.
+            HomeAnimationOverlay()
+
             // The Home Screen is laid out from the screen's top left corner,
             // as on iOS. A reader that covers the whole screen reads its safe
             // area as empty, so the outer reader stays in the safe area and
@@ -84,12 +91,7 @@ struct HomeScreenView: View {
         }
         .animation(HomeDesign.modeChange, value: model.isPickingSplitApp)
         .background {
-            ZStack {
-                HomeWallpaperImage()
-                // The particle animation, over the wallpaper and under
-                // everything the ZStack draws.
-                HomeAnimationOverlay()
-            }
+            HomeWallpaperImage()
         }
         // The Home Screen is drawn for a dark wallpaper, whatever the
         // appearance setting. Screens opened over it keep the setting.

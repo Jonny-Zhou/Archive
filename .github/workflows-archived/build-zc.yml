@@ -248,16 +248,15 @@ jobs:
               _src = json.load(f)
           _cur = _src["apps"][0]
           def _vt(v, b):
-              # Build number (cumulative count) is the primary key: under the
-              # four-segment scheme 2.0.6.<build> keeps the version base at the
-              # last three-segment release so SideStore (which compares version
-              # components before build) still sees newer builds as updates.
-              try:
-                  bi = int(str(b).strip())
-              except ValueError:
-                  bi = 0
-              vt = tuple(int(x) for x in str(v).split(".") if x.isdigit())
-              return (bi, vt + (0,) * (4 - len(vt)))
+              # Compare as SideStore does: version components first, then the
+              # build. The build is the full version string since 2.0.6.21
+              # (so SideStore shows no "(build)"); older entries carry a
+              # plain count. Both parse into component tuples, so a build
+              # from either scheme orders against the other.
+              def _t(s):
+                  t = tuple(int(x) for x in str(s).split(".") if x.isdigit())
+                  return t + (0,) * (4 - len(t))
+              return (_t(v), _t(b))
           if _vt(version, build) < _vt(_cur.get("version", "0"), _cur.get("versions", [{}])[0].get("buildVersion", 0)):
               print(f"::warning::Built {version} ({build}) is older than published {_cur.get('version')}; skipping publish to avoid downgrade.")
               sys.exit(0)
