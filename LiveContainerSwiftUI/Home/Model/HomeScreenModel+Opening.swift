@@ -3,6 +3,7 @@
 //  LiveContainerSwiftUI
 //
 
+import Photos
 import SwiftUI
 
 /// Opening things from the Home Screen: apps, which zoom open from their icon
@@ -246,6 +247,43 @@ extension HomeScreenModel {
         Task { [weak self] in
             try? await Task.sleep(for: HomeDesign.menuCloseDuration)
             self?.shortcutRequest = AppShortcutRequest(app: app, style: style)
+        }
+    }
+
+    /// Copies the link that opens an app in zContainer, as Copy
+    /// Launch Link in its long-press menu does, for the Shortcuts
+    /// Launch App action to take. The link opens the app in the
+    /// container its menu has selected, as the App Clip's does.
+    func copyLaunchLink(_ app: LCAppModel) {
+        do {
+            let link = try AppShortcuts.launchLink(for: app, options: AppShortcutOptions(app: app))
+            UIPasteboard.general.string = link.absoluteString
+        } catch {
+            coordinator.errorMessage = error.localizedDescription
+        }
+    }
+
+    /// Saves an app's icon to Photos, as Save App Icon in its
+    /// long-press menu does, so a shortcut can wear it. `style` is
+    /// its icon's, as the Home Screen shows it.
+    func saveAppIcon(_ app: LCAppModel, style: GeneratedIconStyle) {
+        guard let image = app.appInfo.generateLiveContainerWrappedIcon(with: style) else {
+            coordinator.errorMessage = CocoaError(.fileWriteUnknown).localizedDescription
+            return
+        }
+        Task {
+            let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+            guard status == .authorized || status == .limited else {
+                coordinator.errorMessage = CocoaError(.fileWriteNoPermission).localizedDescription
+                return
+            }
+            do {
+                try await PHPhotoLibrary.shared().performChanges {
+                    PHAssetChangeRequest.creationRequestForAsset(from: image)
+                }
+            } catch {
+                coordinator.errorMessage = error.localizedDescription
+            }
         }
     }
 

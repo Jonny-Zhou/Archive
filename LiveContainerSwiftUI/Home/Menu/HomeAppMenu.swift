@@ -68,7 +68,7 @@ struct HomeAppMenu: View {
         if isOnHomeScreen {
             addToFolderMenu
         }
-        Button("lc.appBanner.addToHomeScreen".loc, systemImage: "plus.app", action: addToHomeScreen)
+        addToHomeScreenMenu
 
         Button("zc.home.renameApp".loc, systemImage: "pencil", action: renameApp)
         Button("zc.home.changeIcon".loc, systemImage: "photo", action: changeIcon)
@@ -117,6 +117,21 @@ struct HomeAppMenu: View {
         .tint(.primary)
     }
 
+    /// Add to Home Screen: its submenu copies the launch link the
+    /// Shortcuts Launch App action takes, saves the app's icon to
+    /// Photos for a shortcut's own icon, and creates the App Clip,
+    /// as LiveContainer's menu does.
+    private var addToHomeScreenMenu: some View {
+        Menu {
+            Button("lc.appBanner.copyLaunchUrl".loc, systemImage: "link", action: copyLaunchLink)
+            Button("lc.appBanner.saveAppIcon".loc, systemImage: "square.and.arrow.down", action: saveAppIcon)
+            Button("lc.appBanner.createAppClip".loc, systemImage: "appclip", action: addToHomeScreen)
+        } label: {
+            Label("lc.appBanner.addToHomeScreen".loc, systemImage: "plus.app")
+        }
+        .tint(.primary)
+    }
+
     /// The folder the picker shows checkmarked: the one the app is
     /// in, and picking another puts the app into it.
     private var folderSelection: Binding<String?> {
@@ -159,6 +174,14 @@ struct HomeAppMenu: View {
 
     private func resetCustomization() {
         model.resetAppCustomization(app)
+    }
+
+    private func copyLaunchLink() {
+        model.copyLaunchLink(app)
+    }
+
+    private func saveAppIcon() {
+        model.saveAppIcon(app, style: darkModeIcon ? .Dark : .Light)
     }
 
     private func addToHomeScreen() {
