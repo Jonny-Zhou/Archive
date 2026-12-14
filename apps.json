@@ -12,17 +12,24 @@
       "bundleIdentifier": "app.reiko.zcontainer",
       "developerName": "Jonny",
       "subtitle": "桌面式容器应用",
-      "localizedDescription": "zContainer：基于 LiveContainer 的容器应用，桌面式主屏、原生文件夹、多任务窗口，支持在容器内运行其他应用并注入插件。原版构建，未做改动。",
+      "localizedDescription": "修复双击主页键卡片切换器手势被客体截走（左右滑切卡、上滑关应用、切换器内长按主页键关全部），设置动画行流星图标重画",
       "iconURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zc-icon.png",
       "tintColor": "#CE55A2",
       "screenshotURLs": [],
       "category": "utilities",
-      "version": "2.0.0.24",
-      "versionDate": "2026-12-14T08:27:32Z",
+      "version": "2.0.0.25",
+      "versionDate": "2026-12-14T08:56:47Z",
       "versionDescription": "修复双击主页键卡片切换器，动画效果两列，动画行流星图标，子菜单改名开启动画，版本号 2.0.0.24",
       "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
-      "size": 11275997,
+      "size": 11282995,
       "versions": [
+        {
+          "version": "2.0.0.25",
+          "date": "2026-12-14T08:56:47Z",
+          "localizedDescription": "修复双击主页键卡片切换器手势被客体截走（左右滑切卡、上滑关应用、切换器内长按主页键关全部），设置动画行流星图标重画",
+          "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
+          "size": 11282995
+        },
         {
           "version": "2.0.0.24",
           "date": "2026-12-14T08:27:32Z",
