@@ -70,17 +70,21 @@ struct HomeFolderZoom: View {
 
     /// The center of a small icon on the folder's icon, on screen: three by
     /// three, centered on the icon, as HomeFolderIcon draws them. A big
-    /// folder's icons sit in its tile at full size, one to a place, as
-    /// HomeFolderTile draws them; one past the tile's places comes out of
-    /// the tile's middle.
+    /// folder's icons sit in its tile one to a slot, as HomeFolderTile
+    /// draws them; one past the tile's slots comes out of the last slot's
+    /// thumbnail, where the closed tile gathers it.
     private func miniCenter(at index: Int, mini: Double) -> CGPoint {
         if folderSize != .oneByOne {
             let span = folderSize.span
-            guard index < span.columns * span.rows else {
+            let layout = HomeFolderTile.iconLayout(tileSize: iconFrame.size, span: span, count: tileIconCount, metrics: tileMetrics ?? metrics)
+            let center: CGPoint
+            if index < layout.centers.count {
+                center = layout.centers[index]
+            } else if let overflowCenter = layout.overflowCenter {
+                center = overflowCenter
+            } else {
                 return CGPoint(x: iconFrame.midX, y: iconFrame.midY)
             }
-            let layout = HomeFolderTile.iconLayout(tileSize: iconFrame.size, span: span, count: tileIconCount, metrics: tileMetrics ?? metrics)
-            let center = layout.centers[index]
             return CGPoint(x: iconFrame.minX + center.x, y: iconFrame.minY + center.y)
         }
         let gap = HomeDesign.folderMini(iconSize: iconFrame.width).gap
@@ -97,16 +101,17 @@ struct HomeFolderZoom: View {
 
     /// How big an icon shows while the folder is closed: small on a folder
     /// of one place, and in a big folder's tile at the tile's icon size,
-    /// or shrunk into its middle for one the tile has no place for.
+    /// or shrunk into the last slot's thumbnail for one the tile has no
+    /// slot of its own for.
     private func closedScale(at index: Int, miniScale: Double) -> Double {
         guard folderSize != .oneByOne else {
             return miniScale
         }
-        guard index < folderSize.capacity else {
-            return 0.2
-        }
         let tileMetrics = tileMetrics ?? metrics
         let layout = HomeFolderTile.iconLayout(tileSize: iconFrame.size, span: folderSize.span, count: tileIconCount, metrics: tileMetrics)
+        guard index < layout.centers.count else {
+            return 0.2
+        }
         return layout.side / metrics.iconSize
     }
 

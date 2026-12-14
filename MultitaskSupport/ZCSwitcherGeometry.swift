@@ -60,11 +60,15 @@ enum ZCSwitcherMetrics {
     /// Room the title keeps from the screen's edges and the next card.
     static let titleEdgeInset: CGFloat = 12
     static let titleNextCardGap: CGFloat = 5
-    /// The title fades in over these visible widths.
-    static let titleIconFadeStart: CGFloat = 16
-    static let titleIconFadeSpan: CGFloat = 9
-    static let titleNameFadeStart: CGFloat = 48
-    static let titleNameFadeSpan: CGFloat = 20
+    /// The title fades in over these visible widths: the icon over the
+    /// room from its own left edge to where the next card covers this
+    /// one, the name over the room left for its first letters — the
+    /// clip cuts the rest, so a name shows as soon as a few letters
+    /// fit, as iOS's does, instead of waiting for half the name.
+    static let titleIconFadeStart: CGFloat = 10
+    static let titleIconFadeSpan: CGFloat = 14
+    static let titleNameFadeStart: CGFloat = 6
+    static let titleNameFadeSpan: CGFloat = 16
     /// A flick faster than this (points per millisecond, as UIKit reports
     /// it) turns a page; slower, the deck settles on the nearest card.
     static let flickVelocity: CGFloat = 0.25
@@ -187,10 +191,13 @@ struct ZCSwitcherLayout {
         // that much room, at the card's left.
         let visibleRight = min(cardRect.maxX, screenSize.width - edge,
                                nextCardLeft.map { $0 - ZCSwitcherMetrics.titleNextCardGap } ?? .greatestFiniteMagnitude)
-        let visibleWidth = max(visibleRight - cardRect.minX, 0)
-        let iconAlpha = clamp((visibleWidth - ZCSwitcherMetrics.titleIconFadeStart)
-                              / ZCSwitcherMetrics.titleIconFadeSpan)
         let iconX = max(cardRect.minX + 4, edge)
+        // The icon fades by the room from its own left edge to where
+        // the next card covers this one: a card folded into the stack
+        // keeps its icon while that much of it still shows, and loses
+        // it only when the cover reaches the icon itself.
+        let iconAlpha = clamp((visibleRight - iconX - ZCSwitcherMetrics.titleIconFadeStart)
+                              / ZCSwitcherMetrics.titleIconFadeSpan)
         let nameX = iconX + iconSize + gap
         let shownNameWidth = min(nameWidth, max(visibleRight - nameX, 0))
         let nameAlpha = clamp((shownNameWidth - ZCSwitcherMetrics.titleNameFadeStart)

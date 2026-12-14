@@ -156,6 +156,14 @@ final class ZCTaskSwitcherController: NSObject {
     private var goneFirstSeen: [ObjectIdentifier: Date] = [:]
     private var draggedPlacement: ZCSwitcherPlacement?
     private var panStartPoint = CGPoint.zero
+    /// Whether the cards are showing as stills while the deck scrolls:
+    /// a live card is a full-screen remote scene clipped to rounded
+    /// corners, and compositing five or more of those every scroll
+    /// frame dropped frames no matter how little the layout wrote.
+    /// While the deck moves, each card shows a still of itself and
+    /// its window rests hidden; the live card comes back, asserted
+    /// whole, the moment the scroll ends.
+    private var scrollStillsActive = false
 
     /// The springs, as the study measured them: large surfaces heavily
     /// damped, the rebound a little looser so it can overshoot.
@@ -667,6 +675,9 @@ final class ZCTaskSwitcherController: NSObject {
                 if placement.titleIconView?.alpha != 0 {
                     placement.titleIconView?.alpha = 0
                 }
+                if scrollStillsActive, placement.snapshotView?.alpha != 0 {
+                    placement.snapshotView?.alpha = 0
+                }
                 continue
             }
             // A card on its way out, or springing back from a drag, is
@@ -674,30 +685,45 @@ final class ZCTaskSwitcherController: NSObject {
             if !placement.isClosing && placement.reboundAnimator == nil {
                 place(placement, frame: frame, asserting: asserting)
             }
+            // While the deck scrolls on stills, the still stands
+            // exactly where its card stands.
+            if scrollStillsActive, let still = placement.snapshotView {
+                let scaled = frame.rect.insetBy(dx: -frame.rect.width * (frame.scale - 1) / 2,
+                                                dy: -frame.rect.height * (frame.scale - 1) / 2)
+                still.frame = scaled.offsetBy(dx: 0, dy: placement.dragOffsetY)
+                if still.alpha != 1 {
+                    still.alpha = 1
+                }
+            }
             let nextLeft = placement.index + 1 < frames.count ? frames[placement.index + 1].rect.minX : nil
             let title = layout.titleFrame(cardRect: frame.rect, scale: frame.scale,
                                           nextCardLeft: nextLeft, nameWidth: placement.titleNameWidth)
-            // Title writes are guarded by a visible difference: writing
-            // a frame or an alpha that barely moved still costs the
-            // render server a commit on every scroll frame.
+            // Title writes are guarded by a visible difference while
+            // scrolling: writing a frame or an alpha that barely moved
+            // still costs the render server a commit on every scroll
+            // frame. An asserting pass writes them outright, so a title
+            // left faded or clipped by a scroll's last frame is put
+            // back whole when the deck rests.
             if let icon = placement.titleIconView {
-                if abs(icon.frame.minX - title.iconFrame.minX) > 0.5
+                if asserting
+                    || abs(icon.frame.minX - title.iconFrame.minX) > 0.5
                     || abs(icon.frame.minY - title.iconFrame.minY) > 0.5
                     || icon.frame.size != title.iconFrame.size {
                     icon.frame = title.iconFrame
                 }
-                if abs(icon.alpha - title.iconAlpha) > 0.01 {
+                if asserting || abs(icon.alpha - title.iconAlpha) > 0.01 {
                     icon.alpha = title.iconAlpha
                 }
             }
             if let clip = placement.titleClipView {
-                if abs(clip.frame.minX - title.nameFrame.minX) > 0.5
+                if asserting
+                    || abs(clip.frame.minX - title.nameFrame.minX) > 0.5
                     || abs(clip.frame.minY - title.nameFrame.minY) > 0.5
                     || abs(clip.frame.width - title.nameFrame.width) > 0.5
                     || clip.frame.height != title.nameFrame.height {
                     clip.frame = title.nameFrame
                 }
-                if abs(clip.alpha - title.nameAlpha) > 0.01 {
+                if asserting || abs(clip.alpha - title.nameAlpha) > 0.01 {
                     clip.alpha = title.nameAlpha
                 }
             }
@@ -873,6 +899,9 @@ final class ZCTaskSwitcherController: NSObject {
 
     @objc private func overlayTapped(_ tap: UITapGestureRecognizer) {
         guard isOpen, !isTransitioning, let overlay else { return }
+        // A tap can land while the deck still coasts on its stills:
+        // the card it opens must be the live window, not a snapshot.
+        endScrollStills()
         let point = tap.location(in: overlay)
         if let placement = placement(at: point) {
             ZCSwitcherLog.write("tap card \(placement.appName)")
@@ -908,6 +937,9 @@ final class ZCTaskSwitcherController: NSObject {
             }
             draggedPlacement = placement
             panStartPoint = point
+            // The grabbed card must be live under the finger, not a
+            // scroll still: bring the cards back before it moves.
+            endScrollStills()
             ZCSwitcherLog.write("card pan began \(placement.appName)")
         case .changed:
             guard let placement = draggedPlacement else { return }
@@ -1178,6 +1210,7 @@ final class ZCTaskSwitcherController: NSObject {
         goneFirstSeen = [:]
         stopObservingAppLifecycle()
         backgroundedWhileOpen = false
+        scrollStillsActive = false
         for placement in placements {
             restore(placement)
         }
@@ -1254,13 +1287,40 @@ final class ZCTaskSwitcherController: NSObject {
             return
         }
         guard !isTransitioning else { return }
-        if let layout {
+        // Mid-scroll the deck is placed every frame by the scroll
+        // itself, and asserted whole when the scroll ends: the
+        // watchdog only judges a deck at rest, so its drift checks
+        // never fight the scroll's own placement.
+        let isScrolling = scrollView?.isDragging == true || scrollView?.isDecelerating == true
+        if let layout, !isScrolling {
             let pageFloat = currentPageFloat
+            let frames = placements.map { placement in
+                layout.cardFrame(index: placement.index, pageFloat: pageFloat,
+                                 aspect: aspect(of: placement))
+            }
             let drifted = placements.contains { placement in
-                !placement.isClosing && placement.reboundAnimator == nil
-                    && hasDrifted(placement, frame: layout.cardFrame(index: placement.index,
-                                                                     pageFloat: pageFloat,
-                                                                     aspect: aspect(of: placement)))
+                guard !placement.isClosing, placement.reboundAnimator == nil else {
+                    return false
+                }
+                let frame = frames[placement.index]
+                if hasDrifted(placement, frame: frame) {
+                    return true
+                }
+                // A title left faded or misplaced by a scroll's last
+                // frame is drift too: the deck at rest must show every
+                // title the layout says it should.
+                let nextLeft = placement.index + 1 < frames.count ? frames[placement.index + 1].rect.minX : nil
+                let title = layout.titleFrame(cardRect: frame.rect, scale: frame.scale,
+                                              nextCardLeft: nextLeft, nameWidth: placement.titleNameWidth)
+                if let icon = placement.titleIconView,
+                   abs(icon.alpha - title.iconAlpha) > 0.01 || icon.frame != title.iconFrame {
+                    return true
+                }
+                if let clip = placement.titleClipView,
+                   abs(clip.alpha - title.nameAlpha) > 0.01 || clip.frame != title.nameFrame {
+                    return true
+                }
+                return false
             }
             if drifted {
                 ZCSwitcherLog.write("validate: drift found, re-asserting deck")
@@ -1358,6 +1418,10 @@ final class ZCTaskSwitcherController: NSObject {
     /// scenes are still connected, so a return never shows them black.
     @objc private func appWillResignActive() {
         guard isOpen, !isTransitioning else { return }
+        // A still taken of a window hidden under its scroll still
+        // would come back blank: bring the live cards back first,
+        // then still them for the trip to the background.
+        endScrollStills()
         captureSnapshots()
     }
 
@@ -1422,6 +1486,36 @@ final class ZCTaskSwitcherController: NSObject {
         }
     }
 
+    /// Puts the cards on stills for a scroll: each card's still is
+    /// captured as it stands and its window hidden under it, so the
+    /// scroll composites plain snapshots instead of live remote
+    /// scenes. The windows keep being placed underneath, so the live
+    /// cards are already where they belong when they come back.
+    private func beginScrollStills() {
+        guard isOpen, !scrollStillsActive, !isRecoveringFromBackground else { return }
+        captureSnapshots()
+        scrollStillsActive = true
+        for placement in placements where !placement.isClosing {
+            if placement.snapshotView != nil {
+                placement.view.isHidden = true
+            }
+        }
+        ZCSwitcherLog.write("scroll stills on")
+    }
+
+    /// Brings the live cards back from their scroll stills: windows
+    /// shown again and stills let go. The caller asserts the deck
+    /// whole right after, so no card comes back stale.
+    private func endScrollStills() {
+        guard scrollStillsActive else { return }
+        scrollStillsActive = false
+        for placement in placements {
+            placement.view.isHidden = false
+        }
+        removeSnapshots(animated: false)
+        ZCSwitcherLog.write("scroll stills off")
+    }
+
     /// Stills of the cards as they stand, laid over them: what the
     /// cards show while their scenes are away.
     private func captureSnapshots() {
@@ -1479,13 +1573,17 @@ extension ZCTaskSwitcherController: UIScrollViewDelegate {
 
     /// A scroll at rest is asserted once in full: whatever drifted
     /// while the deck moved is put back before it can be seen wrong.
+    /// The live cards come back from their stills first, so the
+    /// assertion holds the real windows, not the snapshots.
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
         guard isOpen, !isTransitioning, !decelerate else { return }
+        endScrollStills()
         layoutDeck(pageFloat: currentPageFloat, animated: false)
     }
 
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
         guard isOpen, !isTransitioning else { return }
+        endScrollStills()
         layoutDeck(pageFloat: currentPageFloat, animated: false)
     }
 
@@ -1498,6 +1596,7 @@ extension ZCTaskSwitcherController: UIScrollViewDelegate {
             placement.reboundAnimator = nil
             placement.dragOffsetY = 0
         }
+        beginScrollStills()
     }
 
     func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint,

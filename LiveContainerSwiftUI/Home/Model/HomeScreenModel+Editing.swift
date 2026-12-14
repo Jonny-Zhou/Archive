@@ -793,6 +793,18 @@ extension HomeScreenModel {
         }
     }
 
+    /// Turns a page while an icon is dragged, as a second finger's
+    /// swipe across the pages asks: the same turn holding the icon at
+    /// the screen's edge makes, at once instead of after the edge's
+    /// wait. The icon stays grabbed throughout.
+    func swipePageWhileDragging(by direction: Int) {
+        guard drag != nil, !isDropping, direction != 0 else {
+            return
+        }
+        stopPageTurn()
+        turnPage(by: direction)
+    }
+
     private func stopPageTurn() {
         pageTurnTask?.cancel()
         pageTurnTask = nil

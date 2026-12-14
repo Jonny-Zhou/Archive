@@ -80,6 +80,12 @@ struct HomeSpringboard: View {
         }
         .frame(width: metrics.size.width, height: metrics.size.height)
         .coordinateSpace(.named(HomeDesign.coordinateSpace))
+        // Watches for a second finger's page swipe while an icon is
+        // dragged; it takes no touches of its own.
+        .background {
+            HomeDragPageSwipe(model: model)
+                .frame(width: 0, height: 0)
+        }
         // Measured in the Home Screen's coordinate space, as edit mode's drag is.
         .onDrop(of: [HomeIconDropDelegate.iconType], delegate: HomeIconDropDelegate(model: model))
         .onChange(of: metrics, initial: true, publishMetrics)

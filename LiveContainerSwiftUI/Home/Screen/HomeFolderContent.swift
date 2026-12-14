@@ -74,7 +74,7 @@ struct HomeFolderContent: View {
                 // Not while it zooms, but always while an icon from it is dragged.
                 .allowsHitTesting(showsPanel || model.drag != nil)
 
-            HomeFolderZoom(items: pageItems, iconFrame: icon, folderSize: folder.size, tileIconCount: min(folder.items.count, folder.size.capacity), tileMetrics: tileMetrics, isOut: isShown, metrics: metrics, folderMetrics: folderMetrics)
+            HomeFolderZoom(items: pageItems, iconFrame: icon, folderSize: folder.size, tileIconCount: folder.items.count, tileMetrics: tileMetrics, isOut: isShown, metrics: metrics, folderMetrics: folderMetrics)
                 .opacity(showsPanel || isLetOut ? 0 : 1)
                 .animation(nil, value: showsPanel)
         }

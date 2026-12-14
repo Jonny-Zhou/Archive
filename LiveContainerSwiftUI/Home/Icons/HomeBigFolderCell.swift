@@ -54,8 +54,8 @@ struct HomeBigFolderCell: View {
             // icon then, and a tap opens the folder.
             if !model.isEditing {
                 let span = folder?.size.span ?? (columns: 1, rows: 1)
-                let items = Array((folder?.items ?? []).prefix(span.columns * span.rows))
-                let layout = HomeFolderTile.iconLayout(tileSize: size, span: span, count: items.count, metrics: metrics)
+                let layout = HomeFolderTile.iconLayout(tileSize: size, span: span, count: folder?.items.count ?? 0, metrics: metrics)
+                let items = Array((folder?.items ?? []).prefix(layout.centers.count))
                 ForEach(Array(items.enumerated()), id: \.element.id) { index, inner in
                     Button {
                         model.open(inner)
@@ -67,6 +67,18 @@ struct HomeBigFolderCell: View {
                     .buttonStyle(HomeIconButtonStyle())
                     .accessibilityLabel(model.title(of: inner))
                     .position(layout.centers[index])
+                }
+                // The thumbnail of the icons past the tile's slots opens
+                // the folder, as the glass around the icons does.
+                if let overflowCenter = layout.overflowCenter {
+                    Button(action: open) {
+                        Color.clear
+                            .frame(width: layout.side, height: layout.side)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(HomeIconButtonStyle())
+                    .accessibilityLabel(title)
+                    .position(overflowCenter)
                 }
             }
         }
