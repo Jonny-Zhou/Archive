@@ -5,28 +5,27 @@
 
 import SwiftUI
 
-/// Opens Settings or an app's settings over the Home Screen. On iOS 18 and
-/// later the screen zooms out of its icon and covers the Home Screen, the way
-/// an app opens, and swiping down closes it again. iOS 17 opens it as a sheet
-/// on iPhone. On an iPad, iOS 17's sheet would be a narrow card too small for
-/// Settings' sidebar, so there it covers the Home Screen too, without the zoom.
+/// Opens Settings or an app's settings over the Home Screen. The screen
+/// zooms out of its icon and covers the Home Screen, the way an app
+/// opens, and dragging it down closes it again. The zoom is the Home
+/// Screen's own (HomeZoomPresentedView) rather than the system's: the
+/// system's zoom shrinks the Home Screen into a frame of the window's
+/// background — white in Light Mode, black in Dark — around the whole
+/// screen. iOS 17 opens it as a sheet on iPhone. On an iPad, iOS 17's
+/// sheet would be a narrow card too small for Settings' sidebar, so
+/// there it covers the Home Screen too, with the same zoom.
 struct HomeScreenPresentation: ViewModifier {
     @Bindable var model: HomeScreenModel
     /// The namespace the icons are marked in as zoom sources.
     let zoomNamespace: Namespace.ID
 
     func body(content: Content) -> some View {
-        if #available(iOS 18.0, *) {
+        if Self.coversHomeScreen {
             content.fullScreenCover(item: $model.presentedScreen, onDismiss: model.presentedScreenDidClose) { screen in
-                HomePresentedScreenView(screen: screen)
-                    .navigationTransition(.zoom(sourceID: screen.id, in: zoomNamespace))
-            }
-        } else if SharedModel.isPhone {
-            content.sheet(item: $model.presentedScreen, onDismiss: model.presentedScreenDidClose) { screen in
-                HomePresentedScreenView(screen: screen)
+                HomeZoomPresentedView(screen: screen)
             }
         } else {
-            content.fullScreenCover(item: $model.presentedScreen, onDismiss: model.presentedScreenDidClose) { screen in
+            content.sheet(item: $model.presentedScreen, onDismiss: model.presentedScreenDidClose) { screen in
                 HomePresentedScreenView(screen: screen)
             }
         }

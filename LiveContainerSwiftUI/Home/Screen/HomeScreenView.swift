@@ -48,6 +48,16 @@ struct HomeScreenView: View {
             .allowsHitTesting(!model.isSearching)
             .accessibilityHidden(model.isSearching)
 
+            // A screen zooming open over the Home Screen dims it a
+            // little, by the zoom's progress. The Home Screen itself
+            // never shrinks, so no frame of window background shows
+            // around it as the system's zoom left.
+            Color.black
+                .opacity(0.22 * Double(model.presentedZoomProgress))
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+
             // Search's dimming covers the whole screen and only fades, so
             // it has no edge as search slides in. iPad has none.
             Color.black
@@ -105,8 +115,8 @@ struct HomeScreenView: View {
         .background {
             HomeWindowAppearance(isDark: !(model.isCoveredByScreen || model.isAddingWidget || model.isCustomizing || onboarding.coversHomeScreen))
         }
-        // The wallpaper behind the window's root view too, so a screen
-        // zooming open shrinks the Home Screen into its own picture
+        // The wallpaper behind the window's root view too, so a sheet
+        // shrinking the Home Screen settles it into its own picture
         // rather than into the window's white or black background.
         .background {
             HomeWindowBackground(

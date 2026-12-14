@@ -16,7 +16,7 @@ extension HomeScreenModel {
     /// back.
     func goHome() {
         if presentedScreen != nil {
-            presentedScreen = nil
+            dismissPresentedScreen()
             if isSearching {
                 closeSearch()
             }

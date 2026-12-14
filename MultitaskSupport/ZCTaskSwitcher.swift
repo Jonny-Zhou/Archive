@@ -61,6 +61,8 @@ private final class ZCSwitcherPlacement {
     /// The card's title in the overlay: its app's icon and name.
     var titleIconView: UIImageView?
     var titleLabel: UILabel?
+    /// The name's width at the title's font, measured once.
+    var titleNameWidth: CGFloat = 0
     /// The card's place in the deck, most recent first.
     var index = 0
     /// The card's preview rect on screen as last laid out.
@@ -243,6 +245,10 @@ final class ZCTaskSwitcherController: NSObject {
             scrollView?.isScrollEnabled = true
             isTransitioning = false
             ZCSwitcherLog.write("entrance done position=\(position.rawValue) frontFrame=\(placements.first?.view.frame ?? .zero) frontTransform=\(placements.first?.view.transform ?? .identity)")
+            for placement in placements {
+                let sceneFrame = placement.decoratedVC.appSceneVC.view?.frame ?? .zero
+                ZCSwitcherLog.write("card[\(placement.index)] \(placement.appName) alpha=\(placement.view.alpha) hidden=\(placement.view.isHidden) sceneFrame=\(sceneFrame) bounds=\(placement.view.bounds) preview=\(placement.previewRect)")
+            }
         }
         entrance.startAnimation()
         if !reduceMotion {
@@ -310,14 +316,26 @@ final class ZCTaskSwitcherController: NSObject {
         sceneView?.layer.maskedCorners = view.layer.maskedCorners
 
         // The window's decorations — its controls capsule, resize handle,
-        // border, drag strip, stash tab — are the subviews that are
-        // neither the app's scene nor arranged in the window's stack.
-        // They rest while the window is a card.
-        let arranged = (view as? UIStackView)?.arrangedSubviews ?? []
-        for subview in view.subviews where subview !== sceneView && !arranged.contains(subview) {
+        // border, drag strip, stash tab, window bar — rest while the
+        // window is a card: every subview but the app's scene and the
+        // views holding it. The scene's holders are spared by identity,
+        // not by position: a scene wrapped in a container must not lose
+        // its container to the hiding, or the card goes blank. Arranged
+        // subviews are hidden too, so a window bar's strip collapses and
+        // the scene fills the card instead of leaving a clear band the
+        // app behind shows through.
+        var sceneHolders = Set<ObjectIdentifier>()
+        var holder = sceneView
+        while let current = holder, current !== view {
+            sceneHolders.insert(ObjectIdentifier(current))
+            holder = current.superview
+        }
+        for subview in view.subviews where !sceneHolders.contains(ObjectIdentifier(subview)) {
             placement.decorations.append((subview, subview.isHidden))
             subview.isHidden = true
         }
+        let arrangedCount = (view as? UIStackView)?.arrangedSubviews.count ?? 0
+        ZCSwitcherLog.write("borrow structure \(placement.appName): subviews=\(view.subviews.count) arranged=\(arrangedCount) sceneDepth=\(sceneHolders.count) sceneFrame=\(sceneView?.frame ?? .zero) bounds=\(view.bounds)")
     }
 
     // MARK: - Silencing the borrowed windows' layers
@@ -430,12 +448,14 @@ final class ZCTaskSwitcherController: NSObject {
 
             let label = UILabel()
             label.text = placement.appName
-            label.font = .systemFont(ofSize: 14, weight: .semibold)
+            label.font = .systemFont(ofSize: 15, weight: .semibold)
             label.textColor = .white
             label.lineBreakMode = .byTruncatingTail
             label.numberOfLines = 1
             titles.addSubview(label)
             placement.titleLabel = label
+            placement.titleNameWidth = (placement.appName as NSString)
+                .size(withAttributes: [.font: label.font as Any]).width
         }
 
         let cardPan = UIPanGestureRecognizer(target: self, action: #selector(cardPanned(_:)))
@@ -480,8 +500,10 @@ final class ZCTaskSwitcherController: NSObject {
     // MARK: - Layout
 
     /// Puts every card where the deck's scroll position says, and its
-    /// title with it. Cards off the screen are left as they are until
-    /// they scroll back into reach.
+    /// title with it. Every card is placed on every pass, on screen or
+    /// not: a card left at a stale place, or with its scene drifted
+    /// inside its window, shows as a see-through or empty card when it
+    /// scrolls in, and with more than a few cards some always had.
     private func layoutDeck(pageFloat: CGFloat, animated: Bool) {
         guard let layout else { return }
         let frames = placements.map { placement in
@@ -492,46 +514,106 @@ final class ZCTaskSwitcherController: NSObject {
         CATransaction.setDisableActions(!animated)
         for (placement, frame) in zip(placements, frames) {
             placement.previewRect = frame.rect
-            let screen = CGRect(x: -layout.stride, y: 0,
-                                width: layout.screenSize.width + layout.stride * 2,
-                                height: layout.screenSize.height)
             // A card on its way out, or springing back from a drag, is
             // placed by its own animation until it settles.
-            if placement.isClosing || placement.reboundAnimator != nil {
-                continue
-            }
-            if frame.rect.intersects(screen) || placement === draggedPlacement {
+            if !placement.isClosing && placement.reboundAnimator == nil {
                 place(placement, frame: frame)
             }
             let nextLeft = placement.index + 1 < frames.count ? frames[placement.index + 1].rect.minX : nil
-            let title = layout.titleFrame(cardRect: frame.rect, scale: frame.scale, nextCardLeft: nextLeft)
+            let title = layout.titleFrame(cardRect: frame.rect, scale: frame.scale,
+                                          nextCardLeft: nextLeft, nameWidth: placement.titleNameWidth)
             placement.titleIconView?.frame = title.iconFrame
             placement.titleIconView?.alpha = title.iconAlpha
             placement.titleLabel?.frame = title.nameFrame
             placement.titleLabel?.alpha = title.nameAlpha
         }
+        assertStackOrder()
         CATransaction.commit()
     }
 
-    /// Sets one card's window and shadow at a laid-out frame.
+    /// Keeps the cards stacked as the deck wants them — each card over
+    /// its shadow, later cards over earlier ones — putting the order
+    /// back if anything disturbed it.
+    private func assertStackOrder() {
+        guard let hostView = dockManager?.windowHostingView, let backdrop else { return }
+        var expected: [UIView] = [backdrop]
+        for placement in placements {
+            if let shadow = placement.shadowView {
+                expected.append(shadow)
+            }
+            expected.append(placement.view)
+        }
+        let present = hostView.subviews.filter { expected.contains($0) }
+        guard present != expected else { return }
+        ZCSwitcherLog.write("stack order repaired: was \(present.count) of \(expected.count) in place")
+        var below: UIView = backdrop
+        for placement in placements {
+            if let shadow = placement.shadowView {
+                hostView.insertSubview(shadow, aboveSubview: below)
+                below = shadow
+            }
+            hostView.insertSubview(placement.view, aboveSubview: below)
+            below = placement.view
+        }
+    }
+
+    /// Sets one card's window and shadow at a laid-out frame, and holds
+    /// the card to what a card is: shown, opaque, its scene filling it.
+    /// A hosted scene's rendering can lapse or its frame drift while
+    /// many cards stand; re-asserting on every pass keeps every card
+    /// whole without waiting for the next scroll to repair it.
     private func place(_ placement: ZCSwitcherPlacement,
                        frame: (rect: CGRect, scale: CGFloat, zIndex: Int)) {
         let view = placement.view
         let bounds = view.bounds.size
         guard bounds.width > 0, bounds.height > 0 else { return }
+        if view.isHidden {
+            view.isHidden = false
+            ZCSwitcherLog.write("repair \(placement.appName): window was hidden")
+        }
+        if view.alpha != 1 {
+            view.alpha = 1
+        }
+        assertSceneFills(placement)
         let fitScale = frame.rect.width / bounds.width * frame.scale
         view.center = CGPoint(x: frame.rect.midX, y: frame.rect.midY + placement.dragOffsetY)
         view.transform = CGAffineTransform(scaleX: fitScale, y: fitScale)
-        let radius = ZCSwitcherMetrics.previewCornerRadius / max(fitScale, 0.01)
+        // The radius in the window's own coordinates: on screen it is
+        // the layout's share of the card's width, whatever the window's
+        // size or the card's scale.
+        let radius = ZCSwitcherMetrics.previewCornerShare * bounds.width
         view.layer.cornerRadius = radius
         placement.decoratedVC.appSceneVC.view?.layer.cornerRadius = radius
         if let shadow = placement.shadowView {
             let scaled = frame.rect.insetBy(dx: -frame.rect.width * (frame.scale - 1) / 2,
                                             dy: -frame.rect.height * (frame.scale - 1) / 2)
             shadow.frame = scaled.offsetBy(dx: 0, dy: placement.dragOffsetY)
+            shadow.alpha = 1
             shadow.layer.shadowPath = UIBezierPath(
                 roundedRect: shadow.bounds,
-                cornerRadius: ZCSwitcherMetrics.previewCornerRadius).cgPath
+                cornerRadius: ZCSwitcherMetrics.previewCornerShare * scaled.width).cgPath
+        }
+    }
+
+    /// Holds the scene to filling its window, level by level from the
+    /// scene up to the window: a scene left inset by a window bar's
+    /// strip, or drifted by its own layout while borrowed, leaves part
+    /// of the card clear for the app behind to show through.
+    private func assertSceneFills(_ placement: ZCSwitcherPlacement) {
+        guard let sceneView = placement.decoratedVC.appSceneVC.view else { return }
+        var child: UIView = sceneView
+        while let parent = child.superview, parent !== placement.view.superview {
+            if child.frame != parent.bounds {
+                ZCSwitcherLog.write("repair \(placement.appName): scene level frame \(child.frame) -> \(parent.bounds)")
+                child.frame = parent.bounds
+            }
+            if parent === placement.view {
+                break
+            }
+            child = parent
+        }
+        if !sceneView.layer.masksToBounds {
+            sceneView.layer.masksToBounds = true
         }
     }
 
@@ -889,6 +971,10 @@ final class ZCTaskSwitcherController: NSObject {
             return
         }
         guard !isTransitioning else { return }
+        // Hold every card to its place once a second as well: a scene
+        // whose rendering lapsed or whose frame drifted between scrolls
+        // is put back before it can be seen wrong.
+        layoutDeck(pageFloat: currentPageFloat, animated: false)
         let gone = placements.filter { placement in
             !placement.isStillValid
                 || dockManager.apps.contains { $0.appUUID == placement.appUUID && $0.view === placement.view } == false

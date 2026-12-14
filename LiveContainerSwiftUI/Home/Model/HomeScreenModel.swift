@@ -112,6 +112,18 @@ final class HomeScreenModel {
 
     /// The screen open over the Home Screen, such as Settings.
     var presentedScreen: HomePresentedScreen?
+    /// The frame of the icon the presented screen zoomed out of, on
+    /// screen, for its zoom in and out. Zero when the icon isn't
+    /// showing, and the zoom then comes from the screen's middle.
+    var presentedSourceFrame = CGRect.zero
+    /// How far the presented screen's zoom has come, from 0 at its
+    /// icon to 1 covering the screen. The Home Screen dims by it, and
+    /// a drag down on the screen moves it.
+    var presentedZoomProgress: CGFloat = 0
+    /// Whether the presented screen is zooming back into its icon. The
+    /// screen's view plays the zoom out and then lets the model close
+    /// it, so the cover itself never animates.
+    var isDismissingPresentedScreen = false
     /// Whether a screen covers the Home Screen completely, from the moment it
     /// opens until it has closed. The status bar then follows that screen's
     /// appearance instead of the Home Screen's dark one.
@@ -337,7 +349,7 @@ final class HomeScreenModel {
     /// Ends edit mode, closes search and closes the screen open over the Home
     /// Screen, so it shows what a link just started, such as an install.
     func showHomeScreen() {
-        presentedScreen = nil
+        finishDismissingPresentedScreen()
         if isSearching {
             closeSearch()
         }

@@ -134,14 +134,53 @@ extension HomeScreenModel {
 
     // MARK: Screens over the Home Screen
 
-    /// Opens a screen over the Home Screen. From iOS 18 it zooms out of its
-    /// icon and covers the screen, and so it does on iPad on iOS 17, so the
-    /// status bar follows it from then on.
+    /// Opens a screen over the Home Screen. It zooms out of its icon
+    /// and covers the screen, as an app opens, and so it does on iPad
+    /// on iOS 17, so the status bar follows it from then on. The zoom
+    /// is the Home Screen's own (HomeZoomPresentedView): the system's
+    /// zoom shrinks the Home Screen into a frame of the window's
+    /// background, white in Light Mode and black in Dark, which no
+    /// wallpaper behind the window could cover.
     func present(_ screen: HomePresentedScreen) {
         if HomeScreenPresentation.coversHomeScreen {
             isCoveredByScreen = true
         }
-        presentedScreen = screen
+        presentedSourceFrame = screen.sourceItem.flatMap(iconFrame(of:)) ?? centeredIconFrame()
+        presentedZoomProgress = 0
+        isDismissingPresentedScreen = false
+        if HomeScreenPresentation.coversHomeScreen {
+            // The cover itself doesn't animate; the zoom inside it does.
+            withTransaction(.noAnimation) {
+                presentedScreen = screen
+            }
+        } else {
+            presentedScreen = screen
+        }
+    }
+
+    /// Closes the screen over the Home Screen: it zooms back into its
+    /// icon first, and the screen's view lets the model finish the
+    /// close once the zoom has played. Where the screen is a sheet
+    /// (iPhone on iOS 17), it closes as sheets do.
+    func dismissPresentedScreen() {
+        guard presentedScreen != nil else {
+            return
+        }
+        if HomeScreenPresentation.coversHomeScreen {
+            isDismissingPresentedScreen = true
+        } else {
+            presentedScreen = nil
+        }
+    }
+
+    /// Finishes closing the presented screen once its zoom out has
+    /// played: the cover goes away without animating, as it came.
+    func finishDismissingPresentedScreen() {
+        isDismissingPresentedScreen = false
+        presentedZoomProgress = 0
+        withTransaction(.noAnimation) {
+            presentedScreen = nil
+        }
     }
 
     /// Hands the status bar back to the Home Screen once the screen over it
@@ -186,7 +225,7 @@ extension HomeScreenModel {
     /// Closes an app's settings, as the app asks before it hides itself.
     func closeAppSettings() {
         if case .appSettings = presentedScreen {
-            presentedScreen = nil
+            dismissPresentedScreen()
         }
     }
 
@@ -287,7 +326,7 @@ extension HomeScreenModel {
     /// open over the Home Screen, where the new app shows as it installs.
     func addApp(_ addition: HomeAddition) {
         pendingAddition = addition
-        presentedScreen = nil
+        dismissPresentedScreen()
     }
 
     /// Opens the photo picker to choose a wallpaper, from the Settings

@@ -19,29 +19,31 @@ import Foundation
 /// The switcher's tunable numbers, in one place.
 enum ZCSwitcherMetrics {
     /// Card width as a share of the screen's, in portrait.
-    static let cardWidthShare: CGFloat = 0.72
+    static let cardWidthShare: CGFloat = 0.78
     /// Card width as a share of the card height, in landscape.
     static let landscapeCardWidthShare: CGFloat = 0.78
     /// Card height as a share of the screen's, at most.
-    static let cardHeightShare: CGFloat = 0.7
+    static let cardHeightShare: CGFloat = 0.72
     /// Room kept between the card area's bottom and the card, for the
     /// title bar and air.
     static let cardAreaBottomRoom: CGFloat = 50
     /// The step from one card's place to the next, as a share of the card
     /// width: less than a card, so cards overlap as iOS's do.
-    static let strideShare: CGFloat = 0.77
+    static let strideShare: CGFloat = 0.80
     /// How far right of center the focused card sits, as a share of the
     /// card width, so the stack of earlier cards has room on the left.
-    static let centerOffsetShare: CGFloat = 0.125
+    static let centerOffsetShare: CGFloat = 0.10
     /// Where the cards' center sits down the card area.
-    static let centerYShare: CGFloat = 0.52
+    static let centerYShare: CGFloat = 0.53
     /// The focused card's center is kept this many half-heights above the
     /// area's bottom at most.
     static let centerYBottomFactor: CGFloat = 1.018
     /// The title bar's height above each preview.
-    static let titleBarHeight: CGFloat = 34
-    /// The preview's corner radius.
-    static let previewCornerRadius: CGFloat = 28
+    static let titleBarHeight: CGFloat = 38
+    /// The preview's corner radius, as a share of the card's width: the
+    /// large continuous corners iOS's switcher gives its cards, in step
+    /// with the screen's own.
+    static let previewCornerShare: CGFloat = 0.105
     /// The stack's fold: cards before the focus are squeezed by
     /// stride * rel / (1 - fold * rel), which at rel = 0 has derivative 1,
     /// so their speed matches the scroll's at the focus.
@@ -49,8 +51,8 @@ enum ZCSwitcherMetrics {
     /// How much cards grow or shrink away from the focus.
     static let scalePerPage: CGFloat = 0.018
     /// The title icon's size and corner radius.
-    static let titleIconSize: CGFloat = 25
-    static let titleIconCornerRadius: CGFloat = 6
+    static let titleIconSize: CGFloat = 29
+    static let titleIconCornerRadius: CGFloat = 7
     /// Room the title keeps from the screen's edges and the next card.
     static let titleEdgeInset: CGFloat = 12
     static let titleNextCardGap: CGFloat = 5
@@ -59,9 +61,6 @@ enum ZCSwitcherMetrics {
     static let titleIconFadeSpan: CGFloat = 9
     static let titleNameFadeStart: CGFloat = 48
     static let titleNameFadeSpan: CGFloat = 20
-    /// The title name's width is the visible width less this, for the icon
-    /// and the space after it.
-    static let titleNameInset: CGFloat = 33
     /// A flick faster than this (points per millisecond, as UIKit reports
     /// it) turns a page; slower, the deck settles on the nearest card.
     static let flickVelocity: CGFloat = 0.25
@@ -101,6 +100,8 @@ struct ZCSwitcherLayout {
     let stride: CGFloat
     /// The focused card's center.
     let center: CGPoint
+    /// The cards' corner radius on screen, from their width.
+    let cornerRadius: CGFloat
     /// How many cards there are.
     let cardCount: Int
 
@@ -117,6 +118,7 @@ struct ZCSwitcherLayout {
             ? ZCSwitcherMetrics.landscapeCardWidthShare * cardHeight
             : ZCSwitcherMetrics.cardWidthShare * screenSize.width
         cardSize = CGSize(width: cardWidth, height: max(cardHeight, 1))
+        cornerRadius = cardWidth * ZCSwitcherMetrics.previewCornerShare
         stride = ZCSwitcherMetrics.strideShare * cardWidth
         let centerX = screenSize.width / 2
             + (cardCount > 1 ? ZCSwitcherMetrics.centerOffsetShare * cardWidth : 0)
@@ -163,12 +165,14 @@ struct ZCSwitcherLayout {
         return (rect, scale, index + 2)
     }
 
-    /// Where a card's title sits and how strongly it shows: the title
-    /// follows the part of the card that can be seen, as iOS's does, so a
-    /// card folded into the stack shows its name only as it emerges.
+    /// Where a card's title sits and how strongly it shows: the icon and
+    /// name centered over the card, as iOS centers them, the group kept
+    /// on screen, and fading as the card is covered or leaves, so a card
+    /// folded into the stack shows its name only as it emerges.
     /// `nextCardLeft` is the next card's left edge on screen, or nil for
-    /// the last card.
-    func titleFrame(cardRect: CGRect, scale: CGFloat, nextCardLeft: CGFloat?)
+    /// the last card. `nameWidth` is the name's width at the title's
+    /// font, measured by the caller.
+    func titleFrame(cardRect: CGRect, scale: CGFloat, nextCardLeft: CGFloat?, nameWidth: CGFloat)
         -> (iconFrame: CGRect, nameFrame: CGRect, iconAlpha: CGFloat, nameAlpha: CGFloat) {
         let visibleLeft = max(cardRect.minX, ZCSwitcherMetrics.titleEdgeInset)
         var visibleRight = min(cardRect.maxX, screenSize.width - ZCSwitcherMetrics.titleEdgeInset)
@@ -178,18 +182,26 @@ struct ZCSwitcherLayout {
         let visibleWidth = max(visibleRight - visibleLeft, 0)
         let iconAlpha = clamp((visibleWidth - ZCSwitcherMetrics.titleIconFadeStart)
                               / ZCSwitcherMetrics.titleIconFadeSpan)
-        let nameWidth = visibleWidth / max(scale, 0.01) - ZCSwitcherMetrics.titleNameInset
-        let nameAlpha = clamp((nameWidth - ZCSwitcherMetrics.titleNameFadeStart)
-                              / ZCSwitcherMetrics.titleNameFadeSpan) * iconAlpha
-        let barTop = cardRect.minY - ZCSwitcherMetrics.titleBarHeight
         let iconSize = ZCSwitcherMetrics.titleIconSize
-        let iconFrame = CGRect(x: visibleLeft,
+        let gap: CGFloat = 7
+        // The name is cut to fit the card's width, less the icon, the gap
+        // and a margin at each end.
+        let maxNameWidth = max(cardRect.width - iconSize - gap - 24, 0)
+        let shownNameWidth = min(nameWidth, maxNameWidth)
+        let nameAlpha = clamp((shownNameWidth - ZCSwitcherMetrics.titleNameFadeStart)
+                              / ZCSwitcherMetrics.titleNameFadeSpan) * iconAlpha
+        let groupWidth = iconSize + gap + shownNameWidth
+        let edge = ZCSwitcherMetrics.titleEdgeInset
+        let groupCenterX = min(max(cardRect.midX, edge + groupWidth / 2),
+                               screenSize.width - edge - groupWidth / 2)
+        let barTop = cardRect.minY - ZCSwitcherMetrics.titleBarHeight
+        let iconFrame = CGRect(x: groupCenterX - groupWidth / 2,
                                y: barTop + (ZCSwitcherMetrics.titleBarHeight - iconSize) / 2,
                                width: iconSize,
                                height: iconSize)
-        let nameFrame = CGRect(x: visibleLeft + iconSize + 7,
+        let nameFrame = CGRect(x: iconFrame.maxX + gap,
                                y: barTop + (ZCSwitcherMetrics.titleBarHeight - 24) / 2,
-                               width: max(nameWidth, 0),
+                               width: shownNameWidth,
                                height: 24)
         return (iconFrame, nameFrame, iconAlpha, nameAlpha)
     }

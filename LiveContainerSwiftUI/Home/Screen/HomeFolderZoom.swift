@@ -76,7 +76,8 @@ struct HomeFolderZoom: View {
             guard index < span.columns * span.rows else {
                 return CGPoint(x: iconFrame.midX, y: iconFrame.midY)
             }
-            let center = HomeFolderTile.iconCenter(column: index % span.columns, row: index / span.columns, metrics: tileMetrics ?? metrics)
+            let layout = HomeFolderTile.iconLayout(tileSize: iconFrame.size, span: span, metrics: tileMetrics ?? metrics)
+            let center = layout.centers[index]
             return CGPoint(x: iconFrame.minX + center.x, y: iconFrame.minY + center.y)
         }
         let gap = HomeDesign.folderMini(iconSize: iconFrame.width).gap
@@ -98,7 +99,12 @@ struct HomeFolderZoom: View {
         guard folderSize != .oneByOne else {
             return miniScale
         }
-        return index < folderSize.capacity ? HomeFolderTile.iconScale : 0.2
+        guard index < folderSize.capacity else {
+            return 0.2
+        }
+        let tileMetrics = tileMetrics ?? metrics
+        let layout = HomeFolderTile.iconLayout(tileSize: iconFrame.size, span: folderSize.span, metrics: tileMetrics)
+        return layout.side / metrics.iconSize
     }
 
     private func app(for item: HomeItem) -> LCAppModel? {

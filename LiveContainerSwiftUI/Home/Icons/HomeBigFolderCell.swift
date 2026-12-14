@@ -55,17 +55,18 @@ struct HomeBigFolderCell: View {
             if !model.isEditing {
                 let span = folder?.size.span ?? (columns: 1, rows: 1)
                 let items = Array((folder?.items ?? []).prefix(span.columns * span.rows))
+                let layout = HomeFolderTile.iconLayout(tileSize: size, span: span, metrics: metrics)
                 ForEach(Array(items.enumerated()), id: \.element.id) { index, inner in
                     Button {
                         model.open(inner)
                     } label: {
                         Color.clear
-                            .frame(width: metrics.iconSize, height: metrics.iconSize)
+                            .frame(width: layout.side, height: layout.side)
                             .contentShape(.rect)
                     }
                     .buttonStyle(HomeIconButtonStyle())
                     .accessibilityLabel(model.title(of: inner))
-                    .position(HomeFolderTile.iconCenter(column: index % span.columns, row: index / span.columns, metrics: metrics))
+                    .position(layout.centers[index])
                 }
             }
         }
