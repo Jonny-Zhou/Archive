@@ -48,49 +48,41 @@ struct HomeAppMenu: View {
             .pickerStyle(.menu)
         }
 
-        Section {
-            Button("zc.home.runSingleTask".loc, systemImage: "play.fill", action: openSingleTask)
-            Button("zc.home.runSmallWindow".loc, systemImage: "macwindow", action: openInSmallWindow)
-                .disabled(!model.canRunWithMultitasking(app))
-            if SharedModel.isPhone {
-                // An iPhone has no windows: an app with multitasking fills the
-                // screen, or a half of the split screen.
-                Button("zc.home.openInSplitScreen".loc, systemImage: "rectangle.split.1x2", action: openInSplitScreen)
-                    .disabled(!model.canOpenInSplitScreen(app))
-                Toggle("zc.home.openWithMultitasking".loc, systemImage: "square.on.square", isOn: $app.opensInWindow)
-            } else {
-                Toggle("zc.home.openInWindow".loc, systemImage: "macwindow", isOn: $app.opensInWindow)
-            }
-            Button("zc.home.openInNewContainer".loc, systemImage: "plus.square.on.square", action: openInNewContainer)
+        Button("zc.home.runSingleTask".loc, systemImage: "play.fill", action: openSingleTask)
+        Button("zc.home.runSmallWindow".loc, systemImage: "macwindow", action: openInSmallWindow)
+            .disabled(!model.canRunWithMultitasking(app))
+        if SharedModel.isPhone {
+            // An iPhone has no windows: an app with multitasking fills the
+            // screen, or a half of the split screen.
+            Button("zc.home.openInSplitScreen".loc, systemImage: "rectangle.split.1x2", action: openInSplitScreen)
+                .disabled(!model.canOpenInSplitScreen(app))
+            Toggle("zc.home.openWithMultitasking".loc, systemImage: "square.on.square", isOn: $app.opensInWindow)
+        } else {
+            Toggle("zc.home.openInWindow".loc, systemImage: "macwindow", isOn: $app.opensInWindow)
         }
+        Button("zc.home.openInNewContainer".loc, systemImage: "plus.square.on.square", action: openInNewContainer)
 
-        Section {
-            if !app.uiIsShared, app.uiSelectedContainer != nil {
-                Button("lc.appBanner.openDataFolder".loc, systemImage: "folder", action: openDataFolder)
-            }
-            if isOnHomeScreen {
-                addToFolderMenu
-            }
-            Button("lc.appBanner.addToHomeScreen".loc, systemImage: "plus.app", action: addToHomeScreen)
+        if !app.uiIsShared, app.uiSelectedContainer != nil {
+            Button("lc.appBanner.openDataFolder".loc, systemImage: "folder", action: openDataFolder)
         }
-
-        Section {
-            Button("zc.home.renameApp".loc, systemImage: "pencil", action: renameApp)
-            Button("zc.home.changeIcon".loc, systemImage: "photo", action: changeIcon)
-            if HomeAppCustomizationStore.shared.hasCustomization(for: app) {
-                Button("zc.home.resetNameAndIcon".loc, systemImage: "arrow.uturn.backward", action: resetCustomization)
-            }
-            Button("zc.home.appSettings".loc, systemImage: "gearshape", action: showSettings)
+        if isOnHomeScreen {
+            addToFolderMenu
         }
+        Button("lc.appBanner.addToHomeScreen".loc, systemImage: "plus.app", action: addToHomeScreen)
 
-        Section {
-            HomeLockMenu(app: app)
-            if showsEditHomeScreen {
-                Button("zc.home.editHomeScreen".loc, systemImage: .homeScreenSymbol, action: model.beginEditingAfterMenu)
-            }
-            if !app.uiIsShared {
-                Button("zc.home.removeApp".loc, systemImage: "minus.circle", role: .destructive, action: requestRemoval)
-            }
+        Button("zc.home.renameApp".loc, systemImage: "pencil", action: renameApp)
+        Button("zc.home.changeIcon".loc, systemImage: "photo", action: changeIcon)
+        if HomeAppCustomizationStore.shared.hasCustomization(for: app) {
+            Button("zc.home.resetNameAndIcon".loc, systemImage: "arrow.uturn.backward", action: resetCustomization)
+        }
+        Button("zc.home.appSettings".loc, systemImage: "gearshape", action: showSettings)
+
+        HomeLockMenu(app: app)
+        if showsEditHomeScreen {
+            Button("zc.home.editHomeScreen".loc, systemImage: .homeScreenSymbol, action: model.beginEditingAfterMenu)
+        }
+        if !app.uiIsShared {
+            Button("zc.home.removeApp".loc, systemImage: "minus.circle", role: .destructive, action: requestRemoval)
         }
     }
 
