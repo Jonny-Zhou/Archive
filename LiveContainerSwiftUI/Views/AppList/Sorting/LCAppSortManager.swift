@@ -84,20 +84,11 @@ class LCAppSortManager: ObservableObject {
     
     init() {
         self.customSortOrder = LCUtils.appGroupUserDefault.array(forKey: "LCCustomSortOrder") as? [String] ?? []
-        // Drag-to-reorder is gone (Jonny 2026-12-13,
-        // #64 follow-up: too buggy — folders are
-        // managed from the long-press menu again),
-        // and with it the 自定义 sort. A stored
-        // custom selection migrates to installation
-        // date; the stored manual order itself is
-        // kept on disk, just never applied. The
-        // .custom case stays in the enum so the
-        // stored raw value still decodes for this
-        // migration; the sort menu no longer
-        // offers it.
-        if appSortType == .custom {
-            appSortType = .installationDate
-        }
+        // 自定义 sort restored (Jonny 2026-12-15):
+        // the menu offers it again and the reorder
+        // panel (LCCustomSortView) maintains the
+        // manual order. A stored custom selection
+        // is honoured as-is.
         
         DataManager.shared.model.$apps
             .sink { newValue in

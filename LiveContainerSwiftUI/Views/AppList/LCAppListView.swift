@@ -180,6 +180,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     
 
     @State private var layoutSettingsPresent = false
+    @State private var customSortViewPresent = false
     @State private var runningAppsTick = 0
     // Last grid tap outcome per app, for double-fire
     // dedupe (Ann 2026-12-13 review).
@@ -464,18 +465,30 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
-                        // No 自定义 entry (Jonny
-                        // 2026-12-13, #64 follow-up):
-                        // drag-to-reorder is gone, so
-                        // there is no manual order to
-                        // select; a stored custom
-                        // selection migrates to
-                        // installation date at launch
-                        // (see LCAppSortManager).
+                        // 自定义 restored (Jonny
+                        // 2026-12-15): picking it opens
+                        // the original reorder panel;
+                        // while custom is active the
+                        // menu also offers 管理自定义排序
+                        // to reopen it.
                         Picker("Sort by", selection: $sharedAppSortManager.appSortType) {
-                            ForEach(AppSortType.allCases.filter { $0 != .custom }, id: \.self) { sortType in
+                            ForEach(AppSortType.allCases, id: \.self) { sortType in
                                 Label(sortType.displayName, systemImage: sortType.systemImage)
                                     .tag(sortType)
+                            }
+                        }
+                        .onChange(of: sharedAppSortManager.appSortType) { newValue in
+                            if newValue == .custom {
+                                customSortViewPresent = true
+                            }
+                        }
+                        if sharedAppSortManager.appSortType == .custom {
+                            Divider()
+
+                            Button {
+                                customSortViewPresent = true
+                            } label: {
+                                Label("lc.appList.sort.customManage".loc, systemImage: "slider.horizontal.3")
                             }
                         }
                         Divider()
@@ -632,6 +645,9 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         }
         .fullScreenCover(isPresented: $safariViewOpened) {
             SafariView(url: $safariViewURL)
+        }
+        .sheet(isPresented: $customSortViewPresent) {
+            LCCustomSortView()
         }
         .sheet(isPresented: $helpPresent) {
             LCHelpView(isPresent: $helpPresent)
