@@ -21,12 +21,12 @@
       "versionDate": "2026-12-14T11:39:01Z",
       "versionDescription": "多任务切换器滑动时卡片改用静态画面、更顺滑，个别卡片只有图标没有名称的问题已修复；大文件夹里的图标按格子平分排版，装不下的应用收进最后一格的缩略图；拖图标时用第二根手指划桌面就能换页，不用再贴屏幕边缘等",
       "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
-      "size": 11378051,
+      "size": 11440890,
       "versions": [
         {
           "version": "2.0.0.30",
           "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
-          "size": 11378051,
+          "size": 11440890,
           "localizedDescription": "多任务切换器滑动时卡片改用静态画面、更顺滑，个别卡片只有图标没有名称的问题已修复；大文件夹里的图标按格子平分排版，装不下的应用收进最后一格的缩略图；拖图标时用第二根手指划桌面就能换页，不用再贴屏幕边缘等",
           "date": "2026-12-14T11:39:01Z"
         },
