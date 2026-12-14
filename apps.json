@@ -17,12 +17,20 @@
       "tintColor": "#CE55A2",
       "screenshotURLs": [],
       "category": "utilities",
-      "version": "2.0.6.22",
-      "versionDate": "2026-12-14T07:22:55Z",
-      "versionDescription": "长按菜单原生样式，编辑壁纸直达选图，动画管理子菜单，添加 App 二级菜单，版本号去括号",
+      "version": "2.0.6.23",
+      "versionDate": "2026-12-14T07:53:07Z",
+      "versionDescription": "主页键双击卡片切换器，TweakLoader 更新后自动签名，版本号去括号，菜单图标单色，动画子菜单可切换效果",
       "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
-      "size": 11287123,
+      "size": 11327883,
       "versions": [
+        {
+          "version": "2.0.6.23",
+          "date": "2026-12-14T07:53:07Z",
+          "localizedDescription": "主页键双击卡片切换器，TweakLoader 更新后自动签名，版本号去括号，菜单图标单色，动画子菜单可切换效果",
+          "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
+          "size": 11327883,
+          "minOSVersion": "17.0"
+        },
         {
           "version": "2.0.6.22",
           "buildVersion": "2.0.6.22",
