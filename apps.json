@@ -17,12 +17,20 @@
       "tintColor": "#CE55A2",
       "screenshotURLs": [],
       "category": "utilities",
-      "version": "2.0.0.31",
-      "versionDate": "2026-12-14T12:04:41Z",
-      "versionDescription": "大文件夹 4×4 图标与 4×2 同比例、不再缩小；装不下的图标收进最后一格的三图标重叠堆，点它打开文件夹；调文件夹大小时图标平滑重排，不再短暂叠成一团",
+      "version": "2.0.0.32",
+      "versionDate": "2026-12-14T12:24:56Z",
+      "versionDescription": "2.0.0.32：大文件夹装不下的图标改回 2×2 小图标缩略图；调文件夹大小时图标跟随瓷砖同步缩放，不再先跳变；拖动设置图标时不再有黑色方影",
       "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
-      "size": 11381142,
+      "size": 11443633,
       "versions": [
+        {
+          "version": "2.0.0.32",
+          "date": "2026-12-14T12:24:56Z",
+          "localizedDescription": "2.0.0.32：大文件夹装不下的图标改回 2×2 小图标缩略图；调文件夹大小时图标跟随瓷砖同步缩放，不再先跳变；拖动设置图标时不再有黑色方影",
+          "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
+          "size": 11443633,
+          "minOSVersion": "17.0"
+        },
         {
           "version": "2.0.0.31",
           "date": "2026-12-14T12:04:41Z",
