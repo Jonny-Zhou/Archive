@@ -25,23 +25,32 @@ struct HomeFolderTile: View {
     let metrics: HomeMetrics
     /// Whether the apps' icons show in their dark versions.
     let darkModeIcon: Bool
+    /// While the folder changes size, where it is coming from: its
+    /// old span and the size the tile had when the change began,
+    /// with the size it is heading to. The icons' places are
+    /// interpolated between the old layout and the new by the
+    /// resize's own progress, so no icon ever jumps between a
+    /// slot and the overflow grid mid-animation.
+    var resizeFrom: (span: (columns: Int, rows: Int), size: CGSize, target: CGSize)? = nil
 
     var body: some View {
         let span = folder?.size.span ?? (columns: 1, rows: 1)
         let allItems = folder?.items ?? []
         let layout = Self.iconLayout(tileSize: size, span: span, count: allItems.count, metrics: metrics)
+        let blend = resizeBlend(span: span, count: allItems.count)
 
         // Every icon stays in the tree for as long as it's in the
         // folder, at a slot, in the overflow grid, or tucked away
         // invisible behind the grid. A resize only moves, shrinks
-        // and fades these same views in the one animation, so no
-        // icon is ever inserted or removed mid-resize and no
-        // half-gone copy is left lingering where its slot used
-        // to be.
+        // and fades these same views, interpolated between the
+        // old and new layouts by the resize's progress, so no
+        // icon is ever inserted, removed or teleported mid-resize
+        // and no half-gone copy is left lingering where its slot
+        // used to be.
         ZStack(alignment: .topLeading) {
             ForEach(Array(allItems.enumerated()), id: \.element.id) { index, item in
-                let placement = Self.placement(index: index, layout: layout)
-                HomeFolderMiniIcon(item: item, size: layout.side, darkModeIcon: darkModeIcon)
+                let placement = blendedPlacement(index: index, layout: layout, blend: blend)
+                HomeFolderMiniIcon(item: item, size: placement.side, darkModeIcon: darkModeIcon)
                     .scaleEffect(placement.scale)
                     .opacity(placement.opacity)
                     .position(placement.center)
@@ -49,8 +58,56 @@ struct HomeFolderTile: View {
             }
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
+        .clipShape(RoundedRectangle(cornerRadius: metrics.folderTileCornerRadius(tileSize: size), style: .continuous))
         .homeFolderGlass(cornerRadius: metrics.folderTileCornerRadius(tileSize: size))
         .accessibilityHidden(true)
+    }
+
+    /// The old and new layouts and the resize's progress between
+    /// them, while a resize is in flight.
+    private func resizeBlend(span: (columns: Int, rows: Int), count: Int)
+        -> (from: (side: CGFloat, centers: [CGPoint], overflowCenter: CGPoint?, lastSlotCenter: CGPoint),
+            to: (side: CGFloat, centers: [CGPoint], overflowCenter: CGPoint?, lastSlotCenter: CGPoint),
+            progress: CGFloat)? {
+        guard let resizeFrom else { return nil }
+        let from = Self.iconLayout(tileSize: resizeFrom.size, span: resizeFrom.span, count: count, metrics: metrics)
+        let to = Self.iconLayout(tileSize: resizeFrom.target, span: span, count: count, metrics: metrics)
+        let dw = resizeFrom.target.width - resizeFrom.size.width
+        let dh = resizeFrom.target.height - resizeFrom.size.height
+        let progress: CGFloat
+        if abs(dw) > 0.5 {
+            progress = (size.width - resizeFrom.size.width) / dw
+        } else if abs(dh) > 0.5 {
+            progress = (size.height - resizeFrom.size.height) / dh
+        } else {
+            progress = 1
+        }
+        return (from, to, min(max(progress, 0), 1))
+    }
+
+    /// An icon's place, interpolated between its old and new
+    /// layouts while a resize is in flight, its settled place
+    /// otherwise.
+    private func blendedPlacement(index: Int,
+                                  layout: (side: CGFloat, centers: [CGPoint], overflowCenter: CGPoint?, lastSlotCenter: CGPoint),
+                                  blend: (from: (side: CGFloat, centers: [CGPoint], overflowCenter: CGPoint?, lastSlotCenter: CGPoint),
+                                          to: (side: CGFloat, centers: [CGPoint], overflowCenter: CGPoint?, lastSlotCenter: CGPoint),
+                                          progress: CGFloat)?)
+        -> (center: CGPoint, scale: CGFloat, opacity: Double, side: CGFloat) {
+        guard let blend else {
+            let p = Self.placement(index: index, layout: layout)
+            return (p.center, p.scale, p.opacity, layout.side)
+        }
+        let a = Self.placement(index: index, layout: blend.from)
+        let b = Self.placement(index: index, layout: blend.to)
+        let t = blend.progress
+        return (
+            CGPoint(x: a.center.x + (b.center.x - a.center.x) * t,
+                    y: a.center.y + (b.center.y - a.center.y) * t),
+            a.scale + (b.scale - a.scale) * t,
+            a.opacity + (b.opacity - a.opacity) * Double(t),
+            blend.from.side + (blend.to.side - blend.from.side) * t
+        )
     }
 
     /// Where the `index`-th icon stands in `layout`: at its slot

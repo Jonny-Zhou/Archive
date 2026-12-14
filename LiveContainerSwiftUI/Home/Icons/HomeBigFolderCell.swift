@@ -40,9 +40,17 @@ struct HomeBigFolderCell: View, Animatable {
     @Environment(SystemAppearance.self) private var system
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    /// While the folder changes size, the span and tile size it
+    /// is coming from and the size it is heading to, so the tile
+    /// can interpolate its icons between the two layouts instead
+    /// of jumping them between slots and the overflow grid.
+    @State private var resizeFrom: (span: (columns: Int, rows: Int), size: CGSize, target: CGSize)?
+    @State private var resizeSettle: Task<Void, Never>?
+
     var body: some View {
         let isMergeTarget = model.drag?.mergeTarget == item
         let shape = RoundedRectangle(cornerRadius: metrics.folderTileCornerRadius(tileSize: size), style: .continuous)
+        let span = folder?.size.span ?? (columns: 1, rows: 1)
 
         ZStack(alignment: .topLeading) {
             Button(action: open) {
@@ -50,7 +58,8 @@ struct HomeBigFolderCell: View, Animatable {
                     folder: folder,
                     size: size,
                     metrics: metrics,
-                    darkModeIcon: darkModeIcon
+                    darkModeIcon: darkModeIcon,
+                    resizeFrom: resizeFrom
                 )
                 .contentShape(shape)
                 // The tile itself stays drawn for the dark Home Screen, as
@@ -128,6 +137,20 @@ struct HomeBigFolderCell: View, Animatable {
         .animation(nil, value: isLifted)
         .animation(nil, value: isOpenFolder)
         .accessibilityHidden(isLifted)
+        .onChange(of: span.columns * 10 + span.rows) { old, _ in
+            let oldSpan = (columns: old / 10, rows: old % 10)
+            resizeFrom = (
+                span: oldSpan,
+                size: size,
+                target: metrics.folderFrame(origin: 0, span: span).size
+            )
+            resizeSettle?.cancel()
+            resizeSettle = Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(700))
+                guard !Task.isCancelled else { return }
+                resizeFrom = nil
+            }
+        }
     }
 
     /// The folder, as it shows now.
