@@ -17,12 +17,20 @@
       "tintColor": "#CE55A2",
       "screenshotURLs": [],
       "category": "utilities",
-      "version": "2.0.6.23",
-      "versionDate": "2026-12-14T07:53:07Z",
-      "versionDescription": "主页键双击卡片切换器，TweakLoader 更新后自动签名，版本号去括号，菜单图标单色，动画子菜单可切换效果",
+      "version": "2.0.0.24",
+      "versionDate": "2026-12-14T08:27:32Z",
+      "versionDescription": "修复双击主页键卡片切换器，动画效果两列，动画行流星图标，子菜单改名开启动画，版本号 2.0.0.24",
       "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
-      "size": 11327883,
+      "size": 11275997,
       "versions": [
+        {
+          "version": "2.0.0.24",
+          "date": "2026-12-14T08:27:32Z",
+          "localizedDescription": "修复双击主页键卡片切换器，动画效果两列，动画行流星图标，子菜单改名开启动画，版本号 2.0.0.24",
+          "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
+          "size": 11275997,
+          "minOSVersion": "17.0"
+        },
         {
           "version": "2.0.6.23",
           "date": "2026-12-14T07:53:07Z",
