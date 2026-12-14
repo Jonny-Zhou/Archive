@@ -1,0 +1,115 @@
+{
+  "name": "LiveContainer (Jonny)",
+  "identifier": "com.livecontainer.source.nightly",
+  "website": "https://github.com/Jonny-Zhou/LiveContainer",
+  "subtitle": "Jonny 的 LiveContainer 独立版自更新源，只提供 LiveContainer 独立版的更新。",
+  "description": "这是 Jonny 的 LiveContainer 独立版专用源，只提供这一个应用的更新。\n\n无需真正安装即可运行 iOS 应用！",
+  "tintColor": "#0784FC",
+  "iconURL": "https://raw.githubusercontent.com/LiveContainer/LiveContainer/main/screenshots/AppIcon1024.png",
+  "headerURL": "https://raw.githubusercontent.com/LiveContainer/LiveContainer/main/screenshots/header.png",
+  "apps": [
+    {
+      "beta": false,
+      "name": "LiveContainer",
+      "bundleIdentifier": "com.kdt.livecontainer",
+      "developerName": "Jonny",
+      "subtitle": "无需真正安装即可运行 iOS 应用！",
+      "version": "3.8.15.114",
+      "versionDate": "2026-12-14T19:24:30Z",
+      "versionDescription": "构建自提交 [d4132dc](https://github.com/Jonny-Zhou/LiveContainer/commit/d4132dc): 源页下载标签改列表行：图标、名称、版本大小日期、操作胶囊\n\n本地构建：GitHub Actions xcode-27 构建机连续分配失败，改由本地流水线（Linux + Darwin SDK 27.2）生成；发布资产上传通道故障，改由 lc-release 分支直发。\n",
+      "downloadURL": "https://raw.githubusercontent.com/Jonny-Zhou/LiveContainer/lc-release/LiveContainer.ipa",
+      "localizedDescription": "LiveContainer（Jonny 自行构建版）：无需真正安装即可运行 iOS 应用。基于 LiveContainer 开源代码构建，功能与官方版本一致；此源只发布 Jonny 自己构建的版本。",
+      "iconURL": "https://raw.githubusercontent.com/LiveContainer/LiveContainer/main/screenshots/AppIcon1024.png",
+      "tintColor": "#0784FC",
+      "category": "utilities",
+      "size": 11242101,
+      "screenshotURLs": [
+        "https://raw.githubusercontent.com/Jonny-Zhou/LiveContainer/main/screenshots/combo-1.jpg",
+        "https://raw.githubusercontent.com/Jonny-Zhou/LiveContainer/main/screenshots/combo-2.jpg",
+        "https://raw.githubusercontent.com/Jonny-Zhou/LiveContainer/main/screenshots/combo-3.jpg"
+      ],
+      "appPermissions": {
+        "entitlements": [
+          "application-identifier",
+          "com.apple.security.application-groups",
+          "get-task-allow",
+          "keychain-access-groups",
+          "com.apple.developer.kernel.extended-virtual-addressing",
+          "com.apple.developer.kernel.increased-memory-limit",
+          "com.apple.developer.healthkit.background-delivery",
+          "com.apple.developer.healthkit",
+          "com.apple.developer.healthkit.access"
+        ],
+        "privacy": {
+          "LSRequiresIPhoneOS": "访客应用正在请求此权限。",
+          "NFCReaderUsageDescription": "访客应用正在请求此权限。",
+          "NSAppleMusicUsageDescription": "访客应用正在请求此权限。",
+          "NSBluetoothAlwaysUsageDescription": "访客应用正在请求此权限。",
+          "NSBluetoothPeripheralUsageDescription": "访客应用正在请求此权限。",
+          "NSCalendarsFullAccessUsageDescription": "访客应用正在请求此权限。",
+          "NSCalendarsWriteOnlyAccessUsageDescription": "访客应用正在请求此权限。",
+          "NSCameraUsageDescription": "访客应用正在请求此权限。",
+          "NSContactsUsageDescription": "访客应用正在请求此权限。",
+          "NSFaceIDUsageDescription": "访客应用正在请求此权限。",
+          "NSFallDetectionUsageDescription": "访客应用正在请求此权限。",
+          "NSGKFriendListUsageDescription": "访客应用正在请求此权限。",
+          "NSHealthClinicalHealthRecordsShareUsageDescription": "访客应用正在请求此权限。",
+          "NSHealthRequiredReadAuthorizationTypeIdentifiers": "访客应用正在请求此权限。",
+          "NSHomeKitUsageDescription": "访客应用正在请求此权限。",
+          "NSIdentityUsageDescription": "访客应用正在请求此权限。",
+          "NSLocalNetworkUsageDescription": "访客应用正在请求此权限。",
+          "NSLocationDefaultAccuracyReduced": "访客应用正在请求此权限。",
+          "NSLocationTemporaryUsageDescriptionDictionary": "访客应用正在请求此权限。",
+          "NSLocationUsageDescription": "访客应用正在请求此权限。",
+          "NSLocationWhenInUseUsageDescription": "访客应用正在请求此权限。",
+          "NSMicrophoneUsageDescription": "访客应用正在请求此权限。",
+          "NSMotionUsageDescription": "访客应用正在请求此权限。",
+          "NSNearbyInteractionAllowOnceUsageDescription": "访客应用正在请求此权限。",
+          "NSNearbyInteractionUsageDescription": "访客应用正在请求此权限。",
+          "NSPhotoLibraryAddUsageDescription": "访客应用正在请求此权限。",
+          "NSPhotoLibraryUsageDescription": "访客应用正在请求此权限。",
+          "NSRemindersFullAccessUsageDescription": "访客应用正在请求此权限。",
+          "NSSensorKitUsageDescription": "访客应用正在请求此权限。",
+          "NSSiriUsageDescription": "访客应用正在请求此权限。",
+          "NSSpeechRecognitionUsageDescription": "访客应用正在请求此权限。",
+          "NSUserTrackingUsageDescription": "访客应用正在请求此权限。",
+          "SBAppUsesLocalNotifications": "访客应用正在请求此权限。",
+          "UIApplicationSceneManifest": "访客应用正在请求此权限。",
+          "NSHealthUpdateUsageDescription": "访客应用正在请求此权限。",
+          "NSHealthShareUsageDescription": "访客应用正在请求此权限。",
+          "NSLocationAlwaysAndWhenInUseUsageDescription": "访客应用正在请求此权限。"
+        }
+      },
+      "versions": [
+        {
+          "version": "3.8.15.114",
+          "date": "2026-12-14T19:24:30Z",
+          "localizedDescription": "构建自提交 [d4132dc](https://github.com/Jonny-Zhou/LiveContainer/commit/d4132dc): 源页下载标签改列表行：图标、名称、版本大小日期、操作胶囊\n\n本地构建：GitHub Actions xcode-27 构建机连续分配失败，改由本地流水线（Linux + Darwin SDK 27.2）生成；发布资产上传通道故障，改由 lc-release 分支直发。\n",
+          "downloadURL": "https://raw.githubusercontent.com/Jonny-Zhou/LiveContainer/lc-release/LiveContainer.ipa",
+          "size": 11242101,
+          "commit": "d4132dc",
+          "headline": "源页下载标签改列表行：图标、名称、版本大小日期、操作胶囊"
+        }
+      ],
+      "releaseChannels": [
+        {
+          "track": "nightly",
+          "releases": [
+            {
+              "version": "3.8.15.114",
+              "date": "2026-12-14T19:24:30Z",
+              "localizedDescription": "构建自提交 [d4132dc](https://github.com/Jonny-Zhou/LiveContainer/commit/d4132dc): 源页下载标签改列表行：图标、名称、版本大小日期、操作胶囊\n\n本地构建：GitHub Actions xcode-27 构建机连续分配失败，改由本地流水线（Linux + Darwin SDK 27.2）生成；发布资产上传通道故障，改由 lc-release 分支直发。\n",
+              "downloadURL": "https://raw.githubusercontent.com/Jonny-Zhou/LiveContainer/lc-release/LiveContainer.ipa",
+              "size": 11242101,
+              "commit": "d4132dc",
+              "headline": "源页下载标签改列表行：图标、名称、版本大小日期、操作胶囊"
+            }
+          ]
+        }
+      ],
+      "commit": "d4132dc",
+      "headline": "源页下载标签改列表行：图标、名称、版本大小日期、操作胶囊"
+    }
+  ],
+  "news": []
+}
