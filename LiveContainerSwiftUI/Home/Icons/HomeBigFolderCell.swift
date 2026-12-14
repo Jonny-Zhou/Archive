@@ -32,7 +32,7 @@ struct HomeBigFolderCell: View {
 
     var body: some View {
         let isMergeTarget = model.drag?.mergeTarget == item
-        let shape = RoundedRectangle(cornerRadius: metrics.folderTileCornerRadius, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: metrics.folderTileCornerRadius(tileSize: size), style: .continuous)
 
         ZStack(alignment: .topLeading) {
             Button(action: open) {
@@ -55,7 +55,7 @@ struct HomeBigFolderCell: View {
             if !model.isEditing {
                 let span = folder?.size.span ?? (columns: 1, rows: 1)
                 let items = Array((folder?.items ?? []).prefix(span.columns * span.rows))
-                let layout = HomeFolderTile.iconLayout(tileSize: size, span: span, metrics: metrics)
+                let layout = HomeFolderTile.iconLayout(tileSize: size, span: span, count: items.count, metrics: metrics)
                 ForEach(Array(items.enumerated()), id: \.element.id) { index, inner in
                     Button {
                         model.open(inner)

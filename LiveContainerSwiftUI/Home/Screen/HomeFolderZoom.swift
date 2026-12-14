@@ -20,6 +20,9 @@ struct HomeFolderZoom: View {
     /// while it's closed: small, three by three on its icon, or at full
     /// size in its tile.
     var folderSize: HomeFolderSize = .oneByOne
+    /// How many icons the closed tile shows, so the zoom's small icons
+    /// stand where the tile's block puts them.
+    var tileIconCount = 0
     /// The metrics of the page the folder sits on, whose spacing its tile's
     /// icons keep. The screen's own where a page has no others.
     var tileMetrics: HomeMetrics?
@@ -76,7 +79,7 @@ struct HomeFolderZoom: View {
             guard index < span.columns * span.rows else {
                 return CGPoint(x: iconFrame.midX, y: iconFrame.midY)
             }
-            let layout = HomeFolderTile.iconLayout(tileSize: iconFrame.size, span: span, metrics: tileMetrics ?? metrics)
+            let layout = HomeFolderTile.iconLayout(tileSize: iconFrame.size, span: span, count: tileIconCount, metrics: tileMetrics ?? metrics)
             let center = layout.centers[index]
             return CGPoint(x: iconFrame.minX + center.x, y: iconFrame.minY + center.y)
         }
@@ -103,7 +106,7 @@ struct HomeFolderZoom: View {
             return 0.2
         }
         let tileMetrics = tileMetrics ?? metrics
-        let layout = HomeFolderTile.iconLayout(tileSize: iconFrame.size, span: folderSize.span, metrics: tileMetrics)
+        let layout = HomeFolderTile.iconLayout(tileSize: iconFrame.size, span: folderSize.span, count: tileIconCount, metrics: tileMetrics)
         return layout.side / metrics.iconSize
     }
 

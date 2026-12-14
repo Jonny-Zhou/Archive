@@ -21,18 +21,39 @@ struct HomeJiggle: ViewModifier {
     /// The point it tilts around: its icon's center, or a widget's.
     var anchor = UnitPoint.center
 
+    /// Where the icon stands now. The timeline moves it while it jiggles;
+    /// turning inactive eases it back to rest from wherever it stands.
+    /// The rest is driven by the change of `isActive` itself, not by the
+    /// timeline rendering once more: a paused timeline may keep its last
+    /// frame, and an icon left mid-jiggle would keep its tilt — or, with
+    /// the timeline still running on a stale capture, keep jiggling after
+    /// edit mode ended.
+    @State private var motion = HomeJiggleMotion.rest
+
     func body(content: Content) -> some View {
         TimelineView(.animation(minimumInterval: nil, paused: !isActive)) { timeline in
-            let motion = isActive
-                ? HomeJiggleMotion(time: timeline.date.timeIntervalSinceReferenceDate, seed: seed, strength: strength)
-                : .rest
-            // Only the motion's own change back to rest animates, not every
-            // step while it jiggles, nor anything else in the icon.
-            content.animation(isActive ? nil : HomeDesign.jiggleSettle) { icon in
-                icon
-                    .rotationEffect(.radians(motion.tilt), anchor: anchor)
-                    .offset(x: motion.x, y: motion.y)
+            content
+                .rotationEffect(.radians(motion.tilt), anchor: anchor)
+                .offset(x: motion.x, y: motion.y)
+                .onChange(of: timeline.date) { _, date in
+                    if isActive {
+                        motion = HomeJiggleMotion(
+                            time: date.timeIntervalSinceReferenceDate,
+                            seed: seed,
+                            strength: strength
+                        )
+                    }
+                }
+        }
+        .onChange(of: isActive) { _, active in
+            if !active {
+                withAnimation(HomeDesign.jiggleSettle) {
+                    motion = .rest
+                }
             }
+        }
+        .onDisappear {
+            motion = .rest
         }
     }
 }

@@ -25,7 +25,7 @@ struct HomeFolderTile: View {
     var body: some View {
         let span = folder?.size.span ?? (columns: 1, rows: 1)
         let items = Array((folder?.items ?? []).prefix(span.columns * span.rows))
-        let layout = Self.iconLayout(tileSize: size, span: span, metrics: metrics)
+        let layout = Self.iconLayout(tileSize: size, span: span, count: items.count, metrics: metrics)
 
         ZStack(alignment: .topLeading) {
             ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
@@ -34,17 +34,21 @@ struct HomeFolderTile: View {
             }
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
-        .homeFolderGlass(cornerRadius: metrics.folderTileCornerRadius)
+        .homeFolderGlass(cornerRadius: metrics.folderTileCornerRadius(tileSize: size))
         .accessibilityHidden(true)
     }
 
     /// The icons' side and centers inside a tile of `tileSize` spanning
-    /// `span` places: a grid with even padding at the glass's edges and
-    /// even gaps between icons, centered as a block. The side is the
-    /// page's icon size where the block has room for it, and shrinks to
-    /// fit where it doesn't, so a 4×4 tile is a tidy 4×4 of near-full
-    /// icons and a 2×2 never leaves its icons stranded in the corners.
-    static func iconLayout(tileSize: CGSize, span: (columns: Int, rows: Int), metrics: HomeMetrics)
+    /// `span` places, for `count` icons shown: a grid with even padding
+    /// at the glass's edges and a fixed gap between icons, the block of
+    /// icons centered in the tile as one piece. The side is the page's
+    /// icon size where the full span has room for it, and shrinks to fit
+    /// where it doesn't, so icons never change size as the folder fills.
+    /// Centering the block, rather than spreading it over the whole
+    /// tile, keeps two icons in a 1×2 or 2×1 tile side by side in the
+    /// middle instead of pinned to the ends, and a partly filled 4×4
+    /// sits in the middle instead of against the top.
+    static func iconLayout(tileSize: CGSize, span: (columns: Int, rows: Int), count: Int, metrics: HomeMetrics)
         -> (side: CGFloat, centers: [CGPoint]) {
         let columns = max(span.columns, 1)
         let rows = max(span.rows, 1)
@@ -53,24 +57,19 @@ struct HomeFolderTile: View {
         let sideAcross = (tileSize.width - pad * 2 - gap * CGFloat(columns - 1)) / CGFloat(columns)
         let sideDown = (tileSize.height - pad * 2 - gap * CGFloat(rows - 1)) / CGFloat(rows)
         let side = max(min(sideAcross, sideDown, metrics.iconSize), 1)
-        // Spread whatever room is left evenly, so the block stays
-        // centered with the same padding on every side.
-        let gapAcross = columns > 1
-            ? (tileSize.width - pad * 2 - side * CGFloat(columns)) / CGFloat(columns - 1)
-            : 0
-        let gapDown = rows > 1
-            ? (tileSize.height - pad * 2 - side * CGFloat(rows)) / CGFloat(rows - 1)
-            : 0
-        let firstX = pad + side / 2
-        let firstY = pad + side / 2
+        let shown = min(max(count, 0), columns * rows)
+        let blockColumns = min(columns, max(shown, 1))
+        let blockRows = shown > 0 ? (shown + columns - 1) / columns : 1
+        let blockWidth = side * CGFloat(blockColumns) + gap * CGFloat(blockColumns - 1)
+        let blockHeight = side * CGFloat(blockRows) + gap * CGFloat(blockRows - 1)
+        let firstX = (tileSize.width - blockWidth) / 2 + side / 2
+        let firstY = (tileSize.height - blockHeight) / 2 + side / 2
         var centers: [CGPoint] = []
-        for row in 0..<rows {
-            for column in 0..<columns {
-                centers.append(CGPoint(
-                    x: firstX + CGFloat(column) * (side + gapAcross),
-                    y: firstY + CGFloat(row) * (side + gapDown)
-                ))
-            }
+        for index in 0..<shown {
+            centers.append(CGPoint(
+                x: firstX + CGFloat(index % columns) * (side + gap),
+                y: firstY + CGFloat(index / columns) * (side + gap)
+            ))
         }
         return (side, centers)
     }

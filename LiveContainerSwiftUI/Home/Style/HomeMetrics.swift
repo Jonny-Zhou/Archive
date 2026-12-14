@@ -403,10 +403,14 @@ struct HomeMetrics: Equatable {
         )
     }
 
-    /// A big folder's corner radius, rounder than an icon's, as a widget's
-    /// is, since its glass is bigger.
-    var folderTileCornerRadius: Double {
-        widgetCornerRadius
+    /// A big folder's corner radius for a tile of `tileSize`, rounder
+    /// than an icon's, as a widget's is, since its glass is bigger. The
+    /// radius is capped against the tile's shorter side: a widget's
+    /// radius on a tile one icon wide would round it into a capsule, so
+    /// narrow tiles keep a fixed continuous corner instead, in step
+    /// with the square tiles'.
+    func folderTileCornerRadius(tileSize: CGSize) -> Double {
+        min(widgetCornerRadius, min(tileSize.width, tileSize.height) * 0.28)
     }
 
     /// The width and height of a small widget: two rows of icons tall on

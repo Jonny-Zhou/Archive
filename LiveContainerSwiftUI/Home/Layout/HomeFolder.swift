@@ -71,6 +71,7 @@ enum HomeFolderSize: String, Codable, CaseIterable, Sendable {
     case oneByTwo = "1x2"
     case twoByOne = "2x1"
     case twoByTwo = "2x2"
+    case fourByTwo = "4x2"
     case fourByFour = "4x4"
     case fourByEight = "4x8"
 
@@ -85,6 +86,8 @@ enum HomeFolderSize: String, Codable, CaseIterable, Sendable {
             (2, 1)
         case .twoByTwo:
             (2, 2)
+        case .fourByTwo:
+            (4, 2)
         case .fourByFour:
             (4, 4)
         case .fourByEight:

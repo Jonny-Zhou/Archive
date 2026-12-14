@@ -58,12 +58,23 @@ private final class ZCSwitcherPlacement {
     /// The card's shadow, a view of its own under the window, so the
     /// window's own shadow can rest while it is borrowed.
     var shadowView: UIView?
+    /// The shadow path's width as last built, so the path is rebuilt
+    /// only when the card's size has really changed, not every frame
+    /// of a scroll.
+    var shadowPathWidth: CGFloat = 0
+    /// A still of the card taken as the app resigns active, held over
+    /// the card while its scene reconnects on the way back, so the
+    /// card never shows black.
+    var snapshotView: UIView?
     /// The card's title in the overlay: its app's icon and name.
     var titleIconView: UIImageView?
     var titleLabel: UILabel?
     /// The name's width at the title's font, measured once.
     var titleNameWidth: CGFloat = 0
-    /// The card's place in the deck, most recent first.
+    /// The card's place in the deck, oldest first: the most recent app
+    /// holds the highest index, at the deck's right, as iOS orders its
+    /// switcher, so a swipe right walks back through the older apps
+    /// stacked on the left.
     var index = 0
     /// The card's preview rect on screen as last laid out.
     var previewRect = CGRect.zero
@@ -116,6 +127,13 @@ final class ZCTaskSwitcherController: NSObject {
     private var startPage = 0
     private var isTransitioning = false
     private var watchdog: Timer?
+    /// Whether the app went to the background with the deck up, and the
+    /// page it was on, so the deck comes back as it was left.
+    private var backgroundedWhileOpen = false
+    private var savedPageFloat: CGFloat = 0
+    /// Until when the watchdog holds off tearing the deck down after a
+    /// return to the foreground, while scenes reconnect.
+    private var foregroundGraceUntil: Date?
     private var draggedPlacement: ZCSwitcherPlacement?
     private var panStartPoint = CGPoint.zero
 
@@ -186,8 +204,9 @@ final class ZCTaskSwitcherController: NSObject {
         self.backdrop = backdrop
         ZCSwitcherLog.write("backdrop inserted frame=\(backdrop.frame) hostSubviews=\(hostView.subviews.count)")
 
-        // Borrow the windows, most recent first.
-        placements = tasks.enumerated().map { index, task in
+        // Borrow the windows, oldest first, so the most recent app ends
+        // the deck at the right, as iOS orders its switcher.
+        placements = tasks.reversed().enumerated().map { index, task in
             let placement = ZCSwitcherPlacement(app: task.app, decoratedVC: task.decoratedVC, view: task.view)
             placement.index = index
             borrow(placement)
@@ -206,14 +225,17 @@ final class ZCTaskSwitcherController: NSObject {
         }
 
         buildOverlay(in: window)
-        layoutDeck(pageFloat: 0, animated: false)
-        scrollView?.contentOffset = .zero
-        startPage = 0
+        // The deck opens on the most recent app, its last page.
+        let initialPage = placements.count - 1
+        layoutDeck(pageFloat: CGFloat(initialPage), animated: false)
+        scrollView?.contentOffset.x = layout.offset(forPage: initialPage)
+        startPage = initialPage
+        observeAppLifecycle()
 
         // The window in front shrinks from where it stands into its card;
         // the rest fade in around it, a step later the further they are.
         let reduceMotion = UIAccessibility.isReduceMotionEnabled
-        let front = placements.first { !$0.savedHidden }
+        let front = placements.last { !$0.savedHidden }
         if let front, !reduceMotion {
             front.view.center = front.savedCenter
             front.view.transform = front.savedTransform
@@ -231,7 +253,7 @@ final class ZCTaskSwitcherController: NSObject {
             guard let self, isOpen else { return }
             backdrop.effect = UIBlurEffect(style: .systemMaterialDark)
             if let front {
-                place(front, pageFloat: 0)
+                place(front, pageFloat: CGFloat(initialPage))
                 front.shadowView?.alpha = 1
             }
             titleContainer?.alpha = 1
@@ -244,7 +266,7 @@ final class ZCTaskSwitcherController: NSObject {
             layoutDeck(pageFloat: currentPageFloat, animated: false)
             scrollView?.isScrollEnabled = true
             isTransitioning = false
-            ZCSwitcherLog.write("entrance done position=\(position.rawValue) frontFrame=\(placements.first?.view.frame ?? .zero) frontTransform=\(placements.first?.view.transform ?? .identity)")
+            ZCSwitcherLog.write("entrance done position=\(position.rawValue) frontFrame=\(placements.last?.view.frame ?? .zero) frontTransform=\(placements.last?.view.transform ?? .identity)")
             for placement in placements {
                 let sceneFrame = placement.decoratedVC.appSceneVC.view?.frame ?? .zero
                 ZCSwitcherLog.write("card[\(placement.index)] \(placement.appName) alpha=\(placement.view.alpha) hidden=\(placement.view.isHidden) sceneFrame=\(sceneFrame) bounds=\(placement.view.bounds) preview=\(placement.previewRect)")
@@ -253,7 +275,7 @@ final class ZCTaskSwitcherController: NSObject {
         entrance.startAnimation()
         if !reduceMotion {
             for placement in placements where placement !== front {
-                let delay = min(0.045 * CGFloat(placement.index), 0.2)
+                let delay = min(0.045 * CGFloat(abs(placement.index - initialPage)), 0.2)
                 UIView.animate(withDuration: 0.25, delay: delay, options: [.curveEaseOut]) { [weak self] in
                     guard let self, isOpen else { return }
                     placement.view.alpha = 1
@@ -500,11 +522,16 @@ final class ZCTaskSwitcherController: NSObject {
     // MARK: - Layout
 
     /// Puts every card where the deck's scroll position says, and its
-    /// title with it. Every card is placed on every pass, on screen or
-    /// not: a card left at a stale place, or with its scene drifted
-    /// inside its window, shows as a see-through or empty card when it
-    /// scrolls in, and with more than a few cards some always had.
-    private func layoutDeck(pageFloat: CGFloat, animated: Bool) {
+    /// title with it. An asserting pass also holds every card to what a
+    /// card is — shown, opaque, its scene filling it, the stacking as
+    /// the deck wants it — because a card left at a stale place, or
+    /// with its scene drifted inside its window, shows as a see-through
+    /// or empty card when it scrolls in. A scrolling pass only moves
+    /// the cards: asserting on every frame of a scroll cost more than
+    /// the scroll could spare, and nothing the assertions guard against
+    /// changes mid-scroll, so they run when the deck is placed, when a
+    /// scroll ends, and whenever the watchdog finds drift.
+    private func layoutDeck(pageFloat: CGFloat, animated: Bool, asserting: Bool = true) {
         guard let layout else { return }
         let frames = placements.map { placement in
             layout.cardFrame(index: placement.index, pageFloat: pageFloat,
@@ -517,7 +544,7 @@ final class ZCTaskSwitcherController: NSObject {
             // A card on its way out, or springing back from a drag, is
             // placed by its own animation until it settles.
             if !placement.isClosing && placement.reboundAnimator == nil {
-                place(placement, frame: frame)
+                place(placement, frame: frame, asserting: asserting)
             }
             let nextLeft = placement.index + 1 < frames.count ? frames[placement.index + 1].rect.minX : nil
             let title = layout.titleFrame(cardRect: frame.rect, scale: frame.scale,
@@ -527,7 +554,9 @@ final class ZCTaskSwitcherController: NSObject {
             placement.titleLabel?.frame = title.nameFrame
             placement.titleLabel?.alpha = title.nameAlpha
         }
-        assertStackOrder()
+        if asserting {
+            assertStackOrder()
+        }
         CATransaction.commit()
     }
 
@@ -557,41 +586,58 @@ final class ZCTaskSwitcherController: NSObject {
         }
     }
 
-    /// Sets one card's window and shadow at a laid-out frame, and holds
-    /// the card to what a card is: shown, opaque, its scene filling it.
-    /// A hosted scene's rendering can lapse or its frame drift while
-    /// many cards stand; re-asserting on every pass keeps every card
-    /// whole without waiting for the next scroll to repair it.
+    /// Sets one card's window and shadow at a laid-out frame. An
+    /// asserting placement also holds the card to what a card is:
+    /// shown, opaque, its scene filling it — a hosted scene's rendering
+    /// can lapse or its frame drift while many cards stand, and putting
+    /// it back keeps every card whole. A scrolling placement only moves
+    /// the card and its shadow, touching nothing else.
     private func place(_ placement: ZCSwitcherPlacement,
-                       frame: (rect: CGRect, scale: CGFloat, zIndex: Int)) {
+                       frame: (rect: CGRect, scale: CGFloat, zIndex: Int),
+                       asserting: Bool = true) {
         let view = placement.view
         let bounds = view.bounds.size
         guard bounds.width > 0, bounds.height > 0 else { return }
-        if view.isHidden {
-            view.isHidden = false
-            ZCSwitcherLog.write("repair \(placement.appName): window was hidden")
+        if asserting {
+            if view.isHidden {
+                view.isHidden = false
+                ZCSwitcherLog.write("repair \(placement.appName): window was hidden")
+            }
+            if view.alpha != 1 {
+                view.alpha = 1
+            }
+            assertSceneFills(placement)
         }
-        if view.alpha != 1 {
-            view.alpha = 1
-        }
-        assertSceneFills(placement)
         let fitScale = frame.rect.width / bounds.width * frame.scale
         view.center = CGPoint(x: frame.rect.midX, y: frame.rect.midY + placement.dragOffsetY)
         view.transform = CGAffineTransform(scaleX: fitScale, y: fitScale)
         // The radius in the window's own coordinates: on screen it is
         // the layout's share of the card's width, whatever the window's
-        // size or the card's scale.
+        // size or the card's scale. It only changes with the window's
+        // size, so it is written only when it differs.
         let radius = ZCSwitcherMetrics.previewCornerShare * bounds.width
-        view.layer.cornerRadius = radius
-        placement.decoratedVC.appSceneVC.view?.layer.cornerRadius = radius
+        if view.layer.cornerRadius != radius {
+            view.layer.cornerRadius = radius
+        }
+        if let sceneLayer = placement.decoratedVC.appSceneVC.view?.layer, sceneLayer.cornerRadius != radius {
+            sceneLayer.cornerRadius = radius
+        }
         if let shadow = placement.shadowView {
             let scaled = frame.rect.insetBy(dx: -frame.rect.width * (frame.scale - 1) / 2,
                                             dy: -frame.rect.height * (frame.scale - 1) / 2)
             shadow.frame = scaled.offsetBy(dx: 0, dy: placement.dragOffsetY)
-            shadow.alpha = 1
-            shadow.layer.shadowPath = UIBezierPath(
-                roundedRect: shadow.bounds,
-                cornerRadius: ZCSwitcherMetrics.previewCornerShare * scaled.width).cgPath
+            if shadow.alpha != 1 {
+                shadow.alpha = 1
+            }
+            // The path is rebuilt only when the card's size has moved
+            // enough to see: mid-scroll it changes by fractions of a
+            // point a frame, and a shadow's blur hides that.
+            if abs(scaled.width - placement.shadowPathWidth) > 2 {
+                placement.shadowPathWidth = scaled.width
+                shadow.layer.shadowPath = UIBezierPath(
+                    roundedRect: shadow.bounds,
+                    cornerRadius: ZCSwitcherMetrics.previewCornerShare * scaled.width).cgPath
+            }
         }
     }
 
@@ -617,11 +663,49 @@ final class ZCTaskSwitcherController: NSObject {
         }
     }
 
-    private func place(_ placement: ZCSwitcherPlacement, pageFloat: CGFloat) {
+    /// Whether a card has drifted from where the deck last put it — its
+    /// window hidden or faded, its place moved, its scene no longer
+    /// filling it — checked without writing anything, so the watchdog
+    /// can tell a deck at rest from one that needs putting back.
+    private func hasDrifted(_ placement: ZCSwitcherPlacement,
+                            frame: (rect: CGRect, scale: CGFloat, zIndex: Int)) -> Bool {
+        let view = placement.view
+        if view.isHidden || view.alpha != 1 {
+            return true
+        }
+        let bounds = view.bounds.size
+        guard bounds.width > 0, bounds.height > 0 else { return true }
+        let fitScale = frame.rect.width / bounds.width * frame.scale
+        let expectedCenter = CGPoint(x: frame.rect.midX, y: frame.rect.midY + placement.dragOffsetY)
+        if abs(view.center.x - expectedCenter.x) > 0.5
+            || abs(view.center.y - expectedCenter.y) > 0.5
+            || abs(view.transform.a - fitScale) > 0.001
+            || abs(view.transform.d - fitScale) > 0.001 {
+            return true
+        }
+        guard let sceneView = placement.decoratedVC.appSceneVC.view else { return true }
+        if !sceneView.layer.masksToBounds {
+            return true
+        }
+        var child: UIView = sceneView
+        while let parent = child.superview, parent !== placement.view.superview {
+            if child.frame != parent.bounds {
+                return true
+            }
+            if parent === placement.view {
+                break
+            }
+            child = parent
+        }
+        return false
+    }
+
+    private func place(_ placement: ZCSwitcherPlacement, pageFloat: CGFloat, asserting: Bool = true) {
         guard let layout else { return }
         place(placement, frame: layout.cardFrame(index: placement.index,
                                                  pageFloat: pageFloat,
-                                                 aspect: aspect(of: placement)))
+                                                 aspect: aspect(of: placement)),
+              asserting: asserting)
     }
 
     private func aspect(of placement: ZCSwitcherPlacement) -> CGFloat {
@@ -681,7 +765,7 @@ final class ZCTaskSwitcherController: NSObject {
             placement.dragOffsetY = raw > 0
                 ? zcSwitcherResistedTravel(raw, previewHeight: placement.previewRect.height)
                 : raw
-            place(placement, pageFloat: currentPageFloat)
+            place(placement, pageFloat: currentPageFloat, asserting: false)
         case .ended, .cancelled:
             guard let placement = draggedPlacement else { return }
             draggedPlacement = nil
@@ -710,10 +794,11 @@ final class ZCTaskSwitcherController: NSObject {
             .sorted { $0.index > $1.index }
             .first { placement in
                 let preview = placement.previewRect.offsetBy(dx: 0, dy: placement.dragOffsetY)
+                let titleRoom = ZCSwitcherMetrics.titleBarHeight + ZCSwitcherMetrics.titleLift
                 let rect = CGRect(x: preview.minX,
-                                  y: preview.minY - ZCSwitcherMetrics.titleBarHeight,
+                                  y: preview.minY - titleRoom,
                                   width: preview.width,
-                                  height: preview.height + ZCSwitcherMetrics.titleBarHeight)
+                                  height: preview.height + titleRoom)
                 return rect.contains(hostPoint)
             }
     }
@@ -750,6 +835,7 @@ final class ZCTaskSwitcherController: NSObject {
     private func switchTo(_ placement: ZCSwitcherPlacement) {
         guard !isTransitioning else { return }
         isTransitioning = true
+        removeSnapshots(animated: false)
         scrollView?.isScrollEnabled = false
         let uuid = placement.appUUID
         let animator = UIViewPropertyAnimator(duration: Spring.expand.duration,
@@ -782,6 +868,8 @@ final class ZCTaskSwitcherController: NSObject {
     /// around the gap.
     private func close(_ placement: ZCSwitcherPlacement, velocityY: CGFloat) {
         placement.isClosing = true
+        placement.snapshotView?.removeFromSuperview()
+        placement.snapshotView = nil
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         let travel = placement.previewRect.maxY + 60
         let initialVelocity = min(max(-velocityY / max(travel, 30), 0), 5)
@@ -800,22 +888,27 @@ final class ZCTaskSwitcherController: NSObject {
             guard let self else { return }
             let valid = placement.isStillValid
                 && dockManager?.apps.contains { $0.appUUID == placement.appUUID && $0.view === placement.view } == true
+            let removedIndex = placement.index
             restore(placement)
             placements.removeAll { $0 === placement }
             placement.shadowView?.removeFromSuperview()
+            placement.snapshotView?.removeFromSuperview()
             placement.titleIconView?.removeFromSuperview()
             placement.titleLabel?.removeFromSuperview()
             if valid {
                 placement.decoratedVC.closeWindow()
             }
-            reflow()
+            reflow(removedIndices: [removedIndex])
         }
         animator.startAnimation()
     }
 
-    /// Settles the deck after a card leaves: the rest slide into their
-    /// new places, or the switcher closes when none are left.
-    private func reflow() {
+    /// Settles the deck after cards leave: the rest slide into their
+    /// new places, the deck staying on the app it was on, or the
+    /// switcher closes when none are left. `removedIndices` are the
+    /// places the leaving cards held, so the focus follows its app
+    /// when a card before it goes.
+    private func reflow(removedIndices: [Int] = []) {
         guard let dockManager else { return }
         if placements.isEmpty {
             dismiss(goHome: true)
@@ -829,7 +922,8 @@ final class ZCTaskSwitcherController: NSObject {
                                   safeTop: dockManager.keyWindow?.safeAreaInsets.top ?? 0,
                                   safeBottom: dockManager.keyWindow?.safeAreaInsets.bottom ?? 0,
                                   cardCount: placements.count)
-        let page = min(startPage, placements.count - 1)
+        let shifted = removedIndices.count(where: { $0 < startPage })
+        let page = min(max(startPage - shifted, 0), placements.count - 1)
         startPage = page
         scrollView?.contentSize = CGSize(width: layout?.contentWidth ?? 0,
                                          height: hostView.bounds.height)
@@ -846,6 +940,7 @@ final class ZCTaskSwitcherController: NSObject {
     /// does; without it, the windows stand as they did before.
     func dismiss(goHome: Bool) {
         guard isOpen else { return }
+        removeSnapshots(animated: false)
         if isTransitioning {
             teardown()
             if goHome {
@@ -922,6 +1017,9 @@ final class ZCTaskSwitcherController: NSObject {
     private func teardown() {
         watchdog?.invalidate()
         watchdog = nil
+        stopObservingAppLifecycle()
+        backgroundedWhileOpen = false
+        foregroundGraceUntil = nil
         for placement in placements {
             restore(placement)
         }
@@ -937,6 +1035,7 @@ final class ZCTaskSwitcherController: NSObject {
         }
         for placement in placements {
             placement.shadowView?.removeFromSuperview()
+            placement.snapshotView?.removeFromSuperview()
         }
         backdrop?.removeFromSuperview()
         overlay?.removeFromSuperview()
@@ -961,34 +1060,77 @@ final class ZCTaskSwitcherController: NSObject {
 
     /// Once a second, as the study's switcher does: a window that left,
     /// went to Picture in Picture, or a screen that changed size ends or
-    /// reshapes the deck before anything can go stale.
+    /// reshapes the deck before anything can go stale. Between those, a
+    /// card that drifted from its place is put back — but only then:
+    /// a deck at rest is left untouched, so the watch costs a scroll
+    /// nothing. In the first moments back from the background the deck
+    /// is given time to settle instead of being torn down: scenes
+    /// reconnect, windows are re-hosted, and what looks gone may only
+    /// be on its way back. Tearing down then would restore the front
+    /// window full screen — the deck vanishing into the last app.
     private func validate() {
         guard isOpen, let dockManager else { return }
         let hostView = dockManager.windowHostingView
-        if hostView.bounds != presentedBounds || hostView.window == nil {
-            ZCSwitcherLog.write("validate: host bounds changed \(presentedBounds) -> \(hostView.bounds), teardown")
+        let inGrace = foregroundGraceUntil.map { Date() < $0 } ?? false
+        if hostView.window == nil {
+            if inGrace {
+                ZCSwitcherLog.write("validate: host window missing in foreground grace, waiting")
+                return
+            }
+            ZCSwitcherLog.write("validate: host window gone, teardown")
             teardown()
             return
         }
+        if hostView.bounds != presentedBounds {
+            // The screen changed size under the deck, as on rotation:
+            // reshape the deck for it rather than ending it.
+            ZCSwitcherLog.write("validate: host bounds changed \(presentedBounds) -> \(hostView.bounds), reshaping")
+            presentedBounds = hostView.bounds
+            layout = ZCSwitcherLayout(screenSize: hostView.bounds.size,
+                                      safeTop: dockManager.keyWindow?.safeAreaInsets.top ?? 0,
+                                      safeBottom: dockManager.keyWindow?.safeAreaInsets.bottom ?? 0,
+                                      cardCount: placements.count)
+            scrollView?.contentSize = CGSize(width: layout?.contentWidth ?? 0,
+                                             height: hostView.bounds.height)
+            backdrop?.frame = hostView.bounds
+            layoutDeck(pageFloat: currentPageFloat, animated: false)
+            return
+        }
         guard !isTransitioning else { return }
-        // Hold every card to its place once a second as well: a scene
-        // whose rendering lapsed or whose frame drifted between scrolls
-        // is put back before it can be seen wrong.
-        layoutDeck(pageFloat: currentPageFloat, animated: false)
+        if let layout {
+            let pageFloat = currentPageFloat
+            let drifted = placements.contains { placement in
+                !placement.isClosing && placement.reboundAnimator == nil
+                    && hasDrifted(placement, frame: layout.cardFrame(index: placement.index,
+                                                                     pageFloat: pageFloat,
+                                                                     aspect: aspect(of: placement)))
+            }
+            if drifted {
+                ZCSwitcherLog.write("validate: drift found, re-asserting deck")
+                layoutDeck(pageFloat: pageFloat, animated: false)
+            } else {
+                assertStackOrder()
+            }
+        }
+        if inGrace {
+            return
+        }
         let gone = placements.filter { placement in
             !placement.isStillValid
                 || dockManager.apps.contains { $0.appUUID == placement.appUUID && $0.view === placement.view } == false
                 || PiPManager.shared?.isPiP(withDecoratedVC: placement.decoratedVC) == true
         }
         guard !gone.isEmpty else { return }
+        let removedIndices = gone.map(\.index)
         for placement in gone {
             restore(placement)
             placement.shadowView?.removeFromSuperview()
+            placement.snapshotView?.removeFromSuperview()
             placement.titleIconView?.removeFromSuperview()
             placement.titleLabel?.removeFromSuperview()
         }
         placements.removeAll { placement in gone.contains { $0 === placement } }
-        reflow()
+        reflow(removedIndices: removedIndices)
     }
 
     /// A window left the dock: the deck settles at once rather than at
@@ -996,12 +1138,161 @@ final class ZCTaskSwitcherController: NSObject {
     func taskDidLeave() {
         validate()
     }
+
+    // MARK: - App lifecycle
+
+    /// Watches the app resign, background and return while the deck is
+    /// up, so the deck survives the trip: stills of the cards are taken
+    /// before the scenes disconnect, and the deck is put back exactly
+    /// as it was left on the way in.
+    private func observeAppLifecycle() {
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(appWillResignActive),
+                           name: UIApplication.willResignActiveNotification, object: nil)
+        center.addObserver(self, selector: #selector(appDidEnterBackground),
+                           name: UIApplication.didEnterBackgroundNotification, object: nil)
+        center.addObserver(self, selector: #selector(appWillEnterForeground),
+                           name: UIApplication.willEnterForegroundNotification, object: nil)
+        center.addObserver(self, selector: #selector(appDidBecomeActive),
+                           name: UIApplication.didBecomeActiveNotification, object: nil)
+    }
+
+    private func stopObservingAppLifecycle() {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    /// The app is about to resign active: still the cards while their
+    /// scenes are still connected, so a return never shows them black.
+    @objc private func appWillResignActive() {
+        guard isOpen, !isTransitioning else { return }
+        captureSnapshots()
+    }
+
+    /// The app went to the background with the deck up: remember where
+    /// the deck stood and rest the watchdog until the return.
+    @objc private func appDidEnterBackground() {
+        guard isOpen else { return }
+        backgroundedWhileOpen = true
+        savedPageFloat = currentPageFloat
+        watchdog?.invalidate()
+        watchdog = nil
+        ZCSwitcherLog.write("backgrounded with deck open page=\(savedPageFloat)")
+    }
+
+    /// The app is coming back: put the deck back as it was left before
+    /// the first frame shows — borrowed state re-asserted, scenes'
+    /// layers silenced again where reconnecting made new ones, the
+    /// deck on its saved page — and give the watchdog a grace period
+    /// while everything settles.
+    @objc private func appWillEnterForeground() {
+        guard isOpen, backgroundedWhileOpen else { return }
+        backgroundedWhileOpen = false
+        foregroundGraceUntil = Date().addingTimeInterval(1.5)
+        ZCSwitcherLog.write("returning to foreground with deck open page=\(savedPageFloat)")
+        for placement in placements {
+            suppressLayerInput(placement)
+            for (decoration, _) in placement.decorations where !decoration.isHidden {
+                decoration.isHidden = true
+            }
+            placement.shadowPathWidth = 0
+        }
+        scrollView?.contentOffset.x = savedPageFloat * (layout?.stride ?? 0)
+        layoutDeck(pageFloat: savedPageFloat, animated: false)
+        // The stills stand where the cards now stand, not where they
+        // were when the app resigned.
+        if let layout {
+            for placement in placements {
+                guard let still = placement.snapshotView else { continue }
+                let frame = layout.cardFrame(index: placement.index,
+                                             pageFloat: savedPageFloat,
+                                             aspect: aspect(of: placement))
+                let scaled = frame.rect.insetBy(dx: -frame.rect.width * (frame.scale - 1) / 2,
+                                                dy: -frame.rect.height * (frame.scale - 1) / 2)
+                still.frame = scaled.offsetBy(dx: 0, dy: placement.dragOffsetY)
+            }
+        }
+        startPage = Int(savedPageFloat.rounded())
+        watchdog = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            self?.validate()
+        }
+    }
+
+    /// The app is active again: the scenes have had their moment to
+    /// reconnect, so the stills fade away over the live cards and the
+    /// deck is asserted once more.
+    @objc private func appDidBecomeActive() {
+        guard isOpen else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
+            guard let self, isOpen else { return }
+            layoutDeck(pageFloat: currentPageFloat, animated: false)
+            removeSnapshots(animated: true)
+            ZCSwitcherLog.write("foreground settled, stills removed")
+        }
+    }
+
+    /// Stills of the cards as they stand, laid over them: what the
+    /// cards show while their scenes are away.
+    private func captureSnapshots() {
+        guard let hostView = dockManager?.windowHostingView, let layout else { return }
+        for placement in placements where !placement.isClosing {
+            placement.snapshotView?.removeFromSuperview()
+            guard let still = placement.view.snapshotView(afterScreenUpdates: false) else { continue }
+            let frame = layout.cardFrame(index: placement.index,
+                                         pageFloat: currentPageFloat,
+                                         aspect: aspect(of: placement))
+            let scaled = frame.rect.insetBy(dx: -frame.rect.width * (frame.scale - 1) / 2,
+                                            dy: -frame.rect.height * (frame.scale - 1) / 2)
+            still.frame = scaled.offsetBy(dx: 0, dy: placement.dragOffsetY)
+            still.layer.cornerRadius = layout.cornerRadius
+            still.layer.cornerCurve = .continuous
+            still.clipsToBounds = true
+            still.isUserInteractionEnabled = false
+            hostView.insertSubview(still, aboveSubview: placement.view)
+            placement.snapshotView = still
+        }
+        ZCSwitcherLog.write("captured card stills")
+    }
+
+    private func removeSnapshots(animated: Bool) {
+        let stills = placements.compactMap(\.snapshotView)
+        for placement in placements {
+            placement.snapshotView = nil
+        }
+        guard !stills.isEmpty else { return }
+        if animated {
+            UIView.animate(withDuration: 0.2) {
+                for still in stills {
+                    still.alpha = 0
+                }
+            } completion: { _ in
+                for still in stills {
+                    still.removeFromSuperview()
+                }
+            }
+        } else {
+            for still in stills {
+                still.removeFromSuperview()
+            }
+        }
+    }
 }
 
 // MARK: - Scrolling
 
 extension ZCTaskSwitcherController: UIScrollViewDelegate {
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard isOpen, !isTransitioning else { return }
+        layoutDeck(pageFloat: currentPageFloat, animated: false, asserting: false)
+    }
+
+    /// A scroll at rest is asserted once in full: whatever drifted
+    /// while the deck moved is put back before it can be seen wrong.
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        guard isOpen, !isTransitioning, !decelerate else { return }
+        layoutDeck(pageFloat: currentPageFloat, animated: false)
+    }
+
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
         guard isOpen, !isTransitioning else { return }
         layoutDeck(pageFloat: currentPageFloat, animated: false)
     }
