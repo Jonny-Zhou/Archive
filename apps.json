@@ -17,12 +17,21 @@
       "tintColor": "#CE55A2",
       "screenshotURLs": [],
       "category": "utilities",
-      "version": "2.0.6.18",
-      "versionDate": "2026-12-13T22:39:52Z",
-      "versionDescription": "修复双击主页键闪退，恢复窗口按钮与原生打开",
+      "version": "2.0.6.19",
+      "versionDate": "2026-12-14T03:52:02Z",
+      "versionDescription": "设置图标长按菜单增加编辑壁纸、添加 App、模块管理",
       "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
-      "size": 11164294,
+      "size": 11230916,
       "versions": [
+        {
+          "version": "2.0.6.19",
+          "buildVersion": "19",
+          "date": "2026-12-14T03:52:02Z",
+          "localizedDescription": "设置图标长按菜单增加编辑壁纸、添加 App、模块管理",
+          "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
+          "size": 11230916,
+          "minOSVersion": "17.0"
+        },
         {
           "version": "2.0.6.18",
           "buildVersion": "18",
