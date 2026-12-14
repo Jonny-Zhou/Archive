@@ -45,6 +45,16 @@ struct HomePageIcons: View {
                     )
                     .position(x: Double(placement.slot.page ?? 0) * metrics.size.width + showing.midX, y: showing.midY)
                     .zIndex(live == nil ? 0 : 1)
+                } else if let frame = folderFrame(of: placement.slot, in: shown) {
+                    HomeBigFolderCell(
+                        item: placement.item,
+                        size: frame.size,
+                        metrics: shown.metrics(forPage: placement.slot.page ?? 0, on: metrics),
+                        isLifted: placement.isLifted,
+                        isOnScreen: placement.slot.page == currentPage,
+                        darkModeIcon: darkModeIcon
+                    )
+                    .position(x: Double(placement.slot.page ?? 0) * metrics.size.width + frame.midX, y: frame.midY)
                 } else {
                     HomeIconCell(
                         item: placement.item,
@@ -105,5 +115,14 @@ struct HomePageIcons: View {
             return nil
         }
         return shown.widgetFrame(ofPage: page, index: index, on: metrics)
+    }
+
+    /// The frame on its page of the big folder at a slot, or nil for
+    /// anything else.
+    private func folderFrame(of slot: HomeSlot, in shown: HomeLayout) -> CGRect? {
+        guard case .page(let page, let index) = slot else {
+            return nil
+        }
+        return shown.folderFrame(ofPage: page, index: index, on: metrics)
     }
 }

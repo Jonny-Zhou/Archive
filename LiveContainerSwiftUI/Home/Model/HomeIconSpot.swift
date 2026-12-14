@@ -15,4 +15,8 @@ struct HomeIconSpot {
     /// The icon's size there, when it isn't the pages' icon size, as in an
     /// iPad dock whose icons have shrunk to fit.
     var size: Double? = nil
+    /// The frame the icon covers on screen, when it covers more than its
+    /// center's place, as a big folder's tile does. A dragged icon held
+    /// anywhere over it is over the folder.
+    var frame: CGRect? = nil
 }

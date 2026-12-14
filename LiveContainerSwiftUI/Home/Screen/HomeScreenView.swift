@@ -16,6 +16,8 @@ struct HomeScreenView: View {
     @Environment(HomeRouter.self) private var router
     @Environment(AppLaunchCoordinator.self) private var coordinator
     @Environment(OnboardingModel.self) private var onboarding
+    @Environment(WallpaperStore.self) private var wallpaper
+    @Environment(SystemAppearance.self) private var system
     @Namespace private var zoomNamespace
 
     var body: some View {
@@ -102,6 +104,15 @@ struct HomeScreenView: View {
         // light or dark as iOS is.
         .background {
             HomeWindowAppearance(isDark: !(model.isCoveredByScreen || model.isAddingWidget || model.isCustomizing || onboarding.coversHomeScreen))
+        }
+        // The wallpaper behind the window's root view too, so a screen
+        // zooming open shrinks the Home Screen into its own picture
+        // rather than into the window's white or black background.
+        .background {
+            HomeWindowBackground(
+                image: wallpaper.image,
+                isDimmed: wallpaper.isCustom && wallpaper.dimsInDarkMode && system.isDark
+            )
         }
         .homePresentations(zoomNamespace: zoomNamespace)
         .homeRouting(router, onRoute: model.handle)

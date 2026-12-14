@@ -16,6 +16,13 @@ struct HomeFolderZoom: View {
     let items: [HomeItem]
     /// The folder's icon on screen, where the icons come from and go back to.
     let iconFrame: CGRect
+    /// How many places the folder takes, which says where its icons sit
+    /// while it's closed: small, three by three on its icon, or at full
+    /// size in its tile.
+    var folderSize: HomeFolderSize = .oneByOne
+    /// The metrics of the page the folder sits on, whose spacing its tile's
+    /// icons keep. The screen's own where a page has no others.
+    var tileMetrics: HomeMetrics?
     /// Whether the icons are out on the panel, rather than small on the icon.
     let isOut: Bool
     /// Where things go on this screen.
@@ -39,7 +46,7 @@ struct HomeFolderZoom: View {
                         .opacity(isOut ? 1 : 0)
                 }
                 .frame(width: metrics.cellWidth, height: metrics.cellHeight, alignment: .top)
-                .scaleEffect(isOut ? 1 : miniScale, anchor: iconAnchor)
+                .scaleEffect(isOut ? 1 : closedScale(at: index, miniScale: miniScale), anchor: iconAnchor)
                 // The icon being dragged keeps its place, empty: its copy is
                 // under the finger.
                 .opacity(item == model.drag?.item ? 0 : 1)
@@ -59,8 +66,19 @@ struct HomeFolderZoom: View {
     }
 
     /// The center of a small icon on the folder's icon, on screen: three by
-    /// three, centered on the icon, as HomeFolderIcon draws them.
+    /// three, centered on the icon, as HomeFolderIcon draws them. A big
+    /// folder's icons sit in its tile at full size, one to a place, as
+    /// HomeFolderTile draws them; one past the tile's places comes out of
+    /// the tile's middle.
     private func miniCenter(at index: Int, mini: Double) -> CGPoint {
+        if folderSize != .oneByOne {
+            let span = folderSize.span
+            guard index < span.columns * span.rows else {
+                return CGPoint(x: iconFrame.midX, y: iconFrame.midY)
+            }
+            let center = HomeFolderTile.iconCenter(column: index % span.columns, row: index / span.columns, metrics: tileMetrics ?? metrics)
+            return CGPoint(x: iconFrame.minX + center.x, y: iconFrame.minY + center.y)
+        }
         let gap = HomeDesign.folderMini(iconSize: iconFrame.width).gap
         let columns = HomeFolderMetrics.columns
         let grid = Double(columns) * mini + Double(columns - 1) * gap
@@ -71,6 +89,16 @@ struct HomeFolderZoom: View {
             x: iconFrame.minX + inset + mini / 2 + column * (mini + gap),
             y: iconFrame.minY + inset + mini / 2 + row * (mini + gap)
         )
+    }
+
+    /// How big an icon shows while the folder is closed: small on a folder
+    /// of one place, and in a big folder's tile at the tile's icon size,
+    /// or shrunk into its middle for one the tile has no place for.
+    private func closedScale(at index: Int, miniScale: Double) -> Double {
+        guard folderSize != .oneByOne else {
+            return miniScale
+        }
+        return index < folderSize.capacity ? HomeFolderTile.iconScale : 0.2
     }
 
     private func app(for item: HomeItem) -> LCAppModel? {

@@ -62,7 +62,7 @@ struct HomeFolderContent: View {
             let glass = isShown ? panel : icon
             Color.clear
                 .frame(width: glass.width, height: glass.height)
-                .homeFolderGlass(cornerRadius: isShown ? folderMetrics.cornerRadius : metrics.iconCornerRadius)
+                .homeFolderGlass(cornerRadius: isShown ? folderMetrics.cornerRadius : closedCornerRadius)
                 .position(x: glass.midX, y: glass.midY)
                 .opacity(isLetOut ? 0 : 1)
                 .allowsHitTesting(false)
@@ -74,7 +74,7 @@ struct HomeFolderContent: View {
                 // Not while it zooms, but always while an icon from it is dragged.
                 .allowsHitTesting(showsPanel || model.drag != nil)
 
-            HomeFolderZoom(items: pageItems, iconFrame: icon, isOut: isShown, metrics: metrics, folderMetrics: folderMetrics)
+            HomeFolderZoom(items: pageItems, iconFrame: icon, folderSize: folder.size, tileMetrics: tileMetrics, isOut: isShown, metrics: metrics, folderMetrics: folderMetrics)
                 .opacity(showsPanel || isLetOut ? 0 : 1)
                 .animation(nil, value: showsPanel)
         }
@@ -83,6 +83,21 @@ struct HomeFolderContent: View {
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(isShown ? .isModal : [])
         .onAppear(perform: zoomOut)
+    }
+
+    /// The corner radius of the folder's glass while it's closed: its
+    /// icon's, or its tile's for a big folder.
+    private var closedCornerRadius: Double {
+        folder.isBig ? metrics.folderTileCornerRadius : metrics.iconCornerRadius
+    }
+
+    /// The metrics of the page the folder sits on, whose spacing its
+    /// tile's icons keep.
+    private var tileMetrics: HomeMetrics {
+        guard case .page(let page, _)? = model.layout.slot(of: .folder(id)) else {
+            return metrics
+        }
+        return model.layout.metrics(forPage: page, on: metrics)
     }
 
     private func zoomOut() {

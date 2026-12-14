@@ -92,6 +92,23 @@ extension HomeScreenModel {
         }
     }
 
+    /// Gives a folder the size picked in its menu, the icons around it
+    /// making room or closing up as it grows or shrinks, and saves it.
+    func setFolderSize(_ id: String, _ size: HomeFolderSize) {
+        guard layout.folders[id] != nil, layout.folders[id]?.size != size else {
+            return
+        }
+        withAnimation(HomeDesign.reflow) {
+            layout.setFolderSize(id, size)
+        }
+        HomeLayoutStorage.save(layout)
+    }
+
+    /// The size a folder shows at now, or one place while it's going away.
+    func folderSize(_ id: String) -> HomeFolderSize {
+        displayedLayout.folders[id]?.size ?? .oneByOne
+    }
+
     /// Where the open folder's panel and icons go on this screen.
     var folderMetrics: HomeFolderMetrics? {
         metrics.map(HomeFolderMetrics.init)

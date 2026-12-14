@@ -130,8 +130,32 @@ struct HomeLayout: Codable, Equatable, Sendable {
     func fits(_ items: [HomeItem]) -> Bool {
         let withWidgets = items.contains(where: \.isWidget)
         return Self.gridShapes(withWidgets: withWidgets).allSatisfy { shape in
-            HomePageGrid(items: items, widgets: widgets, columns: shape.columns, rows: shape.rows).fitsAll
+            HomePageGrid(items: items, widgets: widgets, folders: folders, columns: shape.columns, rows: shape.rows).fitsAll
         }
+    }
+
+    /// The folder sizes a page can hold, smallest first: the ones that fit
+    /// every grid a page lays out in, with widgets or without, either way
+    /// up, so a folder keeps its size when a widget joins its page or the
+    /// device turns. On an iPhone's 4 by 6 page that leaves out 4x8, which
+    /// is taller than the page.
+    static var offeredFolderSizes: [HomeFolderSize] {
+        let shapes = gridShapes(withWidgets: true) + gridShapes(withWidgets: false)
+        return HomeFolderSize.allCases.filter { size in
+            shapes.allSatisfy { size.fits(columns: $0.columns, rows: $0.rows) }
+        }
+    }
+
+    /// Gives a folder a new size. On a page, the icons that no longer fit
+    /// beside it move on to the next pages, as after a widget grew, the
+    /// folder itself staying where it is. A size no page can hold is
+    /// refused, leaving the layout as it was.
+    mutating func setFolderSize(_ id: String, _ size: HomeFolderSize) {
+        guard folders[id] != nil, Self.offeredFolderSizes.contains(size) else {
+            return
+        }
+        folders[id]?.size = size
+        respill(keeping: .folder(id))
     }
 
     /// Adds an item where iOS puts a new app: `nextFreeSlot`.

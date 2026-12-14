@@ -7,9 +7,10 @@ import Foundation
 
 /// Where a page's icons and widgets sit in its grid, as iOS fills a page:
 /// each in turn at the first place it fits, from the top left, an app in one
-/// place and a widget in a block of them that starts on an even column. A
-/// page without widgets fills its places in order, its nth icon in the nth
-/// place, so only pages with widgets lay out differently.
+/// place and a widget or a big folder in a block of them that starts on an
+/// even column. A page without either fills its places in order, its nth
+/// icon in the nth place, so only pages with widgets or big folders lay out
+/// differently.
 struct HomePageGrid: Equatable, Sendable {
     /// The grid's columns and rows.
     let columns: Int
@@ -20,17 +21,17 @@ struct HomePageGrid: Equatable, Sendable {
     /// The item covering each place, by its position on the page.
     private let occupants: [Int?]
 
-    init(items: [HomeItem], widgets: [String: HomeWidget], columns: Int, rows: Int) {
+    init(items: [HomeItem], widgets: [String: HomeWidget], folders: [String: HomeFolder] = [:], columns: Int, rows: Int) {
         self.columns = columns
         self.rows = rows
         var occupants = [Int?](repeating: nil, count: columns * rows)
         var origins: [Int?] = []
         var cursor = 0
         for (index, item) in items.enumerated() {
-            let span = Self.span(of: item, widgets: widgets)
+            let span = Self.span(of: item, widgets: widgets, folders: folders)
             // An app takes the place after the last one taken, as iOS keeps a
-            // page's apps in order around its widgets; a widget the first
-            // block that's free.
+            // page's apps in order around its widgets and big folders; a
+            // widget or a big folder takes the first block that's free.
             let start = span.columns == 1 && span.rows == 1 ? cursor : 0
             var origin: Int?
             for place in start..<(columns * rows) {
@@ -69,11 +70,20 @@ struct HomePageGrid: Equatable, Sendable {
         self.occupants = occupants
     }
 
-    /// The places an item takes, across and down: one for an app, Settings or
-    /// a folder, and a widget's block.
-    static func span(of item: HomeItem, widgets: [String: HomeWidget]) -> (columns: Int, rows: Int) {
-        if case .widget(let id) = item, let widget = widgets[id] {
-            return widget.size.span
+    /// The places an item takes, across and down: one for an app, Settings
+    /// or a folder of one place, and a widget's or a big folder's block.
+    static func span(of item: HomeItem, widgets: [String: HomeWidget], folders: [String: HomeFolder] = [:]) -> (columns: Int, rows: Int) {
+        switch item {
+        case .widget(let id):
+            if let widget = widgets[id] {
+                return widget.size.span
+            }
+        case .folder(let id):
+            if let folder = folders[id] {
+                return folder.size.span
+            }
+        case .app, .settings:
+            break
         }
         return (1, 1)
     }

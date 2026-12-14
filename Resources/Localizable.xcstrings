@@ -32841,6 +32841,24 @@
         }
       }
     },
+    "zc.home.folderSize" : {
+      "comment" : "Home Screen: folder long-press menu item that picks how many places the folder takes.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Folder Size"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "文件夹大小"
+          }
+        }
+      }
+    },
     "zc.home.renameFolder" : {
       "comment" : "Home Screen: long-press menu item on a folder that lets the person change its name.",
       "extractionState" : "manual",

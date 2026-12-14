@@ -19,7 +19,7 @@ extension HomeLayout {
     func grid(forPage page: Int, on metrics: HomeMetrics) -> HomePageGrid {
         let pageMetrics = self.metrics(forPage: page, on: metrics)
         let items = page >= 0 && page < pages.count ? pages[page] : []
-        return HomePageGrid(items: items, widgets: widgets, columns: pageMetrics.columns, rows: pageMetrics.rows)
+        return HomePageGrid(items: items, widgets: widgets, folders: folders, columns: pageMetrics.columns, rows: pageMetrics.rows)
     }
 
     /// The place on its page of the item at `index`: its top left place for a
@@ -33,14 +33,17 @@ extension HomeLayout {
         // Where an app after the page's items would go.
         let items = page >= 0 && page < pages.count ? pages[page] : []
         let pageMetrics = self.metrics(forPage: page, on: metrics)
-        let extended = HomePageGrid(items: items + [.app("")], widgets: widgets, columns: pageMetrics.columns, rows: pageMetrics.rows)
+        let extended = HomePageGrid(items: items + [.app("")], widgets: widgets, folders: folders, columns: pageMetrics.columns, rows: pageMetrics.rows)
         return extended.origins.last.flatMap { $0 } ?? min(index, pageMetrics.iconsPerPage - 1)
     }
 
     /// The center on screen of the item at `index` on a page: its icon's
-    /// center, or a widget's.
+    /// center, or a widget's or a big folder's.
     func center(ofPage page: Int, index: Int, on metrics: HomeMetrics) -> CGPoint {
         if let frame = widgetFrame(ofPage: page, index: index, on: metrics) {
+            return CGPoint(x: frame.midX, y: frame.midY)
+        }
+        if let frame = folderFrame(ofPage: page, index: index, on: metrics) {
             return CGPoint(x: frame.midX, y: frame.midY)
         }
         let pageMetrics = self.metrics(forPage: page, on: metrics)
@@ -59,5 +62,20 @@ extension HomeLayout {
             return nil
         }
         return self.metrics(forPage: page, on: metrics).widgetFrame(origin: origin, span: widget.size.span)
+    }
+
+    /// The frame on screen of the big folder at `index` on a page, or nil
+    /// when the item there isn't a folder of more than one place, or
+    /// doesn't fit.
+    func folderFrame(ofPage page: Int, index: Int, on metrics: HomeMetrics) -> CGRect? {
+        guard page >= 0, page < pages.count, index >= 0, index < pages[page].count,
+              case .folder(let id) = pages[page][index], let folder = folders[id], folder.isBig else {
+            return nil
+        }
+        let grid = grid(forPage: page, on: metrics)
+        guard index < grid.origins.count, let origin = grid.origins[index] else {
+            return nil
+        }
+        return self.metrics(forPage: page, on: metrics).folderFrame(origin: origin, span: folder.size.span)
     }
 }

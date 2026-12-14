@@ -386,6 +386,29 @@ struct HomeMetrics: Equatable {
         return CGRect(x: left, y: first.y - iconSize / 2, width: right - left, height: last.y - first.y + iconSize)
     }
 
+    /// The frame on screen of a big folder whose top left place on a page
+    /// is `origin`, spanning `span` places across and down: from the top
+    /// left corner of its first place's icon to the bottom right corner of
+    /// its last one's, so the icons it shows sit where the page's own
+    /// icons would, at their size, and its name goes under it as a
+    /// widget's does.
+    func folderFrame(origin: Int, span: (columns: Int, rows: Int)) -> CGRect {
+        let first = iconCenter(at: origin)
+        let last = iconCenter(at: origin + (span.rows - 1) * columns + span.columns - 1)
+        return CGRect(
+            x: first.x - iconSize / 2,
+            y: first.y - iconSize / 2,
+            width: last.x - first.x + iconSize,
+            height: last.y - first.y + iconSize
+        )
+    }
+
+    /// A big folder's corner radius, rounder than an icon's, as a widget's
+    /// is, since its glass is bigger.
+    var folderTileCornerRadius: Double {
+        widgetCornerRadius
+    }
+
     /// The width and height of a small widget: two rows of icons tall on
     /// iPhone, and twice an icon's size on iPad.
     var smallWidgetSide: Double {

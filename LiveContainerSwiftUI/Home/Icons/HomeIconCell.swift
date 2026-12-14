@@ -9,7 +9,8 @@ import SwiftUI
 /// it, a long press lifts it with its menu, and dragging it from there starts
 /// edit mode with it in hand. In edit mode it jiggles while on screen, shows
 /// its minus badge and can be held and dragged to a new place, or moved with
-/// VoiceOver's actions.
+/// VoiceOver's actions. A folder's long press in edit mode opens its menu
+/// instead, which picks its size; it is dragged out of the menu to move it.
 struct HomeIconCell: View {
     /// The icon.
     let item: HomeItem
@@ -87,7 +88,8 @@ struct HomeIconCell: View {
         // UIKit draws nothing under the finger: the Home Screen's own lifted
         // icon follows it, through HomeIconDropDelegate.
         .modifier(HomeIconMenuDrag(isEnabled: !isRecent, provider: menuDragItem))
-        .highPriorityGesture(editGesture, including: model.isEditing && !isRecent ? .all : .subviews)
+        .highPriorityGesture(editDrag, including: model.isEditing && !isRecent && !item.isFolder ? .all : .subviews)
+        .highPriorityGesture(TapGesture().onEnded(tappedWhileEditing), including: model.isEditing && !isRecent ? .all : .subviews)
         .onChange(of: isHeld) { wasHeld, isHeld in
             if wasHeld && !isHeld {
                 model.iconReleased(item)
@@ -176,19 +178,15 @@ struct HomeIconCell: View {
         isRecent == (model.zoomsFromRecent == item) ? zoomNamespace : nil
     }
 
-    /// What a finger on an icon does in edit mode: holding it for a moment
-    /// picks it up, and a quick tap opens a folder, as on iOS. The tap runs
-    /// alongside the hold, since neither the button underneath nor a tap
-    /// waiting on the hold hears a finger the hold had when it lifts. A
-    /// quick swipe fails both, so it turns the page instead.
-    private var editGesture: some Gesture {
-        editDrag.simultaneously(with: TapGesture().onEnded(tappedWhileEditing))
-    }
-
     /// Opens a folder tapped in edit mode. A folder held long enough to be
     /// picked up opens when let go instead, through iconReleased, which the
     /// tap that ends that hold leaves alone. Tapped while another finger
     /// holds an icon, the icon joins it, to be moved together, as on iOS.
+    /// What a finger does in edit mode otherwise: holding an icon for a
+    /// moment picks it up (editDrag, below), and a quick swipe fails both
+    /// the hold and this tap, so it turns the page instead. A folder's hold
+    /// is left to its menu, which picks its size; it is moved by dragging
+    /// it out of the menu.
     private func tappedWhileEditing() {
         if let drag = model.drag, drag.item != item {
             model.joinDrag(item)
@@ -245,7 +243,7 @@ struct HomeIconCell: View {
 
 /// Lets an icon be dragged out of its menu, unless it's one of the iPad
 /// dock's recent apps, which aren't moved.
-private struct HomeIconMenuDrag: ViewModifier {
+struct HomeIconMenuDrag: ViewModifier {
     let isEnabled: Bool
     let provider: () -> NSItemProvider
 

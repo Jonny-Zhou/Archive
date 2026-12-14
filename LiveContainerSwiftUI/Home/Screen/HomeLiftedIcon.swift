@@ -29,6 +29,12 @@ struct HomeLiftedIcon: View {
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
                 .transition(.identity)
+        } else if let drag = model.drag, let folder = bigFolder(of: drag), let size = folderSize(of: drag) {
+            HomeLiftedFolderCopy(folder: folder, size: size, metrics: folderMetrics(of: drag), darkModeIcon: darkModeIcon)
+                .position(model.liftedIconCenter)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+                .transition(.identity)
         } else if let drag = model.drag {
             ZStack(alignment: .topLeading) {
                 ForEach(drag.items, id: \.self) { item in
@@ -102,6 +108,35 @@ struct HomeLiftedIcon: View {
             return nil
         }
         return model.layout.widgetFrame(ofPage: page, index: index, on: metrics)?.size
+    }
+
+    /// The dragged folder, when it's a big one picked up from a page, or
+    /// nil for anything else. A big folder dragged with icons joined to it
+    /// keeps the stack's look instead, its tile among the icons.
+    private func bigFolder(of drag: HomeDrag) -> HomeFolder? {
+        guard drag.items.count == 1, case .folder(let id) = drag.item,
+              let folder = model.layout.folders[id], folder.isBig else {
+            return nil
+        }
+        return folder
+    }
+
+    /// The size of the dragged big folder's tile, as it shows where it was
+    /// picked up.
+    private func folderSize(of drag: HomeDrag) -> CGSize? {
+        guard case .page(let page, let index) = drag.origin else {
+            return nil
+        }
+        return model.layout.folderFrame(ofPage: page, index: index, on: metrics)?.size
+    }
+
+    /// The metrics of the page the dragged big folder was picked up from,
+    /// which its tile's icons are spaced by.
+    private func folderMetrics(of drag: HomeDrag) -> HomeMetrics {
+        guard case .page(let page, _) = drag.origin else {
+            return metrics
+        }
+        return model.layout.metrics(forPage: page, on: metrics)
     }
 
     private func app(for item: HomeItem) -> LCAppModel? {

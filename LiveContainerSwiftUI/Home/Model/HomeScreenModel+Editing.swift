@@ -464,10 +464,11 @@ extension HomeScreenModel {
         }
         let before = place(index)
         let after = place(index + 1)
-        // Held over a widget, or holding one over something, the two trade
-        // places, as on iOS: the dragged one goes where the other was, after
-        // it when it came before it, and before it otherwise.
-        if drag.item.isWidget || spot.item.isWidget {
+        // Held over a widget or a big folder, or holding one over
+        // something, the two trade places, as on iOS: the dragged one goes
+        // where the other was, after it when it came before it, and before
+        // it otherwise.
+        if isBlock(drag.item) || isBlock(spot.item) {
             let page = page ?? 0
             let order = page < layout.pages.count ? layout.pages[page] : []
             if let dragged = order.firstIndex(of: drag.item), let held = order.firstIndex(of: spot.item) {
@@ -481,9 +482,23 @@ extension HomeScreenModel {
         return isBefore ? before : after
     }
 
+    /// Whether an item takes a block of the page's places: a widget, or a
+    /// big folder.
+    private func isBlock(_ item: HomeItem) -> Bool {
+        switch item {
+        case .widget:
+            true
+        case .folder(let id):
+            layout.folders[id]?.isBig == true
+        case .app, .settings:
+            false
+        }
+    }
+
     /// The icon or widget on the page showing at the place nearest to
     /// `center`, as `shown` has them, or nil when that place is free. A
-    /// dragged widget is placed by its top left place, as iOS moves widgets.
+    /// dragged widget or big folder is placed by its top left place, as
+    /// iOS moves widgets.
     private func pageIcon(near center: CGPoint, in shown: HomeLayout, metrics: HomeMetrics) -> HomeIconSpot? {
         let current = page ?? 0
         guard current < shown.pages.count else {
@@ -494,16 +509,35 @@ extension HomeScreenModel {
         guard let index = shown.grid(forPage: current, on: metrics).item(covering: place) else {
             return nil
         }
-        return HomeIconSpot(item: shown.pages[current][index], index: index, center: shown.center(ofPage: current, index: index, on: metrics))
+        return HomeIconSpot(
+            item: shown.pages[current][index],
+            index: index,
+            center: shown.center(ofPage: current, index: index, on: metrics),
+            frame: shown.folderFrame(ofPage: current, index: index, on: metrics)
+        )
     }
 
-    /// The point a dragged item is placed by: its center for an icon, and for
-    /// a widget the center of its top left place.
+    /// The point a dragged item is placed by: its center for an icon, and
+    /// for a widget or a big folder the center of its top left place.
     private func gridPoint(for center: CGPoint, metrics: HomeMetrics) -> CGPoint {
-        guard let drag, case .widget(let id) = drag.item, let widget = layout.widgets[id] else {
+        guard let drag else {
             return center
         }
-        let span = widget.size.span
+        let span: (columns: Int, rows: Int)
+        switch drag.item {
+        case .widget(let id):
+            guard let widget = layout.widgets[id] else {
+                return center
+            }
+            span = widget.size.span
+        case .folder(let id):
+            guard let folder = layout.folders[id], folder.isBig else {
+                return center
+            }
+            span = folder.size.span
+        case .app, .settings:
+            return center
+        }
         return CGPoint(
             x: center.x - Double(span.columns - 1) * metrics.pitch.width / 2,
             y: center.y - Double(span.rows - 1) * metrics.pitch.height / 2
@@ -524,8 +558,12 @@ extension HomeScreenModel {
 
     /// Whether an icon held at `point` is over the icon at `spot` itself,
     /// rather than beside it, which is closer in for a smaller icon, as in
-    /// an iPad dock whose icons have shrunk to fit.
+    /// an iPad dock whose icons have shrunk to fit. A big folder is over
+    /// its whole tile, so an icon held over any of it goes into it.
     private func isOverIcon(_ spot: HomeIconSpot, _ point: CGPoint, metrics: HomeMetrics) -> Bool {
+        if let frame = spot.frame {
+            return frame.contains(point)
+        }
         let reach = (spot.size ?? metrics.iconSize) * HomeDesign.mergeZone
         return abs(point.x - spot.center.x) <= reach && abs(point.y - spot.center.y) <= reach
     }
