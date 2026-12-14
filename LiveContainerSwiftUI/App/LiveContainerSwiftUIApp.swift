@@ -14,6 +14,7 @@ struct LiveContainerSwiftUIApp : SwiftUI.App {
     @State private var home: HomeScreenModel
     @State private var onboarding: OnboardingModel
     @State private var wallpaper = WallpaperStore()
+    @State private var animation = HomeAnimationStore()
     @State private var systemAppearance = SystemAppearance()
     
     init() {
@@ -138,6 +139,7 @@ struct LiveContainerSwiftUIApp : SwiftUI.App {
                 .environment(home)
                 .environment(onboarding)
                 .environment(wallpaper)
+                .environment(animation)
                 .environment(systemAppearance)
         }
         // zContainer shows one main window. On iPad, File > New Window and

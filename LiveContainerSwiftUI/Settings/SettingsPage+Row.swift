@@ -17,6 +17,8 @@ extension SettingsPage {
             "zc.settings.appearance".loc
         case .wallpaper:
             "zc.settings.wallpaper".loc
+        case .animation:
+            "zc.settings.animation".loc
         case .apps, .app:
             "lc.tabView.apps".loc
         case .advanced:
@@ -41,6 +43,10 @@ extension SettingsPage {
             ("sun.max.fill", .blue, "com.apple.graphic-icon.display")
         case .wallpaper:
             ("camera.macro", .cyan, "com.apple.graphic-icon.wallpaper")
+        case .animation:
+            // The Settings app has no animation page, so its tile is drawn:
+            // sparkles on purple, as the effect's own symbol is in LCHome.
+            ("sparkles", .purple, "com.apple.graphic-icon.animation")
         case .apps:
             // The Settings app's Apps row: a grid of colored squares, which
             // IconServices names after the Home Screen.

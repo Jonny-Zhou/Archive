@@ -84,7 +84,12 @@ struct HomeScreenView: View {
         }
         .animation(HomeDesign.modeChange, value: model.isPickingSplitApp)
         .background {
-            HomeWallpaperImage()
+            ZStack {
+                HomeWallpaperImage()
+                // The particle animation, over the wallpaper and under
+                // everything the ZStack draws.
+                HomeAnimationOverlay()
+            }
         }
         // The Home Screen is drawn for a dark wallpaper, whatever the
         // appearance setting. Screens opened over it keep the setting.

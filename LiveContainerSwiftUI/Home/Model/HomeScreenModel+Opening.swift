@@ -286,6 +286,16 @@ extension HomeScreenModel {
         presentedScreen = nil
     }
 
+    /// Asks how to add an app from the Settings icon's long-press menu,
+    /// once the menu has closed. The menu's Add App is a plain button, not
+    /// a submenu, so the menu stays narrow.
+    func chooseAdditionFromMenu() {
+        Task { [weak self] in
+            try? await Task.sleep(for: HomeDesign.menuCloseDuration)
+            self?.isChoosingAddition = true
+        }
+    }
+
     /// Adds an app from the Settings icon's long-press menu, once the menu
     /// has closed, so Files or the link question open over the Home Screen.
     func addAppFromMenu(_ addition: HomeAddition) {

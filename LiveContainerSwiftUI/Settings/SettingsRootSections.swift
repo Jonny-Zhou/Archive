@@ -49,6 +49,10 @@ struct SettingsRootSections: View {
             SettingsPageLink(page: .wallpaper) {
                 SettingsRow(page: .wallpaper)
             }
+
+            SettingsPageLink(page: .animation) {
+                SettingsRow(page: .animation)
+            }
         }
 
         Section {

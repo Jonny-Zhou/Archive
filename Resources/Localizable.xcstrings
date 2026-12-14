@@ -32782,7 +32782,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "编辑主屏幕"
+            "value" : "编辑屏幕"
           }
         }
       }
@@ -35933,6 +35933,258 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "zContainer 存储空间"
+          }
+        }
+      }
+    },
+    "zc.animation.effect.auroraRibbon" : {
+      "comment" : "Settings > Animation: the aurora ribbon effect.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aurora"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "幻彩流光"
+          }
+        }
+      }
+    },
+    "zc.animation.effect.embers" : {
+      "comment" : "Settings > Animation: the rising embers effect.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Embers"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "流火飞星"
+          }
+        }
+      }
+    },
+    "zc.animation.effect.fireflies" : {
+      "comment" : "Settings > Animation: the drifting fireflies effect.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fireflies"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "森系流萤"
+          }
+        }
+      }
+    },
+    "zc.animation.effect.meteorShower" : {
+      "comment" : "Settings > Animation: the meteor shower effect.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Meteor Shower"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "星河流星"
+          }
+        }
+      }
+    },
+    "zc.animation.effect.sakura" : {
+      "comment" : "Settings > Animation: the falling sakura petals effect.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sakura"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "落樱缤纷"
+          }
+        }
+      }
+    },
+    "zc.animation.effect.snowfall" : {
+      "comment" : "Settings > Animation: the snowfall effect.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Snowfall"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "冰晶飞雪"
+          }
+        }
+      }
+    },
+    "zc.animation.effect.starlight" : {
+      "comment" : "Settings > Animation: the twinkling starlight effect.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Starlight"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "十字星芒"
+          }
+        }
+      }
+    },
+    "zc.animation.effect.sunbeamRays" : {
+      "comment" : "Settings > Animation: the sunbeam rays effect.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sunbeams"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "丁达尔晨光"
+          }
+        }
+      }
+    },
+    "zc.home.animationOff" : {
+      "comment" : "Settings icon's long-press menu: item that turns the particle animation off.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Turn Off Animation"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "关闭动画"
+          }
+        }
+      }
+    },
+    "zc.home.animationOn" : {
+      "comment" : "Settings icon's long-press menu: item that turns the particle animation on, with the effects in its submenu.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Turn On Animation"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "启用动画"
+          }
+        }
+      }
+    },
+    "zc.settings.animation" : {
+      "comment" : "Settings: row and page title for the Home Screen's particle animation.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Animation"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "动画"
+          }
+        }
+      }
+    },
+    "zc.settings.animation.enabled" : {
+      "comment" : "Settings > Animation: switch that shows the particle animation on the Home Screen.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show Animation"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "启用动画"
+          }
+        }
+      }
+    },
+    "zc.settings.animation.footer" : {
+      "comment" : "Settings > Animation: footer under the Show Animation switch.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The animation plays over the wallpaper, under the icons. It pauses while an app or a screen covers the Home Screen."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "动画在壁纸之上、图标之下播放；有 App 或页面盖住主屏幕时会自动暂停。"
+          }
+        }
+      }
+    },
+    "zc.settings.animation.preview" : {
+      "comment" : "Settings > Animation: accessibility label for the effect preview.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Animation Preview"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "动画预览"
           }
         }
       }

@@ -86,6 +86,10 @@ enum SettingsSearch {
                 "zc.settings.wallpaper.dim",
                 "zc.settings.wallpaper.useDefault",
             ]
+        case .animation:
+            [
+                "zc.settings.animation.enabled",
+            ] + HomeAnimationEffect.allCases.map { "zc.animation.effect.\($0.rawValue)" }
         case .apps:
             [
                 "lc.appList.hiddenApps",

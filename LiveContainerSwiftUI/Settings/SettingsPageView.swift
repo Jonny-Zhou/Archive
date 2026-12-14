@@ -26,6 +26,9 @@ struct SettingsPageView: View {
         case .wallpaper:
             WallpaperSettingsView()
                 .settingsPageMargins()
+        case .animation:
+            AnimationSettingsView()
+                .settingsPageMargins()
         case .apps:
             AppsSettingsView()
         case .advanced:

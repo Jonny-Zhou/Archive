@@ -58,6 +58,15 @@ struct HomePresentations: ViewModifier {
                 Button("lc.common.install".loc, action: model.installFromEnteredURL)
                 Button("lc.common.cancel".loc, role: .cancel) { }
             }
+            .confirmationDialog(
+                "zc.home.addApp".loc,
+                isPresented: $model.isChoosingAddition,
+                titleVisibility: .visible
+            ) {
+                Button("lc.appList.installFromIpa".loc, action: model.chooseIPA)
+                Button("lc.appList.installFromUrl".loc, action: model.askForInstallURL)
+                Button("lc.common.cancel".loc, role: .cancel) { }
+            }
             .betterFileImporter(
                 isPresented: $model.isChoosingIPA,
                 types: [.ipa, .tipa],

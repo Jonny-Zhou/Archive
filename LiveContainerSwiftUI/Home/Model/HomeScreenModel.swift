@@ -134,6 +134,9 @@ final class HomeScreenModel {
     var isCustomizing = false
     /// Whether Files is open to pick an IPA to install.
     var isChoosingIPA = false
+    /// Whether the question of how to add an app shows, from the Settings
+    /// icon's long-press menu.
+    var isChoosingAddition = false
     /// How to add an app once the screen over the Home Screen has closed,
     /// as Settings' Add App row asks.
     @ObservationIgnored var pendingAddition: HomeAddition?
