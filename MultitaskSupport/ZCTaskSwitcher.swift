@@ -138,8 +138,10 @@ final class ZCTaskSwitcherController: NSObject {
         let hostView = dockManager.windowHostingView
         let tasks = dockManager.switcherTasks()
         guard !tasks.isEmpty else {
+            ZCSwitcherLog.write("present: no tasks, falling back home")
             return false
         }
+        ZCSwitcherLog.beginSession(tasks: tasks.count, hostBounds: hostView.bounds)
 
         isOpen = true
         isTransitioning = true
@@ -162,14 +164,19 @@ final class ZCTaskSwitcherController: NSObject {
         backdrop.frame = hostView.bounds
         backdrop.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         backdrop.isUserInteractionEnabled = false
+        // A light dim over the blur, so the Home Screen reads as behind
+        // frosted glass even over a bright wallpaper.
+        backdrop.contentView.backgroundColor = UIColor.black.withAlphaComponent(0.18)
         hostView.insertSubview(backdrop, at: 0)
         self.backdrop = backdrop
+        ZCSwitcherLog.write("backdrop inserted frame=\(backdrop.frame) hostSubviews=\(hostView.subviews.count)")
 
         // Borrow the windows, most recent first.
         placements = tasks.enumerated().map { index, task in
             let placement = ZCSwitcherPlacement(app: task.app, decoratedVC: task.decoratedVC, view: task.view)
             placement.index = index
             borrow(placement)
+            ZCSwitcherLog.write("borrow[\(index)] \(placement.appName) bounds=\(task.view.bounds) center=\(placement.savedCenter) hidden=\(placement.savedHidden) maximized=\(task.decoratedVC.isMaximized)")
             return placement
         }
         // Stack the cards as the deck wants them: later cards over
@@ -214,9 +221,15 @@ final class ZCTaskSwitcherController: NSObject {
             }
             titleContainer?.alpha = 1
         }
-        entrance.addCompletion { [weak self] _ in
-            self?.scrollView?.isScrollEnabled = true
-            self?.isTransitioning = false
+        entrance.addCompletion { [weak self] position in
+            guard let self else { return }
+            // Place the deck once more at rest, so the cards stand where
+            // the layout says even if a window's own machinery moved
+            // during the entrance.
+            layoutDeck(pageFloat: currentPageFloat, animated: false)
+            scrollView?.isScrollEnabled = true
+            isTransitioning = false
+            ZCSwitcherLog.write("entrance done position=\(position.rawValue) frontFrame=\(placements.first?.view.frame ?? .zero) frontTransform=\(placements.first?.view.transform ?? .identity)")
         }
         entrance.startAnimation()
         if !reduceMotion {
@@ -241,6 +254,11 @@ final class ZCTaskSwitcherController: NSObject {
     /// away. The window itself never moves to another hierarchy.
     private func borrow(_ placement: ZCSwitcherPlacement) {
         let view = placement.view
+        // The window's frame is the switcher's to place while borrowed:
+        // its scene settings must not re-frame it to full screen under
+        // the card's scaling (the fight that left .23's cards full
+        // screen and still).
+        placement.decoratedVC.switcherBorrowed = true
         placement.savedHidden = view.isHidden
         placement.savedAlpha = view.alpha
         placement.savedCenter = view.center
@@ -466,8 +484,10 @@ final class ZCTaskSwitcherController: NSObject {
         guard isOpen, !isTransitioning, let overlay else { return }
         let point = tap.location(in: overlay)
         if let placement = placement(at: point) {
+            ZCSwitcherLog.write("tap card \(placement.appName)")
             switchTo(placement)
         } else {
+            ZCSwitcherLog.write("tap empty -> home")
             dismiss(goHome: true)
         }
     }
@@ -496,6 +516,7 @@ final class ZCTaskSwitcherController: NSObject {
             }
             draggedPlacement = placement
             panStartPoint = point
+            ZCSwitcherLog.write("card pan began \(placement.appName)")
         case .changed:
             guard let placement = draggedPlacement else { return }
             let travel = pan.translation(in: overlay)
@@ -512,8 +533,10 @@ final class ZCTaskSwitcherController: NSObject {
             if pan.state == .ended,
                zcSwitcherShouldClose(travel: travel, startOffset: placement.dragStartOffset,
                                      velocityY: velocityY, previewHeight: placement.previewRect.height) {
+                ZCSwitcherLog.write("card pan ended -> close \(placement.appName) travel=\(travel) v=\(velocityY)")
                 close(placement, velocityY: velocityY)
             } else {
+                ZCSwitcherLog.write("card pan ended -> rebound \(placement.appName) travel=\(travel) v=\(velocityY)")
                 rebound(placement, velocityY: velocityY)
             }
         default:
@@ -731,6 +754,9 @@ final class ZCTaskSwitcherController: NSObject {
         }
         placement.decorations = []
         placement.dragOffsetY = 0
+        // Frame management resumes: the window settles at its own place.
+        placement.decoratedVC.switcherDidRestore()
+        ZCSwitcherLog.write("restore \(placement.appName)")
     }
 
     /// Ends the switcher: every window restored, the stacking as it was,
@@ -742,10 +768,13 @@ final class ZCTaskSwitcherController: NSObject {
             restore(placement)
         }
         // The stacking as it was: the original subviews that are still
-        // there, in their original order.
+        // there, in their original order. Rebuilt by insertion, not by
+        // bringing to front, which would unstash tucked-away windows.
         if let hostView = dockManager?.windowHostingView {
+            var index = 0
             for view in originalSubviewOrder where view.superview === hostView {
-                hostView.bringSubviewToFront(view)
+                hostView.insertSubview(view, at: index)
+                index += 1
             }
         }
         for placement in placements {
@@ -779,6 +808,7 @@ final class ZCTaskSwitcherController: NSObject {
         guard isOpen, let dockManager else { return }
         let hostView = dockManager.windowHostingView
         if hostView.bounds != presentedBounds || hostView.window == nil {
+            ZCSwitcherLog.write("validate: host bounds changed \(presentedBounds) -> \(hostView.bounds), teardown")
             teardown()
             return
         }
@@ -815,6 +845,7 @@ extension ZCTaskSwitcherController: UIScrollViewDelegate {
     }
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        ZCSwitcherLog.write("scroll began page=\(currentPageFloat)")
         startPage = Int(currentPageFloat.rounded())
         // A scroll takes over from any card springing back.
         for placement in placements {
@@ -857,5 +888,41 @@ private extension UIWindow {
             }
         }
         return nil
+    }
+}
+
+/// The switcher's diagnostic log, in the app's Documents as
+/// ZCSwitcher.log: what it borrowed, where it placed the cards, and what
+/// the gestures did, so a switcher that misbehaves on a device can say
+/// why. One session per presentation, the file kept small.
+enum ZCSwitcherLog {
+    private static let url: URL = {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("ZCSwitcher.log")
+    }()
+    private static let queue = DispatchQueue(label: "zc.switcher.log")
+
+    static func beginSession(tasks: Int, hostBounds: CGRect) {
+        queue.async {
+            if let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? Int,
+               size > 256 * 1024 {
+                try? FileManager.default.removeItem(at: url)
+            }
+        }
+        write("=== present tasks=\(tasks) hostBounds=\(hostBounds)")
+    }
+
+    static func write(_ message: String) {
+        let stamp = ISO8601DateFormatter().string(from: Date())
+        let line = "\(stamp) \(message)\n"
+        queue.async {
+            if let handle = try? FileHandle(forWritingTo: url) {
+                handle.seekToEndOfFile()
+                handle.write(Data(line.utf8))
+                try? handle.close()
+            } else {
+                try? Data(line.utf8).write(to: url)
+            }
+        }
     }
 }

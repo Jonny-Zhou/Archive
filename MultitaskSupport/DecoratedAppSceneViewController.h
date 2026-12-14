@@ -12,6 +12,14 @@ API_AVAILABLE(ios(16.0))
 
 @property(nonatomic) BOOL isMaximized;
 @property(nonatomic) CGFloat scaleRatio;
+/// Whether the card switcher has borrowed this window. While it has, the
+/// window's place on screen is the switcher's card to set, so scene
+/// settings updates must not re-frame the window or move its safe area
+/// until the switcher gives it back.
+@property(nonatomic) BOOL switcherBorrowed;
+/// The switcher gives the window back: frame management resumes and the
+/// window settles at its own place again.
+- (void)switcherDidRestore;
 /// The container the window's app runs in.
 @property(nonatomic, readonly) NSString *dataUUID;
 /// Which half of the screen the window is snapped to (an LCWindowSnapSlot),

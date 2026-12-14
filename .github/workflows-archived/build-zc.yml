@@ -248,19 +248,22 @@ jobs:
               _src = json.load(f)
           _cur = _src["apps"][0]
           def _vt(v, b):
-              # Compare as SideStore does: version components first, then the
-              # build. Since 2.0.6.23 the source carries no buildVersion at
-              # all, as LiveContainer's source does: SideStore shows
-              # "version (build)" whenever a buildVersion is present, even
-              # one equal to the version, and shows the bare version when
-              # it is absent (AppVersion.localizedVersion in SideStore's
-              # source). Older entries carry a build (a plain count, then
-              # the full version string); both parse into component tuples,
-              # so a build from either scheme orders against the other.
+              # Order builds by their cumulative build count first — the
+              # version's last component — then by the version and build
+              # tuples. The count never goes backwards, so a one-time
+              # base rebase (2.0.6.23 -> 2.0.0.24, LC-style) still
+              # publishes as the newer build it is, while a genuinely
+              # older build is still refused. Since 2.0.6.23 the source
+              # carries no buildVersion at all, as LiveContainer's source
+              # does: SideStore shows "version (build)" whenever a
+              # buildVersion is present, even one equal to the version,
+              # and shows the bare version when it is absent
+              # (AppVersion.localizedVersion in SideStore's source).
               def _t(s):
                   t = tuple(int(x) for x in str(s).split(".") if x.isdigit())
                   return t + (0,) * (4 - len(t))
-              return (_t(v), _t(b))
+              vt = _t(v)
+              return (vt[-1], vt, _t(b))
           if _vt(version, build) < _vt(_cur.get("version", "0"), _cur.get("versions", [{}])[0].get("buildVersion", 0)):
               print(f"::warning::Built {version} ({build}) is older than published {_cur.get('version')}; skipping publish to avoid downgrade.")
               sys.exit(0)

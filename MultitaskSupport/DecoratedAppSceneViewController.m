@@ -1424,6 +1424,15 @@ static NSNotificationName const LCWindowTouchedNotification = @"LCWindowTouchedN
     }
 }
 
+- (void)switcherDidRestore {
+    self.switcherBorrowed = NO;
+    // Frame management resumes: the window takes its own place again at
+    // once, its frame and safe area as its settings compute them.
+    [UIView performWithoutAnimation:^{
+        [self applyVerticalConstraints];
+    }];
+}
+
 - (void)updateVerticalConstraints {
     [self.view layoutIfNeeded];
     // A window still arriving settles at once: animating its frame and
@@ -2124,6 +2133,13 @@ static NSNotificationName const LCWindowTouchedNotification = @"LCWindowTouchedN
 }
 
 - (void)updateMaximizedFrameWithSettings:(UIMutableApplicationSceneSettings *)settings {
+    // Borrowed by the card switcher, the window's frame is its card's:
+    // the settings still take the safe area, but the window is not
+    // re-framed to full screen under the switcher's scaling.
+    if (self.switcherBorrowed) {
+        [self updateMaximizedSafeAreaWithSettings:settings];
+        return;
+    }
     CGRect maxFrame = UIEdgeInsetsInsetRect(self.view.window.frame, [self updateMaximizedSafeAreaWithSettings:settings]);
     if (CGRectIsEmpty(maxFrame)) {
         maxFrame = [self screenSafeArea];
@@ -2164,6 +2180,11 @@ static NSNotificationName const LCWindowTouchedNotification = @"LCWindowTouchedN
 /// The same for apps hosted with UIKit's scene hosting, which takes the
 /// app's safe area from its view's: the strip adds to it.
 - (void)updateAppSafeArea {
+    // Borrowed by the card switcher, the app keeps the safe area it had:
+    // the card's scaling must not read as a new safe area to the app.
+    if (self.switcherBorrowed) {
+        return;
+    }
     BOOL bottomWindowBar = [NSUserDefaults.lcSharedDefaults boolForKey:@"LCMultitaskBottomWindowBar"];
     CGFloat top = !self.isMaximized && !bottomWindowBar && !self.isPhoneSplit ? LCWindowTopStripHeight : 0;
     self.appSceneVC.additionalSafeAreaInsets = UIEdgeInsetsMake(top, 0, 0, 0);
@@ -2173,6 +2194,11 @@ static NSNotificationName const LCWindowTouchedNotification = @"LCWindowTouchedN
     UIEdgeInsets safeAreaInsets = self.view.window.safeAreaInsets;
     CGRect maxFrame = UIEdgeInsetsInsetRect(self.view.window.frame, safeAreaInsets);
     [self applyWindowedInsetsToSettings:settings];
+
+    // Borrowed by the card switcher, the window keeps its card's place.
+    if (self.switcherBorrowed) {
+        return;
+    }
 
     // A window being dragged goes where the finger takes it, however tall,
     // rather than back on screen.
