@@ -1,51 +1,51 @@
 {
- "name": "zContainer（Jonny）",
- "identifier": "com.jonnylabs.zcontainer.source",
- "website": "https://github.com/Jonny-Labs/zContainer",
- "subtitle": "zContainer 自用构建源",
- "description": "Jonny 的 zContainer 构建源。zContainer 是基于 LiveContainer 的容器应用，带桌面式主屏、文件夹、多任务窗口等功能。",
- "tintColor": "#CE55A2",
- "iconURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zc-icon.png",
- "apps": [
-  {
-   "name": "zContainer",
-   "bundleIdentifier": "app.reiko.zcontainer",
-   "developerName": "Jonny",
-   "subtitle": "桌面式容器应用",
-   "localizedDescription": "多任务卡片圆角与标题对齐 iOS 原生切换器，卡片超过 3 张不再透底或消失；设置打开/关闭过渡去掉屏幕白框和图标白底（缩放转场改为自研，下滑可关闭）；大文件夹内图标排版优化，居中成格不再贴角",
-   "iconURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zc-icon.png",
-   "tintColor": "#CE55A2",
-   "screenshotURLs": [],
-   "category": "utilities",
-   "version": "2.0.0.27",
-   "versionDate": "2026-12-14T10:05:28Z",
-   "versionDescription": "多任务卡片圆角与标题对齐 iOS 原生切换器，卡片超过 3 张不再透底或消失；设置打开/关闭过渡去掉屏幕白框和图标白底（缩放转场改为自研，下滑可关闭）；大文件夹内图标排版优化，居中成格不再贴角",
-   "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
-   "size": 11331636,
-   "versions": [
+  "name": "zContainer（Jonny）",
+  "identifier": "com.jonnylabs.zcontainer.source",
+  "website": "https://github.com/Jonny-Labs/zContainer",
+  "subtitle": "zContainer 自用构建源",
+  "description": "Jonny 的 zContainer 构建源。zContainer 是基于 LiveContainer 的容器应用，带桌面式主屏、文件夹、多任务窗口等功能。",
+  "tintColor": "#CE55A2",
+  "iconURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zc-icon.png",
+  "apps": [
     {
-     "version": "2.0.0.27",
-     "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
-     "size": 11331636,
-     "localizedDescription": "多任务卡片圆角与标题对齐 iOS 原生切换器，卡片超过 3 张不再透底或消失；设置打开/关闭过渡去掉屏幕白框和图标白底（缩放转场改为自研，下滑可关闭）；大文件夹内图标排版优化，居中成格不再贴角",
-     "date": "2026-12-14T10:05:28Z"
-    },
-    {
-     "version": "2.0.0.26",
-     "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
-     "size": 11315428,
-     "localizedDescription": "桌面大文件夹：编辑状态长按文件夹选大小（1×2、2×1、2×2、4×4），大文件夹里直接显示应用图标、点开应用；修复设置打开/关闭过渡时屏幕一圈白框（夜间黑框）",
-     "date": "2026-12-14T09:33:18Z"
-    },
-    {
-     "version": "2.0.0.25",
-     "date": "2026-12-14T08:56:47Z",
-     "localizedDescription": "修复双击主页键卡片切换器手势被客体截走（左右滑切卡、上滑关应用、切换器内长按主页键关全部），设置动画行流星图标重画",
-     "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
-     "size": 11282995
+      "name": "zContainer",
+      "bundleIdentifier": "app.reiko.zcontainer",
+      "developerName": "Jonny",
+      "subtitle": "桌面式容器应用",
+      "localizedDescription": "多任务卡片圆角与标题对齐 iOS 原生切换器，卡片超过 3 张不再透底或消失；设置打开/关闭过渡去掉屏幕白框和图标白底（缩放转场改为自研，下滑可关闭）；大文件夹内图标排版优化，居中成格不再贴角",
+      "iconURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zc-icon.png",
+      "tintColor": "#CE55A2",
+      "screenshotURLs": [],
+      "category": "utilities",
+      "version": "2.0.0.27",
+      "versionDate": "2026-12-14T10:05:28Z",
+      "versionDescription": "多任务卡片圆角与标题对齐 iOS 原生切换器，卡片超过 3 张不再透底或消失；设置打开/关闭过渡去掉屏幕白框和图标白底（缩放转场改为自研，下滑可关闭）；大文件夹内图标排版优化，居中成格不再贴角",
+      "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
+      "size": 11393426,
+      "versions": [
+        {
+          "version": "2.0.0.27",
+          "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
+          "size": 11393426,
+          "localizedDescription": "多任务卡片圆角与标题对齐 iOS 原生切换器，卡片超过 3 张不再透底或消失；设置打开/关闭过渡去掉屏幕白框和图标白底（缩放转场改为自研，下滑可关闭）；大文件夹内图标排版优化，居中成格不再贴角",
+          "date": "2026-12-14T10:05:28Z"
+        },
+        {
+          "version": "2.0.0.26",
+          "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
+          "size": 11315428,
+          "localizedDescription": "桌面大文件夹：编辑状态长按文件夹选大小（1×2、2×1、2×2、4×4），大文件夹里直接显示应用图标、点开应用；修复设置打开/关闭过渡时屏幕一圈白框（夜间黑框）",
+          "date": "2026-12-14T09:33:18Z"
+        },
+        {
+          "version": "2.0.0.25",
+          "date": "2026-12-14T08:56:47Z",
+          "localizedDescription": "修复双击主页键卡片切换器手势被客体截走（左右滑切卡、上滑关应用、切换器内长按主页键关全部），设置动画行流星图标重画",
+          "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
+          "size": 11282995
+        }
+      ]
     }
-   ]
-  }
- ],
- "news": []
+  ],
+  "news": []
 }
