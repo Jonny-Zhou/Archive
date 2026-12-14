@@ -1,86 +1,94 @@
 {
-  "name": "zContainer（Jonny）",
-  "identifier": "com.jonnylabs.zcontainer.source",
-  "website": "https://github.com/Jonny-Labs/zContainer",
-  "subtitle": "zContainer 自用构建源",
-  "description": "Jonny 的 zContainer 构建源。zContainer 是基于 LiveContainer 的容器应用，带桌面式主屏、文件夹、多任务窗口等功能。",
-  "tintColor": "#CE55A2",
-  "iconURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zc-icon.png",
-  "apps": [
+ "name": "zContainer（Jonny）",
+ "identifier": "com.jonnylabs.zcontainer.source",
+ "website": "https://github.com/Jonny-Labs/zContainer",
+ "subtitle": "zContainer 自用构建源",
+ "description": "Jonny 的 zContainer 构建源。zContainer 是基于 LiveContainer 的容器应用，带桌面式主屏、文件夹、多任务窗口等功能。",
+ "tintColor": "#CE55A2",
+ "iconURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zc-icon.png",
+ "apps": [
+  {
+   "name": "zContainer",
+   "bundleIdentifier": "app.reiko.zcontainer",
+   "developerName": "Jonny",
+   "subtitle": "桌面式容器应用",
+   "localizedDescription": "新增桌面小组件：时钟、万年历（农历、干支、节气）、天气（跟随定位或选城市）、快捷开关（深色模式、动画、换壁纸、软件源更新）。长按桌面「添加小组件」放置，可拖动、移除，布局重启保持。",
+   "iconURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zc-icon.png",
+   "tintColor": "#CE55A2",
+   "screenshotURLs": [],
+   "category": "utilities",
+   "version": "2.0.0.41",
+   "versionDate": "2026-12-14T18:49:03Z",
+   "versionDescription": "新增桌面小组件：时钟、万年历（农历、干支、节气）、天气（跟随定位或选城市）、快捷开关（深色模式、动画、换壁纸、软件源更新）。长按桌面「添加小组件」放置，可拖动、移除，布局重启保持。",
+   "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
+   "size": 12745293,
+   "versions": [
     {
-      "name": "zContainer",
-      "bundleIdentifier": "app.reiko.zcontainer",
-      "developerName": "Jonny",
-      "subtitle": "桌面式容器应用",
-      "localizedDescription": "软件源换详细工具图标（浅色/深色一对）；设置与软件源的桌面壁纸背景生效；软件源「下载」页改列表样式，与软件/更新一致；外观新增主屏幕按钮透明度滑条，悬浮按钮 5 秒无操作自动隐藏、点按屏幕再出现；文件夹改大小动画重做，图标只等比缩放平移；内置应用打开/关闭换 MimicStore 同款过渡。",
-      "iconURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zc-icon.png",
-      "tintColor": "#CE55A2",
-      "screenshotURLs": [],
-      "category": "utilities",
-      "version": "2.0.0.40",
-      "versionDate": "2026-12-14T18:29:19Z",
-      "versionDescription": "长按菜单「添加到主屏幕」改为子菜单：可复制启动链接（配合快捷指令「启动应用」建主屏幕启动）、保存 App 图标到相册、创建 AppClip。",
-      "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
-      "size": 12652135,
-      "versions": [
-        {
-          "version": "2.0.0.40",
-          "date": "2026-12-14T18:29:19Z",
-          "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
-          "size": 12652135,
-          "localizedDescription": "软件源换详细工具图标（浅色/深色一对）；设置与软件源的桌面壁纸背景生效；软件源「下载」页改列表样式，与软件/更新一致；外观新增主屏幕按钮透明度滑条，悬浮按钮 5 秒无操作自动隐藏、点按屏幕再出现；文件夹改大小动画重做，图标只等比缩放平移；内置应用打开/关闭换 MimicStore 同款过渡。",
-          "minOSVersion": "17.0"
-        },
-        {
-          "version": "2.0.0.39",
-          "date": "2026-12-14T17:34:08Z",
-          "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
-          "size": 12012566,
-          "localizedDescription": "文件夹改大小不再残影拉伸；内置应用（设置、软件源）去掉黑色主页条，背景改为当前桌面壁纸，设置页换液态玻璃；多任务新增悬浮主页键（点按回桌面、双击任务切换、长按关闭全部）；软件源换 App Store 风格图标，浅色/深色自动切换；修复下载页文案。",
-          "minOSVersion": "17.0"
-        },
-        {
-          "version": "2.0.0.38",
-          "date": "2026-12-14T16:36:55Z",
-          "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
-          "size": 12001395,
-          "localizedDescription": "长按菜单「添加到主屏幕」改为子菜单：可复制启动链接（配合快捷指令「启动应用」建主屏幕启动）、保存 App 图标到相册、创建 AppClip。",
-          "minOSVersion": "17.0"
-        },
-        {
-          "version": "2.0.0.37",
-          "date": "2026-12-14T16:26:27Z",
-          "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
-          "size": 12100943,
-          "localizedDescription": "新增内置应用「软件源」：桌面上直接订阅软件源，浏览软件、点获取安装到 zContainer、检测并更新已装应用，支持下载管理。",
-          "minOSVersion": "17.0"
-        },
-        {
-          "version": "2.0.0.36",
-          "date": "2026-12-14T16:10:58Z",
-          "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
-          "size": 11437543,
-          "localizedDescription": "修复文件夹改大小时的图标残影；新增快捷指令动作「启动应用」和「查看应用」，可在快捷指令里选择应用直接打开。",
-          "minOSVersion": "17.0"
-        },
-        {
-          "version": "2.0.0.35",
-          "date": "2026-12-14T15:09:55Z",
-          "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
-          "size": 11417669,
-          "localizedDescription": "恢复上一版图标，修复主屏幕图标空白；长按菜单去掉分组分隔、全部项目连成一列；文件夹改大小时图标不再残影。",
-          "minOSVersion": "17.0"
-        },
-        {
-          "version": "2.0.0.34",
-          "date": "2026-12-14T14:48:22Z",
-          "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
-          "size": 11536111,
-          "localizedDescription": "修复 SideStore 里图标空白（图标包改用苹果新版编码）；4×4 文件夹图标铺满不再留白边，装不下的图标缩略图放大；重置桌面不再自动加地图和日历小组件；长按菜单去掉 JIT 两项，新增打开数据文件夹、单任务启动、小窗口启动、添加到文件夹、修改名称、更换图标。",
-          "minOSVersion": "17.0"
-        }
-      ]
+     "version": "2.0.0.41",
+     "date": "2026-12-14T18:49:03Z",
+     "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
+     "size": 12745293,
+     "localizedDescription": "新增桌面小组件：时钟、万年历（农历、干支、节气）、天气（跟随定位或选城市）、快捷开关（深色模式、动画、换壁纸、软件源更新）。长按桌面「添加小组件」放置，可拖动、移除，布局重启保持。",
+     "minOSVersion": "17.0"
+    },
+    {
+     "version": "2.0.0.40",
+     "date": "2026-12-14T18:29:19Z",
+     "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
+     "size": 12652135,
+     "localizedDescription": "软件源换详细工具图标（浅色/深色一对）；设置与软件源的桌面壁纸背景生效；软件源「下载」页改列表样式，与软件/更新一致；外观新增主屏幕按钮透明度滑条，悬浮按钮 5 秒无操作自动隐藏、点按屏幕再出现；文件夹改大小动画重做，图标只等比缩放平移；内置应用打开/关闭换 MimicStore 同款过渡。",
+     "minOSVersion": "17.0"
+    },
+    {
+     "version": "2.0.0.39",
+     "date": "2026-12-14T17:34:08Z",
+     "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
+     "size": 12012566,
+     "localizedDescription": "文件夹改大小不再残影拉伸；内置应用（设置、软件源）去掉黑色主页条，背景改为当前桌面壁纸，设置页换液态玻璃；多任务新增悬浮主页键（点按回桌面、双击任务切换、长按关闭全部）；软件源换 App Store 风格图标，浅色/深色自动切换；修复下载页文案。",
+     "minOSVersion": "17.0"
+    },
+    {
+     "version": "2.0.0.38",
+     "date": "2026-12-14T16:36:55Z",
+     "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
+     "size": 12001395,
+     "localizedDescription": "长按菜单「添加到主屏幕」改为子菜单：可复制启动链接（配合快捷指令「启动应用」建主屏幕启动）、保存 App 图标到相册、创建 AppClip。",
+     "minOSVersion": "17.0"
+    },
+    {
+     "version": "2.0.0.37",
+     "date": "2026-12-14T16:26:27Z",
+     "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
+     "size": 12100943,
+     "localizedDescription": "新增内置应用「软件源」：桌面上直接订阅软件源，浏览软件、点获取安装到 zContainer、检测并更新已装应用，支持下载管理。",
+     "minOSVersion": "17.0"
+    },
+    {
+     "version": "2.0.0.36",
+     "date": "2026-12-14T16:10:58Z",
+     "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
+     "size": 11437543,
+     "localizedDescription": "修复文件夹改大小时的图标残影；新增快捷指令动作「启动应用」和「查看应用」，可在快捷指令里选择应用直接打开。",
+     "minOSVersion": "17.0"
+    },
+    {
+     "version": "2.0.0.35",
+     "date": "2026-12-14T15:09:55Z",
+     "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
+     "size": 11417669,
+     "localizedDescription": "恢复上一版图标，修复主屏幕图标空白；长按菜单去掉分组分隔、全部项目连成一列；文件夹改大小时图标不再残影。",
+     "minOSVersion": "17.0"
+    },
+    {
+     "version": "2.0.0.34",
+     "date": "2026-12-14T14:48:22Z",
+     "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
+     "size": 11536111,
+     "localizedDescription": "修复 SideStore 里图标空白（图标包改用苹果新版编码）；4×4 文件夹图标铺满不再留白边，装不下的图标缩略图放大；重置桌面不再自动加地图和日历小组件；长按菜单去掉 JIT 两项，新增打开数据文件夹、单任务启动、小窗口启动、添加到文件夹、修改名称、更换图标。",
+     "minOSVersion": "17.0"
     }
-  ],
-  "news": []
+   ]
+  }
+ ],
+ "news": []
 }
