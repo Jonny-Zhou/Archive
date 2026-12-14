@@ -23,11 +23,10 @@
 //  gesture conflict, and the long-press menu — deleted
 //  when the swipes arrived — came back to carry them.
 //  Each
-//  package is a card in the sources segment's card
-//  style — same tint recipe, 56pt icon, install capsule
-//  — minus the source-badge and intro lines a kept
-//  package does not have (Ann 2026-11-26); the info
-//  line keeps its version · size · date format. Tapping
+//  package is a compact list row (Jonny 2026-12-15:
+//  the big tinted cards read nothing like the other
+//  segments) — 44pt icon, name, the version · size ·
+//  date line, install capsule. Tapping
 //  install asks first ("Install X?" — Ann 2026-11-26).
 //  No search bar here: Ann removed the updates
 //  and downloads bars on 2026-11-26 — little in those
@@ -149,31 +148,33 @@ struct LCDownloadsView<SegmentPicker: View>: View {
                     .buttonStyle(.plain)
                     .padding(.horizontal)
 
-                    // One card per package, in the
-                    // sources segment's card style. The
-                    // card's actions live in its long-press
-                    // menu (Ann 2026-11-28: the swipe actions
-                    // went away so the segments can page by
-                    // swiping; the menu carries 分享安装包 —
-                    // complete packages only, a partial file
-                    // has nothing to share — and 删除安装包,
-                    // which still asks first).
-                    VStack(spacing: 12) {
-                        ForEach(visiblePackages) { record in
+                    // List rows (Jonny 2026-12-15): the
+                    // downloads segment reads as a list
+                    // like the updates segment — one
+                    // grouped container, compact rows
+                    // separated by hairlines — instead of
+                    // the big tinted cards. Actions are
+                    // unchanged: install / resume on the
+                    // row's capsule, share / delete in
+                    // the long-press menu.
+                    VStack(spacing: 0) {
+                        ForEach(Array(visiblePackages.enumerated()), id: \.element.id) { index, record in
+                            if index > 0 {
+                                Divider()
+                                    .padding(.leading, 66)
+                            }
                             // Long press rides the same
                             // UIKit snapshot preview as the
                             // source / app cards (Ann
-                            // 2026-12-12): the SwiftUI card
+                            // 2026-12-12): the SwiftUI row
                             // is hosted in a view controller
                             // whose root view carries the
                             // context-menu interaction, so
                             // the menu lifts an opaque
-                            // snapshot of the card instead
+                            // snapshot of the row instead
                             // of the system default preview.
                             LCDownloadCardHost(
-                                cardBackgroundColor: dynamicColors
-                                    ? UIColor(cardTint(for: record).opacity(0.5))
-                                    : (UIColor(named: "AppBannerBG") ?? .secondarySystemBackground)
+                                cardBackgroundColor: UIColor.systemBackground
                             ) {
                                 var children: [UIMenuElement] = []
                                 if record.isComplete {
@@ -189,9 +190,13 @@ struct LCDownloadsView<SegmentPicker: View>: View {
                                 })
                                 return UIMenu(title: "", children: children)
                             } content: {
-                                card(for: record)
+                                row(for: record)
                             }
                         }
+                    }
+                    .background {
+                        RoundedRectangle(cornerSize: CGSize(width: 22, height: 22))
+                            .fill(Color(UIColor.secondarySystemBackground).opacity(0.6))
                     }
                     .padding(.horizontal)
                 }
@@ -263,39 +268,31 @@ struct LCDownloadsView<SegmentPicker: View>: View {
         lcCardColor(forKey: record.bundleID ?? record.appName)
     }
 
-    private func cardTextColor(for record: LCDownloadedPackage) -> Color {
-        _ = colorScheme == .dark // trigger refresh
-        let color = dynamicColors ? cardTint(for: record) : Color("FontColor")
-        return color.readableTextColor()
-    }
-
     @ViewBuilder
-    private func card(for record: LCDownloadedPackage) -> some View {
-        // The sources segment's card, minus the badge and
-        // intro lines (Ann 2026-11-26): 56pt icon, name,
-        // the info line in its existing version · size ·
-        // date format, and the install capsule. Only the
-        // capsule acts — the card body has no tap of its
-        // own (Ann 2026-11-27).
+    private func row(for record: LCDownloadedPackage) -> some View {
+        // List row (Jonny 2026-12-15): 44pt icon,
+        // name, the version · size · date line, and
+        // the install / resume capsule — the updates
+        // segment's row geometry, no tinted card
+        // body. Only the capsule acts; share / delete
+        // ride the long-press menu.
         let tint = cardTint(for: record)
-        let textColor = cardTextColor(for: record)
         HStack(spacing: 12) {
             iconView(for: record)
-                .frame(width: 56, height: 56)
-                .clipShape(RoundedRectangle(cornerRadius: 56 * 0.2))
-            VStack(alignment: .leading, spacing: 3) {
+                .frame(width: 44, height: 44)
+                .clipShape(RoundedRectangle(cornerRadius: 44 * 0.2))
+            VStack(alignment: .leading, spacing: 2) {
                 Text(record.appName)
                     .font(.system(size: 15)).bold()
-                    .foregroundColor(textColor)
                     .lineLimit(1)
                 Text(detailText(for: record))
                     .font(.system(size: 12))
-                    .foregroundColor(textColor)
+                    .foregroundStyle(.secondary)
                     .lineLimit(1)
                 if !record.isComplete && record.totalBytes > 0 {
                     ProgressView(value: Double(record.downloadedBytes), total: Double(record.totalBytes))
                         .progressViewStyle(.linear)
-                        .tint(textColor)
+                        .tint(tint)
                 }
             }
             Spacer()
@@ -329,16 +326,9 @@ struct LCDownloadsView<SegmentPicker: View>: View {
                 .buttonStyle(.plain)
             }
         }
-        .padding(12)
-        .background {
-            RoundedRectangle(cornerSize: CGSize(width: 22, height: 22))
-                .fill(dynamicColors ? tint.opacity(0.5) : Color("AppBannerBG"))
-        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
         .contentShape(Rectangle())
-        // No tap of its own on the card body: install /
-        // resume live on the capsule alone, and share /
-        // delete ride the long-press menu the list wraps
-        // around each card (Ann 2026-11-28).
     }
 
     @ViewBuilder
@@ -455,9 +445,9 @@ private final class LCDownloadCardViewController<Content: View>: UIViewControlle
         super.viewDidLoad()
 
         // Pre-iOS 16 sizing fallback, same as the source
-        // card: height only (12pt padding + 56pt icon +
-        // 12pt padding), width from the list.
-        preferredContentSize = CGSize(width: 0, height: 80)
+        // card: height only (10pt padding + 44pt icon +
+        // 10pt padding), width from the list.
+        preferredContentSize = CGSize(width: 0, height: 64)
 
         addChild(hostingController)
         view.addSubview(hostingController.view)
@@ -516,7 +506,7 @@ private final class LCDownloadCardViewController<Content: View>: UIViewControlle
         // install capsule stays visible (Ann 2026-12-12).
         parameters.backgroundColor = cardBackgroundColor
             .lcCompositedOverSystemBackground(traitCollection: traitCollection)
-        parameters.visiblePath = UIBezierPath(roundedRect: CGRect(x: 0, y: 0, width: view.bounds.width + 10, height: view.bounds.height), cornerRadius: 22)
+        parameters.visiblePath = UIBezierPath(roundedRect: CGRect(x: 0, y: 0, width: view.bounds.width + 10, height: view.bounds.height), cornerRadius: 12)
         let renderer = UIGraphicsImageRenderer(bounds: view.bounds)
         let snapshot = renderer.image { _ in
             // System background fill: the translucent
@@ -542,7 +532,7 @@ private final class LCDownloadCardViewController<Content: View>: UIViewControlle
         guard view.window != nil else { return nil }
         let parameters = UIPreviewParameters()
         parameters.backgroundColor = .clear
-        parameters.visiblePath = UIBezierPath(roundedRect: view.bounds, cornerRadius: 22)
+        parameters.visiblePath = UIBezierPath(roundedRect: view.bounds, cornerRadius: 12)
         return UITargetedPreview(view: view, parameters: parameters)
     }
 }
