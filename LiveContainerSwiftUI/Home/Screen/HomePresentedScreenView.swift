@@ -27,8 +27,8 @@ struct HomePresentedScreenView: View {
     var body: some View {
         Group {
             switch screen {
-            case .settings:
-                SettingsView()
+            case .settings(let deepLink):
+                SettingsView(deepLink: deepLink)
             case .appSettings(let app):
                 HomeAppSettingsScreen(app: app)
             }

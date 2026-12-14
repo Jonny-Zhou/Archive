@@ -132,7 +132,7 @@ extension HomeScreenModel {
         switch item {
         case .settings:
             zoomsFromRecent = item
-            present(.settings)
+            present(.settings(nil))
             noteOpenedBehindScreen(item)
         case .app(let key):
             guard let app = apps[key] else {

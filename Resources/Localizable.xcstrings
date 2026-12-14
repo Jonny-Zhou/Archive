@@ -33219,6 +33219,24 @@
         }
       }
     },
+    "zc.home.tweakManagement" : {
+      "comment" : "Home Screen, Settings icon menu: opens Settings' Tweaks page, where tweak modules are managed.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tweak Management"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "模块管理"
+          }
+        }
+      }
+    },
     "zc.home.removeApp" : {
       "comment" : "Home Screen icon menu: asks whether to delete the app.",
       "extractionState" : "manual",

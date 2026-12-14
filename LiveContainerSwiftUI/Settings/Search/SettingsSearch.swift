@@ -103,7 +103,7 @@ enum SettingsSearch {
                 "lc.settings.jitlessDiagnose",
                 "zc.settings.developer",
             ]
-        case .app:
+        case .tweaks, .app:
             []
         }
     }

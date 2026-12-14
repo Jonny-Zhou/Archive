@@ -25,6 +25,9 @@ enum SettingsPage: Hashable {
     case apps
     /// Settings > Advanced.
     case advanced
+    /// Settings > Advanced > Tweaks, which Advanced's first row opens and
+    /// the Settings icon's long-press menu jumps straight to.
+    case tweaks
     /// An app's settings, by its Home Screen key, which search opens straight
     /// from the app's name, as the Settings app's search does.
     case app(String)

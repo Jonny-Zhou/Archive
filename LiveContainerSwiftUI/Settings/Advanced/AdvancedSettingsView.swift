@@ -27,10 +27,7 @@ struct AdvancedSettingsView: View {
             // A second zContainer uses the first one's tweaks.
             if sharedModel.multiLCStatus != 2 {
                 Section {
-                    NavigationLink {
-                        LCTweakFolderView(baseUrl: LCPath.tweakPath, isRoot: true)
-                            .settingsPageMargins()
-                    } label: {
+                    NavigationLink(value: SettingsPage.tweaks) {
                         Text("lc.tabView.tweaks".loc)
                     }
                 }

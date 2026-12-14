@@ -17,6 +17,10 @@ import SwiftUI
 /// down that side instead. A collapsed window keeps the bar, so the button
 /// stays in reach on every page.
 struct SettingsSplitView: View {
+    /// The page Settings opens on, past its list, when the Settings icon's
+    /// long-press menu sent it there.
+    var deepLink: SettingsDeepLink?
+
     @Environment(HomeScreenModel.self) private var model
     @Environment(ZeusConnection.self) private var connection
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -26,12 +30,25 @@ struct SettingsSplitView: View {
     /// list alone. With room for both columns it is never nil, so the detail
     /// column is never empty.
     @State private var page: SettingsPage?
+    /// The pages pushed in the detail column, which a deep link to Tweaks
+    /// starts with that page over Advanced.
+    @State private var detailPath: [SettingsPage] = []
     /// Both columns show, as in the Settings app, which has no button to hide
     /// its sidebar either.
     @State private var columnVisibility = NavigationSplitViewVisibility.all
     /// The column a collapsed window shows. It starts on the list, so a
-    /// narrow window opens on Settings' rows rather than on a page.
+    /// narrow window opens on Settings' rows rather than on a page, unless a
+    /// deep link sent Settings to a page, which shows instead.
     @State private var compactColumn = NavigationSplitViewColumn.sidebar
+
+    init(deepLink: SettingsDeepLink? = nil) {
+        self.deepLink = deepLink
+        if let deepLink {
+            _page = State(initialValue: deepLink.opensTweaks ? .advanced : deepLink.page)
+            _detailPath = State(initialValue: deepLink.opensTweaks ? [.tweaks] : [])
+            _compactColumn = State(initialValue: .detail)
+        }
+    }
 
     var body: some View {
         NavigationSplitView(columnVisibility: $columnVisibility, preferredCompactColumn: $compactColumn) {
@@ -46,8 +63,11 @@ struct SettingsSplitView: View {
                 .settingsSidebarHomeButton(isShown: Self.placesHomeButtonInSidebar(horizontalSizeClass, edge: homeButtonEdge), action: model.goHome)
         } detail: {
             if let page {
-                NavigationStack {
+                NavigationStack(path: $detailPath) {
                     SettingsPageView(page: page.shownPage)
+                        .navigationDestination(for: SettingsPage.self) { pushed in
+                            SettingsPageView(page: pushed)
+                        }
                 }
                 // Another page starts afresh, without what was pushed on the
                 // last one.
@@ -97,6 +117,8 @@ struct SettingsSplitView: View {
     /// not the list, so narrowing the window doesn't take the page away. In a
     /// collapsed window the split view keeps this up to date itself.
     private func pageChanged() {
+        // Another page starts afresh, without what was pushed on the last.
+        detailPath = []
         guard horizontalSizeClass == .regular else {
             return
         }

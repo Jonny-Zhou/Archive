@@ -8,8 +8,8 @@ import Foundation
 /// A screen that opens over the Home Screen the way an app opens: zooming out
 /// of the icon it belongs to.
 enum HomePresentedScreen: Identifiable {
-    /// zContainer's Settings.
-    case settings
+    /// zContainer's Settings, on its list or pushed to the deep link's page.
+    case settings(SettingsDeepLink?)
     /// One app's settings.
     case appSettings(LCAppModel)
 

@@ -25,7 +25,7 @@ extension HomeScreenModel {
         }
         switch item {
         case .settings:
-            present(.settings)
+            present(.settings(nil))
             noteOpenedBehindScreen(item)
         case .app(let key):
             guard let app = apps[key] else {
@@ -172,6 +172,13 @@ extension HomeScreenModel {
         present(.appSettings(app))
     }
 
+    /// Opens Settings pushed to one of its pages, as the Settings icon's
+    /// long-press menu does: Wallpaper, or Advanced's Tweaks with
+    /// `opensTweaks`.
+    func openSettings(at page: SettingsPage?, opensTweaks: Bool = false) {
+        present(.settings(SettingsDeepLink(page: page, opensTweaks: opensTweaks)))
+    }
+
     /// Closes an app's settings, as the app asks before it hides itself.
     func closeAppSettings() {
         if case .appSettings = presentedScreen {
@@ -277,6 +284,20 @@ extension HomeScreenModel {
     func addApp(_ addition: HomeAddition) {
         pendingAddition = addition
         presentedScreen = nil
+    }
+
+    /// Adds an app from the Settings icon's long-press menu, once the menu
+    /// has closed, so Files or the link question open over the Home Screen.
+    func addAppFromMenu(_ addition: HomeAddition) {
+        Task { [weak self] in
+            try? await Task.sleep(for: HomeDesign.menuCloseDuration)
+            switch addition {
+            case .ipaFile:
+                self?.chooseIPA()
+            case .link:
+                self?.askForInstallURL()
+            }
+        }
     }
 
     /// Opens Files to pick an IPA, from the add button in edit mode.

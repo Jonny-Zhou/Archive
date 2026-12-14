@@ -21,6 +21,8 @@ extension SettingsPage {
             "lc.tabView.apps".loc
         case .advanced:
             "zc.settings.advanced".loc
+        case .tweaks:
+            "lc.tabView.tweaks".loc
         }
     }
 
@@ -46,6 +48,8 @@ extension SettingsPage {
         case .advanced:
             // Developer's, where the Settings app keeps its own advanced settings.
             ("hammer.fill", .gray, "com.apple.graphic-icon.developer-tools")
+        case .tweaks:
+            ("puzzlepiece.extension.fill", .purple, "com.apple.graphic-icon.extensions")
         }
     }
 }
