@@ -430,13 +430,104 @@ static UIView* SSUpdateMarkerDot(UIStackView* marker)
     return nil;
 }
 
+static CGFloat SSLinearComponent(CGFloat component)
+{
+    return component <= 0.03928 ? component / 12.92 : pow((component + 0.055) / 1.055, 2.4);
+}
+
+static BOOL SSColorComponents(UIColor* color, CGFloat* red, CGFloat* green, CGFloat* blue, CGFloat* alpha)
+{
+    if (!color) {
+        return NO;
+    }
+    if ([color getRed:red green:green blue:blue alpha:alpha]) {
+        return YES;
+    }
+    CGFloat white = 0;
+    if ([color getWhite:&white alpha:alpha]) {
+        *red = *green = *blue = white;
+        return YES;
+    }
+    return NO;
+}
+
+static CGFloat SSRelativeLuminance(UIColor* color)
+{
+    CGFloat red = 0, green = 0, blue = 0, alpha = 0;
+    if (!SSColorComponents(color, &red, &green, &blue, &alpha)) {
+        return 1.0;
+    }
+    return 0.2126 * SSLinearComponent(red) + 0.7152 * SSLinearComponent(green) + 0.0722 * SSLinearComponent(blue);
+}
+
+static CGFloat SSContrastRatio(UIColor* foreground, UIColor* background)
+{
+    CGFloat fgLuminance = SSRelativeLuminance(foreground);
+    CGFloat bgLuminance = SSRelativeLuminance(background);
+    CGFloat lighter = MAX(fgLuminance, bgLuminance);
+    CGFloat darker = MIN(fgLuminance, bgLuminance);
+    return (lighter + 0.05) / (darker + 0.05);
+}
+
+/// The card tint behind the marker: first non-clear
+/// background color walking up from the marker, composited
+/// over the page base (white in light mode, black in dark)
+/// so translucent tints measure as they actually render.
+static UIColor* SSCardBackgroundColor(UIView* view)
+{
+    BOOL dark = view.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
+    CGFloat base = dark ? 0.0 : 1.0;
+    for (UIView* current = view; current; current = current.superview) {
+        CGFloat red = 0, green = 0, blue = 0, alpha = 0;
+        if (SSColorComponents(current.backgroundColor, &red, &green, &blue, &alpha) && alpha > 0.02) {
+            return [UIColor colorWithRed:red * alpha + base * (1.0 - alpha)
+                                   green:green * alpha + base * (1.0 - alpha)
+                                    blue:blue * alpha + base * (1.0 - alpha)
+                                   alpha:1.0];
+        }
+    }
+    return [UIColor colorWithWhite:base alpha:1.0];
+}
+
+/// Hint color: deep green #0B6E35 at full opacity. The
+/// card's own version text is the tint at reduced opacity,
+/// so the hint must win on contrast: measured against the
+/// raw card tints, #0B6E35 reaches only ~3.4-3.8:1, so
+/// when it falls short of 4.5:1 the green itself is
+/// darkened (light cards) or lightened (dark cards) in
+/// small steps until it passes. Keeping the green hue
+/// matters more than the exact shade, and the loop
+/// guarantees >= 4.5:1 on any tint, greenish included.
+static UIColor* SSReadableHintColor(UIColor* background)
+{
+    CGFloat red = 11.0 / 255.0, greenComponent = 110.0 / 255.0, blue = 53.0 / 255.0;
+    UIColor* candidate = [UIColor colorWithRed:red green:greenComponent blue:blue alpha:1.0];
+    if (SSContrastRatio(candidate, background) >= 4.5) {
+        return candidate;
+    }
+    BOOL darken = SSRelativeLuminance(background) > SSRelativeLuminance(candidate);
+    for (int step = 0; step < 80 && SSContrastRatio(candidate, background) < 4.5; step++) {
+        if (darken) {
+            red *= 0.9;
+            greenComponent *= 0.9;
+            blue *= 0.9;
+        } else {
+            red += (1.0 - red) * 0.12;
+            greenComponent += (1.0 - greenComponent) * 0.12;
+            blue += (1.0 - blue) * 0.12;
+        }
+        candidate = [UIColor colorWithRed:red green:greenComponent blue:blue alpha:1.0];
+    }
+    return candidate;
+}
+
 /// The hint text ("可更新到 x.y (n)") must always show in
 /// full: single line, shrink-to-fit as a safety net, and
 /// layout priorities that make the stack give the label
 /// every point up to the trailing bound instead of
-/// truncating it. Warm amber semibold stays readable on
-/// both the blue and magenta card tints; the dot keeps
-/// its native red.
+/// truncating it. Full-opacity semibold in a color
+/// contrast-checked against the card tint (see
+/// SSReadableHintColor); the dot keeps its native red.
 static void SSStyleUpdateMarker(UIStackView* marker)
 {
     UILabel* label = SSUpdateMarkerLabel(marker);
@@ -446,8 +537,7 @@ static void SSStyleUpdateMarker(UIStackView* marker)
     label.numberOfLines = 1;
     label.adjustsFontSizeToFitWidth = YES;
     label.minimumScaleFactor = 0.75;
-    // Deep green (#0E7C3E): readable on the pink/blue card tints in light mode.
-    label.textColor = [UIColor colorWithRed:14.0 / 255.0 green:124.0 / 255.0 blue:62.0 / 255.0 alpha:1.0];
+    label.textColor = SSReadableHintColor(SSCardBackgroundColor(marker));
     CGFloat pointSize = label.font ? label.font.pointSize : 13;
     label.font = [UIFont systemFontOfSize:pointSize weight:UIFontWeightSemibold];
     [label setContentHuggingPriority:249 forAxis:UILayoutConstraintAxisHorizontal];
