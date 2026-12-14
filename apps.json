@@ -17,12 +17,19 @@
       "tintColor": "#CE55A2",
       "screenshotURLs": [],
       "category": "utilities",
-      "version": "2.0.0.30",
-      "versionDate": "2026-12-14T11:39:01Z",
-      "versionDescription": "多任务切换器滑动时卡片改用静态画面、更顺滑，个别卡片只有图标没有名称的问题已修复；大文件夹里的图标按格子平分排版，装不下的应用收进最后一格的缩略图；拖图标时用第二根手指划桌面就能换页，不用再贴屏幕边缘等",
+      "version": "2.0.0.31",
+      "versionDate": "2026-12-14T12:04:41Z",
+      "versionDescription": "大文件夹 4×4 图标与 4×2 同比例、不再缩小；装不下的图标收进最后一格的三图标重叠堆，点它打开文件夹；调文件夹大小时图标平滑重排，不再短暂叠成一团",
       "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
-      "size": 11440890,
+      "size": 11381142,
       "versions": [
+        {
+          "version": "2.0.0.31",
+          "date": "2026-12-14T12:04:41Z",
+          "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
+          "size": 11381142,
+          "localizedDescription": "大文件夹 4×4 图标与 4×2 同比例、不再缩小；装不下的图标收进最后一格的三图标重叠堆，点它打开文件夹；调文件夹大小时图标平滑重排，不再短暂叠成一团"
+        },
         {
           "version": "2.0.0.30",
           "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
@@ -36,13 +43,6 @@
           "size": 11367353,
           "localizedDescription": "桌面图标可以自由放置了：拖到空格就停在空格，拖到图标上会把图标挤开，新装的应用落在第一个空格；大文件夹只保留 1×1、2×2、4×2、4×4，旧的 1×2、2×1 自动变 2×2，文件夹里的图标从顶部排起；多任务切换器滑动更顺（掉帧专项优化）；在切换器里切后台再回来，等画面重连好再显示，不再黑闪自动打开应用",
           "date": "2026-12-14T11:15:14Z"
-        },
-        {
-          "version": "2.0.0.28",
-          "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
-          "size": 11341239,
-          "localizedDescription": "修复退出编辑模式后图标偶发持续抖动；大文件夹精修：非正方形瓷砖不再呈胶囊形，图标块居中排布，新增 4×2 尺寸；切换器滑动方向对齐 iOS（右滑看更早应用）、滑动更流畅，卡片标题回左上、圆角加大；在切换器里切后台再回来保持切换器界面，不再黑闪跳进最后的应用",
-          "date": "2026-12-14T10:38:01Z"
         }
       ]
     }
