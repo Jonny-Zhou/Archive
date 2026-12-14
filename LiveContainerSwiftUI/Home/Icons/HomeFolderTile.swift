@@ -30,18 +30,22 @@ struct HomeFolderTile: View {
         let span = folder?.size.span ?? (columns: 1, rows: 1)
         let allItems = folder?.items ?? []
         let layout = Self.iconLayout(tileSize: size, span: span, count: allItems.count, metrics: metrics)
-        let items = Array(allItems.prefix(layout.centers.count))
 
+        // Every icon stays in the tree for as long as it's in the
+        // folder, at a slot, in the overflow grid, or tucked away
+        // invisible behind the grid. A resize only moves, shrinks
+        // and fades these same views in the one animation, so no
+        // icon is ever inserted or removed mid-resize and no
+        // half-gone copy is left lingering where its slot used
+        // to be.
         ZStack(alignment: .topLeading) {
-            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+            ForEach(Array(allItems.enumerated()), id: \.element.id) { index, item in
+                let placement = Self.placement(index: index, layout: layout)
                 HomeFolderMiniIcon(item: item, size: layout.side, darkModeIcon: darkModeIcon)
-                    .position(layout.centers[index])
-                    .transition(Self.iconTransition(center: layout.centers[index], anchor: layout.lastSlotCenter))
-            }
-            if let overflowCenter = layout.overflowCenter {
-                overflowGrid(items: Array(allItems.dropFirst(items.count).prefix(4)), side: layout.side)
-                    .position(overflowCenter)
-                    .transition(.scale(scale: 0.45).combined(with: .opacity))
+                    .scaleEffect(placement.scale)
+                    .opacity(placement.opacity)
+                    .position(placement.center)
+                    .transition(.opacity)
             }
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
@@ -49,33 +53,25 @@ struct HomeFolderTile: View {
         .accessibilityHidden(true)
     }
 
-    /// How an icon comes and goes when the tile's slots change under
-    /// it — the folder resized, an app added or taken out: it flies
-    /// from or to the last slot, where the overflow grid sits,
-    /// shrinking and fading as it goes, so a resize reads as the
-    /// same icons rearranging and gathering into the grid, never
-    /// two sets of icons overlapping mid-change.
-    private static func iconTransition(center: CGPoint, anchor: CGPoint) -> AnyTransition {
-        // It shrinks to the overflow grid's small-icon size, so it
-        // lands in the grid at the size it shows there.
-        let flight = AnyTransition.offset(x: anchor.x - center.x, y: anchor.y - center.y)
-            .combined(with: .scale(scale: 0.45))
-            .combined(with: .opacity)
-        return .asymmetric(insertion: flight, removal: flight)
-    }
-
-    /// The icons past the tile's slots, up to four of them small in
-    /// a two-by-two grid in the last slot, as a folder of one place
-    /// shows its first icons three by three.
-    private func overflowGrid(items: [HomeItem], side: CGFloat) -> some View {
-        ZStack {
-            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                let cell = Self.overflowPlacement(index: index, side: side)
-                HomeFolderMiniIcon(item: item, size: cell.mini, darkModeIcon: darkModeIcon)
-                    .offset(x: cell.offset.width, y: cell.offset.height)
-            }
+    /// Where the `index`-th icon stands in `layout`: at its slot
+    /// at full size, or past the slots, small in the overflow
+    /// grid in the last slot — the first four of them in the
+    /// grid's two by two, the rest hidden behind the grid until
+    /// a resize or a removal gives them a place.
+    private static func placement(index: Int, layout: (side: CGFloat, centers: [CGPoint], overflowCenter: CGPoint?, lastSlotCenter: CGPoint))
+        -> (center: CGPoint, scale: CGFloat, opacity: Double) {
+        if index < layout.centers.count {
+            return (layout.centers[index], 1, 1)
         }
-        .frame(width: side, height: side)
+        guard let overflow = layout.overflowCenter else {
+            return (layout.lastSlotCenter, 0.45, 0)
+        }
+        let over = index - layout.centers.count
+        guard over < 4 else {
+            return (overflow, 0.45, 0)
+        }
+        let cell = overflowPlacement(index: over, side: layout.side)
+        return (CGPoint(x: overflow.x + cell.offset.width, y: overflow.y + cell.offset.height), 0.45, 1)
     }
 
     /// Where the `index`-th icon of an overflow grid sits in its
