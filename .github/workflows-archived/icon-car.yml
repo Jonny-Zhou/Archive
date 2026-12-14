@@ -17,7 +17,7 @@ permissions:
 jobs:
   icon-car:
     name: Compile AppIcon catalog (actool)
-    runs-on: xcode-27
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
 
