@@ -215,6 +215,10 @@ struct LCSourcesView: View {
                     sourcesScrollView
                 }
             }
+            // Segment switches replace instantly; no ambient
+            // animation may crossfade one segment over
+            // another (2.0.0.43).
+            .transaction { $0.animation = nil }
             .navigationTitle("lc.tabView.sources".loc)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {

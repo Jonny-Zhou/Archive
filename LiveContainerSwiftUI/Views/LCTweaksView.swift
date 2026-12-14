@@ -123,6 +123,7 @@ struct LCTweakFolderView : View {
         }
         .lcGlassForm()
         .navigationTitle(isRoot ? "lc.tabView.tweaks".loc : baseUrl.lastPathComponent)
+        .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 if !isTweakSigning && LCSharedUtils.certificatePassword() != nil {

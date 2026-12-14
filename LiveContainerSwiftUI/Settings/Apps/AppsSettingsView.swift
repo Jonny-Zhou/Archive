@@ -37,6 +37,7 @@ struct AppsSettingsView: View {
                     ForEach(section.apps, id: \.self) { app in
                         NavigationLink {
                             SettingsAppPage(app: app)
+                                .presentedPageBacking()
                         } label: {
                             SettingsAppRow(app: app)
                         }
@@ -56,6 +57,13 @@ struct AppsSettingsView: View {
             }
         }
         .lcGlassForm()
+        // Room under the floating bottom search pill and
+        // beside the letter index: the zoom presentation's
+        // fixed full-screen frame doesn't hand the list the
+        // system's automatic insets, so the last row sat
+        // under the pill and the index clipped at the edge.
+        .contentMargins(.bottom, 72, for: .scrollContent)
+        .contentMargins(.trailing, 28, for: .scrollContent)
         .modifier(AppsSectionIndexVisibility())
         .overlay {
             if !searchText.isEmpty && sections.isEmpty {
@@ -68,6 +76,7 @@ struct AppsSettingsView: View {
         .settingsBottomSearch()
         .navigationDestination(isPresented: $isShowingHiddenApps) {
             HiddenAppsSettingsView()
+                .presentedPageBacking()
         }
         .alert(
             "lc.common.error".loc,

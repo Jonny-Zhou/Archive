@@ -24,7 +24,7 @@ struct HomeLiftedIcon: View {
 
     var body: some View {
         if let drag = model.drag, let widget = model.widget(for: drag.item), let size = widgetSize(of: drag) {
-            HomeLiftedWidgetCopy(widget: widget, size: size, metrics: metrics)
+            HomeLiftedWidgetCopy(widget: widget, item: drag.item, size: size, metrics: metrics)
                 .position(model.liftedIconCenter)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)

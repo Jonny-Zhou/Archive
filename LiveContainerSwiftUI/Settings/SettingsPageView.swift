@@ -47,5 +47,6 @@ struct SettingsPageView: View {
                 }
             }
         }
+        .presentedPageBacking()
     }
 }

@@ -127,6 +127,7 @@ struct LCSourceAppDetailSwitcherView: View {
             factory(selected.app, selected.source)
                 .id(selected.id)
         }
+        .presentedPageBacking()
     }
 
     private func optionLabel(_ option: LCSourceAppSourceOption) -> String {

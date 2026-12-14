@@ -80,6 +80,7 @@ struct LCContainerView : View {
                     if let settingsBundle {
                         NavigationLink {
                             AppPreferenceView(bundleId: delegate.getBundleId(), settingsBundle: settingsBundle, containerURL: delegate.getContainerURL(container: container))
+                                .presentedPageBacking()
                         } label: {
                             Text("lc.container.preferences".loc)
                         }

@@ -215,6 +215,7 @@ struct PSChildPane: View {
         NavigationLink {
             AppPreferencePageView(preferencePlistURL: rootPlistUrl, bundleId: bundleId, containerURL: containerURL, settingsBundle: settingsBundle)
                 .navigationTitle(delegate.localize(title))
+                .presentedPageBacking()
         } label: {
             Text(delegate.localize(title))
         }

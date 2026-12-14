@@ -220,8 +220,12 @@ func lcGlassRoundedBackground(cornerRadius: CGFloat, tint: Color? = nil) -> some
 /// the glass version had.
 struct LCGlassRowBackground: View {
     var body: some View {
+        // Ultra-thin, so a long run of rows (the modules
+        // page's single section) still lets the wallpaper
+        // read through instead of flattening it into a
+        // solid slab; the frost keeps the contrast floor.
         Rectangle()
-            .fill(.thinMaterial)
+            .fill(.ultraThinMaterial)
             .overlay { LCFrostOverlay(shape: Rectangle()) }
     }
 }
@@ -493,9 +497,13 @@ struct LCGlassSegmentedControl: View {
             ForEach(options) { option in
                 let isSelected = selection == option.tag
                 Button {
-                    withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
-                        selection = option.tag
-                    }
+                    // No animation transaction around the
+                    // switch: the segments replace each other
+                    // instantly, and an animated transaction
+                    // crossfaded the outgoing segment's
+                    // content over the incoming one's
+                    // (2.0.0.43).
+                    selection = option.tag
                 } label: {
                     Text(option.title)
                         .font(.system(size: 13, weight: isSelected ? .semibold : .regular))

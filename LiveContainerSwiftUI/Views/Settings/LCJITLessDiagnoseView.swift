@@ -210,12 +210,14 @@ struct LCJITLessDiagnoseView : View {
                     }
                     NavigationLink {
                         LCEntitlementView(isLiveProcess: false)
+                            .presentedPageBacking()
                     } label: {
                         Text("zContainer Entitlements".loc)
                     }
                     if sharedModel.multiLCStatus == 0 {
                         NavigationLink {
                             LCEntitlementView(isLiveProcess: true)
+                                .presentedPageBacking()
                         } label: {
                             Text("LiveProcess Entitlements".loc)
                         }

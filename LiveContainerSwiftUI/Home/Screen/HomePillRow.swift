@@ -31,21 +31,19 @@ struct HomePillRow: View {
         let content = model.pillContent(homeButtonInRow: homeButtonEdge == .bottom)
 
         ZStack {
-            if content == .homeButton {
-                HomeButton(action: model.goHome, doubleTapAction: model.openTaskSwitcher)
-                    .scaleEffect(homeButtonScale)
-                    .transition(transition)
-            } else {
-                HomeSearchPill(
-                    pageCount: model.pageCount,
-                    currentPage: model.page ?? 0,
-                    showsPageDots: content == .pageDots,
-                    isBare: isBare,
-                    isOnBrightBackdrop: isOnBrightBackdrop,
-                    action: model.openSearch
-                )
-                .transition(transition)
-            }
+            // Only the search pill and the page dots stand in
+            // this row; the fixed round Home button that used
+            // to take it away from the first page is gone
+            // (2.0.0.43).
+            HomeSearchPill(
+                pageCount: model.pageCount,
+                currentPage: model.page ?? 0,
+                showsPageDots: content == .pageDots,
+                isBare: isBare,
+                isOnBrightBackdrop: isOnBrightBackdrop,
+                action: model.openSearch
+            )
+            .transition(transition)
         }
         .animation(HomeDesign.modeChange, value: content)
         // Over the pill and the Home button alike. A tap still reaches the

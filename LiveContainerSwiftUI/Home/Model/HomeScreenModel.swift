@@ -70,6 +70,16 @@ final class HomeScreenModel {
     /// into again only once it has moved off the folder's icon, so the folder
     /// doesn't open again at once under a finger still over it.
     @ObservationIgnored var blockedMerge: HomeItem?
+    /// Where and when the drag's slot-following last ran, so
+    /// it runs at most every 33ms or 4 points of travel
+    /// instead of on every touch event (2.0.0.43).
+    @ObservationIgnored var lastFollowCenter: CGPoint?
+    @ObservationIgnored var lastFollowTime: TimeInterval = 0
+    /// Finishes a drop whose animation completion was lost,
+    /// so the drag state can never wedge (2.0.0.43).
+    @ObservationIgnored var dropWatchdog: Task<Void, Never>?
+    /// The same for a widget resize's settle.
+    @ObservationIgnored var resizeWatchdog: Task<Void, Never>?
 
     /// The folder open over the Home Screen, by its id, or nil.
     var openFolderID: String?

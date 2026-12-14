@@ -5,6 +5,14 @@
 
 import SwiftUI
 
+extension EnvironmentValues {
+    /// Whether widget content is frozen — drawn once and
+    /// left still while its widget is dragged or resized,
+    /// so no timeline tick, glass resampling or scroll
+    /// view competes with the finger (2.0.0.43).
+    @Entry var homeWidgetFrozen = false
+}
+
 /// What a widget shows, at its size, light or dark as zContainer's theme is,
 /// with its corners rounded as iOS rounds widgets. A stack's widgets sit one
 /// above the next and swipe up and down, a page at a time, with dots at the

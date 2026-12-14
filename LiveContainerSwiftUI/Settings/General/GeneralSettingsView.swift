@@ -20,6 +20,7 @@ struct GeneralSettingsView: View {
                 NavigationLink {
                     LCAboutView()
                         .settingsPageMargins()
+                        .presentedPageBacking()
                 } label: {
                     // The Settings app's About, which is about the device.
                     SettingsRow(title: "zc.settings.about".loc, systemImage: SharedModel.isPhone ? "iphone" : "ipad", color: .gray, graphicIcon: "com.apple.graphic-icon.about-current-device") {
@@ -37,6 +38,7 @@ struct GeneralSettingsView: View {
                     NavigationLink {
                         LCStorageManagementView()
                             .settingsPageMargins()
+                            .presentedPageBacking()
                     } label: {
                         // iPhone Storage's.
                         SettingsRow(title: "zc.settings.storage".loc, systemImage: "internaldrive.fill", color: .gray, graphicIcon: "com.apple.graphic-icon.internal-drive")
@@ -46,6 +48,7 @@ struct GeneralSettingsView: View {
                 NavigationLink {
                     LCDataManagementView()
                         .settingsPageMargins()
+                        .presentedPageBacking()
                 } label: {
                     // A folder, for the apps' data folders it tidies.
                     SettingsRow(title: "lc.settings.dataManagement".loc, systemImage: "folder.fill", color: .cyan, graphicIcon: "com.apple.graphic-icon.file-sharing")
@@ -57,6 +60,7 @@ struct GeneralSettingsView: View {
                 NavigationLink {
                     ResetSettingsView()
                         .settingsPageMargins()
+                        .presentedPageBacking()
                 } label: {
                     // Transfer or Reset iPhone's, or iPad's.
                     SettingsRow(title: "lc.common.reset".loc, systemImage: "arrow.counterclockwise", color: .gray, graphicIcon: SharedModel.isPhone ? "com.apple.graphic-icon.transfer-or-reset-iphone" : "com.apple.graphic-icon.transfer-or-reset-ipad")

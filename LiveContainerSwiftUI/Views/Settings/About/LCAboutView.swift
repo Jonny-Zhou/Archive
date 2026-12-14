@@ -38,11 +38,13 @@ struct LCAboutView: View {
                                url: LCAboutLinks.source)
                 NavigationLink {
                     LCLicenseView(license: .zContainer)
+                        .presentedPageBacking()
                 } label: {
                     LCAboutRowLabel(title: LCLicense.zContainer.licenseName, detail: "lc.about.licenseDetail".loc)
                 }
                 NavigationLink {
                     LCLicensesView()
+                        .presentedPageBacking()
                 } label: {
                     LCAboutRowLabel(title: "lc.about.licenses".loc, detail: "lc.about.licensesDetail".loc)
                 }

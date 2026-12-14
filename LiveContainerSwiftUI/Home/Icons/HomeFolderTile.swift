@@ -121,13 +121,18 @@ struct HomeFolderTile: View {
         let from = iconLayout(tileSize: resize.fromSize, span: resize.fromSpan, count: count, metrics: metrics)
         let to = iconLayout(tileSize: resize.toSize, span: span, count: count, metrics: metrics)
         let t = min(max(resize.progress, 0), 1)
+        // Icons shrink a little mid-blend: when the column
+        // count changes, index-linear paths cross, and at
+        // full size the passing icons overlap; the dip
+        // keeps them clear of each other (2.0.0.43).
+        let dip = CGFloat(1 - 0.45 * sin(.pi * Double(t)))
         return (0..<count).map { index in
             let a = placement(index: index, layout: from)
             let b = placement(index: index, layout: to)
             return (
                 CGPoint(x: a.center.x + (b.center.x - a.center.x) * t,
                         y: a.center.y + (b.center.y - a.center.y) * t),
-                a.scale + (b.scale - a.scale) * t,
+                (a.scale + (b.scale - a.scale) * t) * dip,
                 a.opacity + (b.opacity - a.opacity) * Double(t),
                 from.side + (to.side - from.side) * t
             )
@@ -238,6 +243,13 @@ struct HomeFolderTile: View {
             }
             let last = centers.last ?? CGPoint(x: tileSize.width / 2, y: tileSize.height / 2)
             return (tileSize.width, centers, nil, last, mini / max(tileSize.width, 1))
+        }
+        // A tile far too narrow for its span (a transient
+        // frame mismatch) falls back to the one-place mini
+        // layout rather than negative margins and clustered
+        // icons.
+        if tileSize.width < CGFloat(columns) * 8 {
+            return iconLayout(tileSize: tileSize, span: (columns: 1, rows: 1), count: count, metrics: metrics)
         }
         let side = max(tileSize.width / (CGFloat(columns) + 0.3 * CGFloat(columns + 1)), 1)
         let marginX = (tileSize.width - side * CGFloat(columns)) / CGFloat(columns + 1)

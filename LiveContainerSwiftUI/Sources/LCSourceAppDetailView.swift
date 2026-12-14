@@ -321,6 +321,7 @@ struct LCSourceAppDetailView: View {
         }
         .animation(.spring(response: 0.35, dampingFraction: 0.85), value: activeToast?.id)
         // 顶部导航栏不显示 App 名字（Ann 2026-11-26）：名字在头部卡片里有
+            .presentedPageBacking()
     }
 
     private func copyVersionURL(_ version: AltStoreSourceAppVersion) {
@@ -458,6 +459,7 @@ struct LCSourceAppVersionDetailView: View {
         }.lcGlassForm()
         .navigationTitle(versionTitle)
         .navigationBarTitleDisplayMode(.inline)
+            .presentedPageBacking()
     }
 
     private var versionTitle: String {

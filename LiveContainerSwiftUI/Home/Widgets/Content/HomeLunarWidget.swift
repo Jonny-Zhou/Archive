@@ -17,9 +17,21 @@ struct HomeLunarWidget: View {
     /// The widget's size on screen.
     let frameSize: CGSize
 
+    @Environment(\.homeWidgetFrozen) private var frozen
+    @State private var frozenDate: Date?
+
     var body: some View {
-        TimelineView(.everyMinute) { context in
-            content(on: context.date)
+        Group {
+            if frozen {
+                content(on: frozenDate ?? .now)
+            } else {
+                TimelineView(.everyMinute) { context in
+                    content(on: context.date)
+                }
+            }
+        }
+        .onChange(of: frozen) { _, isFrozen in
+            frozenDate = isFrozen ? .now : nil
         }
         .background { HomeWidgetGlassBackground() }
     }
@@ -68,7 +80,7 @@ struct HomeLunarWidget: View {
         let following = HomeLunarCalendar.upcomingTerms(from: date, count: 2).dropFirst().first
 
         return VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .center, spacing: 16) {
+            HStack(alignment: .center, spacing: 12) {
                 dateBlock(on: date, daySize: 52)
                 Rectangle()
                     .fill(Color.primary.opacity(0.12))
@@ -120,7 +132,10 @@ struct HomeLunarWidget: View {
     /// two-digit day always shows whole.
     private func dateBlock(on date: Date, daySize: Double) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Text(date.formatted(.dateTime.day()))
+            // The bare day number: the formatted day carries
+            // a suffix in some locales (「15日」) that starved
+            // the words beside it into ellipses.
+            Text(verbatim: "\(Calendar.current.component(.day, from: date))")
                 .font(.system(size: daySize, weight: .semibold, design: .rounded))
                 .monospacedDigit()
                 .lineLimit(1)
@@ -131,12 +146,12 @@ struct HomeLunarWidget: View {
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(.red)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.6)
+                    .fixedSize(horizontal: true, vertical: false)
                 Text(date.formatted(.dateTime.year().month(.wide)))
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.6)
+                    .fixedSize(horizontal: true, vertical: false)
             }
         }
     }

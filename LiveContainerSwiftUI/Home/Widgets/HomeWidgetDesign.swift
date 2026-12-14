@@ -45,10 +45,17 @@ struct HomeWidgetBackground: View {
 /// as the folders' is, so it tilts as one with the widget as it jiggles.
 struct HomeWidgetGlassBackground: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.homeWidgetFrozen) private var frozen
 
     var body: some View {
         ZStack {
-            if #available(iOS 26.0, *), SharedModel.isLiquidGlassEnabled {
+            if frozen {
+                // Dragged or resized: a still approximation
+                // of the glass, so no backdrop is resampled
+                // per frame under the finger.
+                HomeWidgetBackground()
+                    .opacity(0.85)
+            } else if #available(iOS 26.0, *), SharedModel.isLiquidGlassEnabled {
                 HomeWidgetGlassEffectView(isDark: colorScheme == .dark)
             } else {
                 Rectangle()

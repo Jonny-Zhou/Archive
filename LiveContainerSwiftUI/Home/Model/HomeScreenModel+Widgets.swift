@@ -78,9 +78,18 @@ extension HomeScreenModel {
         }
         let roomFor = resize.size
         resize.follow(finger)
-        withAnimation(HomeWidgetDesign.resizeTracking) {
-            widgetResize = resize
+        // The frame follows the finger directly: a tracking
+        // spring lagged behind it and kept the crossfade
+        // alive after the finger stopped (2.0.0.43). Events
+        // that change nothing visible are dropped.
+        if let current = widgetResize,
+           abs(current.frame.width - resize.frame.width) < 0.5,
+           abs(current.frame.height - resize.frame.height) < 0.5,
+           abs(current.progress - resize.progress) < 0.005,
+           current.size == resize.size {
+            return
         }
+        widgetResize = resize
         if resize.size != roomFor {
             var preview = layout
             preview.widgets[id]?.size = resize.size
@@ -107,15 +116,48 @@ extension HomeScreenModel {
         withAnimation(HomeWidgetDesign.resizeSettle) {
             widgetResize = resize
         } completion: { [weak self] in
-            guard let self, widgetResize?.item == item, widgetResize?.isSettling == true else {
+            self?.finishWidgetResize(item)
+        }
+        // A lost settle completion must not leave the resize
+        // standing forever (2.0.0.43).
+        resizeWatchdog?.cancel()
+        resizeWatchdog = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled, let self, widgetResize?.item == item, widgetResize?.isSettling == true else {
                 return
             }
-            layout = preview
-            widgetResize = nil
-            widgetResizePreview = nil
-            if resize.size != resize.originalSize {
-                HomeLayoutStorage.save(layout)
-            }
+            finishWidgetResize(item)
+        }
+    }
+
+    /// Lands a settling resize: the preview becomes the
+    /// layout, saved when the size changed. Safe to call
+    /// twice — the second finds nothing settling.
+    func finishWidgetResize(_ item: HomeItem) {
+        guard let resize = widgetResize, resize.item == item, resize.isSettling else {
+            return
+        }
+        resizeWatchdog?.cancel()
+        resizeWatchdog = nil
+        layout = widgetResizePreview ?? layout
+        widgetResize = nil
+        widgetResizePreview = nil
+        if resize.size != resize.originalSize {
+            HomeLayoutStorage.save(layout)
+        }
+    }
+
+    /// Ends a resize at once, settling or not: what edit
+    /// mode ending does when a settle is still in flight.
+    func forceFinishWidgetResize() {
+        guard let resize = widgetResize else {
+            return
+        }
+        if resize.isSettling {
+            finishWidgetResize(resize.item)
+        } else {
+            widgetResizeEnded(resize.item)
+            finishWidgetResize(resize.item)
         }
     }
 }

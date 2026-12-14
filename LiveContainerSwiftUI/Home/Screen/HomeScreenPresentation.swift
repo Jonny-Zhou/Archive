@@ -34,6 +34,19 @@ struct HomeScreenPresentation: ViewModifier {
         } else {
             content.sheet(item: $model.presentedScreen, onDismiss: model.presentedScreenDidClose) { screen in
                 HomePresentedScreenView(screen: screen)
+                    // The floating button floats over the sheet
+                    // too, wired as the zoom path wires it.
+                    .onAppear {
+                        let homeModel = model
+                        MultitaskDockManager.shared.wireFloatingHomeButton(
+                            home: { [weak homeModel] in homeModel?.goHome() },
+                            switcher: { [weak homeModel] in homeModel?.openTaskSwitcher() ?? false }
+                        )
+                        MultitaskDockManager.shared.setBuiltInScreenPresented(true)
+                    }
+                    .onDisappear {
+                        MultitaskDockManager.setBuiltInScreenPresentedIfCreated(false)
+                    }
             }
         }
     }

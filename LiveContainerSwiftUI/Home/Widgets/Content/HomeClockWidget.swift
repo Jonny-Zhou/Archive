@@ -15,9 +15,21 @@ struct HomeClockWidget: View {
     /// The widget's size on screen.
     let frameSize: CGSize
 
+    @Environment(\.homeWidgetFrozen) private var frozen
+    @State private var frozenDate: Date?
+
     var body: some View {
-        TimelineView(.everyMinute) { context in
-            content(on: context.date)
+        Group {
+            if frozen {
+                content(on: frozenDate ?? .now)
+            } else {
+                TimelineView(.everyMinute) { context in
+                    content(on: context.date)
+                }
+            }
+        }
+        .onChange(of: frozen) { _, isFrozen in
+            frozenDate = isFrozen ? .now : nil
         }
         .background { HomeWidgetGlassBackground() }
     }
@@ -37,31 +49,41 @@ struct HomeClockWidget: View {
     }
 
     private func smallContent(on date: Date, hourProgress: Double) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .top, spacing: 0) {
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(date.formatted(.dateTime.hour().minute()))
-                        .font(.system(size: 44, weight: .semibold, design: .rounded))
-                        .monospacedDigit()
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.6)
-                    Text(date.formatted(.dateTime.month().day().weekday(.wide)))
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-                        .padding(.top, 2)
-                }
-                Spacer(minLength: 0)
-                hourRing(progress: hourProgress, diameter: 29, lineWidth: 3, dotSize: 5)
-                    .padding(.top, 4)
+        let calendar = Calendar.current
+        return VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(date.formatted(.dateTime.hour().minute()))
+                    .font(.system(size: 42, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                Text(date.formatted(.dateTime.month().day().weekday(.wide)))
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .padding(.top, 2)
             }
             Spacer(minLength: 0)
-            Text(date.formatted(.dateTime.year().month(.wide)))
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
+            // The ring stands at the bottom right, clear of
+            // the time's digits (beside them it touched a
+            // two-digit hour), and the bottom left carries
+            // the week and the day of the year instead of
+            // repeating the month above.
+            HStack(alignment: .bottom, spacing: 8) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("zc.widget.clock.weekOfYear %lld".localizeWithFormat(calendar.component(.weekOfYear, from: date)))
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    Text("zc.widget.clock.dayOfYear %lld".localizeWithFormat(calendar.ordinality(of: .day, in: .year, for: date) ?? 0))
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                hourRing(progress: hourProgress, diameter: 38, lineWidth: 4, dotSize: 6)
+            }
         }
         .padding(HomeWidgetDesign.contentInset)
         .frame(width: frameSize.width, height: frameSize.height, alignment: .topLeading)
@@ -109,13 +131,18 @@ struct HomeClockWidget: View {
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(isToday ? Color(uiColor: .systemOrange) : .secondary)
                         .lineLimit(1)
-                    Text(day.formatted(.dateTime.day()))
+                        .fixedSize(horizontal: true, vertical: false)
+                    // The bare day number: the formatted day
+                    // carries a suffix in some locales (「15日」)
+                    // that never fits the circle.
+                    Text(verbatim: "\(calendar.component(.day, from: day))")
                         .font(.system(size: 13, weight: isToday ? .bold : .regular))
                         .monospacedDigit()
                         .foregroundStyle(isToday ? .white : .primary)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                        .frame(width: 22, height: 22)
+                        .minimumScaleFactor(0.85)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .frame(width: 26, height: 26)
                         .background {
                             if isToday {
                                 Circle()

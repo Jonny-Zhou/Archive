@@ -39,6 +39,9 @@ struct SettingsRootList: View {
         // top of the sidebar on iPad.
         .searchable(text: $query, placement: SharedModel.isPhone ? .automatic : .navigationBarDrawer(displayMode: .always))
         .settingsBottomSearch()
+        // Clear of the floating bottom search pill, as on
+        // the Apps page.
+        .contentMargins(.bottom, 72, for: .scrollContent)
         // Zeus may have brought a certificate, or the launch check found a
         // problem, since Settings last looked.
         .onAppear(perform: connection.reload)

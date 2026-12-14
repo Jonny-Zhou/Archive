@@ -37,7 +37,7 @@ extension HomeScreenModel {
     }
 
     /// Widens the built pages to cover `pages` and their neighbors.
-    private func includeInBuiltPages(_ pages: Int...) {
+    func includeInBuiltPages(_ pages: Int...) {
         let lower = min(builtPages.lowerBound, (pages.min() ?? 0) - 1)
         let upper = max(builtPages.upperBound, (pages.max() ?? 0) + 1)
         if lower != builtPages.lowerBound || upper != builtPages.upperBound {
@@ -46,8 +46,13 @@ extension HomeScreenModel {
     }
 
     /// Lets go of the icons of the pages away from the one showing, once the
-    /// pages have stopped.
-    private func narrowBuiltPages() {
+    /// pages have stopped. Never during a drag: tearing the
+    /// neighboring pages down mid-drag rebuilt their cells
+    /// under the finger (2.0.0.43).
+    func narrowBuiltPages() {
+        guard drag == nil else {
+            return
+        }
         let current = page ?? 0
         let narrowed = (current - 1)...(current + 1)
         if narrowed != builtPages {

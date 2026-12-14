@@ -39,13 +39,21 @@ struct HomeWidgetResizeHandle: View {
             // The square around the corner, reaching past it on every side.
             .contentShape(Rectangle().inset(by: metrics.edge - HomeWidgetDesign.resizeHandleHitOutset))
             .gesture(drag)
+            .onChange(of: isTouched) { wasTouched, isTouched in
+                if wasTouched && !isTouched {
+                    onEnd()
+                }
+            }
             .position(metrics.center(in: size))
             .frame(width: size.width, height: size.height, alignment: .topLeading)
             .accessibilityHidden(true)
     }
 
     /// A finger on the handle lights it up at once; moving it resizes the
-    /// widget.
+    /// widget. Letting go is read from the gesture state
+    /// resetting, which a cancelled gesture also does —
+    /// `onEnded` alone never fires on a cancel, and the
+    /// resize used to stick (2.0.0.43).
     private var drag: some Gesture {
         DragGesture(minimumDistance: 0, coordinateSpace: .named(HomeDesign.coordinateSpace))
             .updating($isTouched) { _, isTouched, _ in
@@ -136,6 +144,13 @@ private struct HomeWidgetHandleGlassHost: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ controller: HomeWidgetHandleGlassController, context: Context) {
+        // Only a highlight or appearance change redraws the
+        // glass; the handle's position rides SwiftUI's
+        // layout and must not re-root the hosting view (or
+        // re-walk its layers) on every resize frame.
+        guard controller.rootView.isHighlighted != isHighlighted || controller.rootView.isDark != isDark else {
+            return
+        }
         controller.rootView = glass
         controller.tuneGlassSoon()
     }

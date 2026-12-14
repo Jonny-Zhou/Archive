@@ -82,27 +82,34 @@ struct HomeTogglesWidget: View {
     }
 
     /// The four switches in a row, centered down the widget's middle,
-    /// big enough to fill its height evenly.
+    /// big enough to fill its height evenly: spacers above and
+    /// below the row itself, so the circles — not just the
+    /// block — sit at the widget's middle.
     private var row: some View {
-        HStack(spacing: 0) {
-            ForEach(Array(switches.enumerated()), id: \.offset) { _, toggle in
-                self.toggle(toggle, circleSize: 62, symbolSize: 25, labelSize: 12)
+        VStack(spacing: 0) {
+            Spacer(minLength: 0)
+            HStack(spacing: 0) {
+                ForEach(Array(switches.enumerated()), id: \.offset) { _, toggle in
+                    self.toggle(toggle, circleSize: 72, symbolSize: 29, labelSize: 12.5)
+                }
             }
+            .offset(y: 4)
+            Spacer(minLength: 0)
         }
         .padding(.horizontal, 14)
     }
 
     /// The four switches in a two-by-two grid.
     private var grid: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 10) {
             HStack(spacing: 0) {
                 ForEach(Array(switches.prefix(2).enumerated()), id: \.offset) { _, toggle in
-                    self.toggle(toggle, circleSize: 46, symbolSize: 20, labelSize: 10.5)
+                    self.toggle(toggle, circleSize: 48, symbolSize: 21, labelSize: 10.5)
                 }
             }
             HStack(spacing: 0) {
                 ForEach(Array(switches.dropFirst(2).enumerated()), id: \.offset) { _, toggle in
-                    self.toggle(toggle, circleSize: 46, symbolSize: 20, labelSize: 10.5)
+                    self.toggle(toggle, circleSize: 48, symbolSize: 21, labelSize: 10.5)
                 }
             }
         }
@@ -113,7 +120,7 @@ struct HomeTogglesWidget: View {
     /// a red count on its corner when it has one.
     private func toggle(_ toggle: Switch, circleSize: Double, symbolSize: Double, labelSize: Double) -> some View {
         Button(action: toggle.action) {
-            VStack(spacing: 5) {
+            VStack(spacing: 6) {
                 ZStack(alignment: .topTrailing) {
                     Image(systemName: toggle.symbol)
                         .font(.system(size: symbolSize, weight: .semibold))

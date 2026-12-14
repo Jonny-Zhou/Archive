@@ -23,6 +23,7 @@ struct HiddenAppsSettingsView: View {
                     ForEach(hiddenApps, id: \.self) { app in
                         NavigationLink {
                             SettingsAppPage(app: app)
+                                .presentedPageBacking()
                         } label: {
                             SettingsAppRow(app: app)
                         }

@@ -107,6 +107,39 @@ struct PresentedWallpaperBackground: View {
     }
 }
 
+/// A presented page's own opaque backing: the screen's
+/// wallpaper again, drawn at the window's size and offset
+/// back to the window's origin, so it stands still on the
+/// screen while the page slides over the one beneath it.
+/// At rest it coincides with the single wallpaper behind
+/// the whole screen; during a push or pop it covers the
+/// page below completely, so no text or title of that page
+/// ghosts through this one's clear places (2.0.0.43; the
+/// single-layer wallpaper of 2.0.0.42 left every page
+/// transparent in transit).
+struct PresentedPageOpaqueBacking: ViewModifier {
+    func body(content: Content) -> some View {
+        content.background {
+            GeometryReader { geo in
+                let frame = geo.frame(in: .global)
+                let screen = UIScreen.main.bounds
+                PresentedWallpaperBackground()
+                    .frame(width: screen.width, height: screen.height)
+                    .offset(x: -frame.minX, y: -frame.minY)
+            }
+            .ignoresSafeArea()
+        }
+    }
+}
+
+extension View {
+    /// Gives a page pushed inside a presented screen its
+    /// opaque, screen-aligned wallpaper backing.
+    func presentedPageBacking() -> some View {
+        modifier(PresentedPageOpaqueBacking())
+    }
+}
+
 /// Clears the opaque system background SwiftUI's navigation
 /// containers paint behind their pages, so a presented
 /// screen's pages sit on the wallpaper behind them instead

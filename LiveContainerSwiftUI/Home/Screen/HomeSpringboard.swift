@@ -54,11 +54,10 @@ struct HomeSpringboard: View {
                     )
                         .position(metrics.pillCenter)
 
-                    // An iPad turned so its Home button is beside the screen,
-                    // or above it, has zContainer's Home button there instead.
-                    if homeButtonEdge != .bottom {
-                        HomeEdgeButton(edge: homeButtonEdge, metrics: metrics)
-                    }
+                    // The fixed Home button that stood beside
+                    // the screen on a turned iPad is gone with
+                    // the row's (2.0.0.43); the floating button
+                    // covers going home there too.
                 }
                 .opacity(1 - model.searchPresence)
             }

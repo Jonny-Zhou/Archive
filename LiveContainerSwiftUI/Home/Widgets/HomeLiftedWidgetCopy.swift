@@ -10,6 +10,9 @@ import SwiftUI
 /// widget, and back down once dropped.
 struct HomeLiftedWidgetCopy: View {
     let widget: HomeWidget
+    /// The widget's item, so its content shows its own
+    /// readings (the weather's city) rather than a preview's.
+    var item: HomeItem?
     /// The widget's size on screen.
     let size: CGSize
     /// Where things go on this screen.
@@ -22,7 +25,8 @@ struct HomeLiftedWidgetCopy: View {
     var body: some View {
         let isUp = isRaised && !model.isDropping
 
-        HomeWidgetView(widget: widget, size: size, cornerRadius: metrics.widgetCornerRadius, shownKind: $shownKind, contentScale: metrics.widgetContentScale)
+        HomeWidgetView(widget: widget, item: item, size: size, cornerRadius: metrics.widgetCornerRadius, shownKind: $shownKind, contentScale: metrics.widgetContentScale)
+            .environment(\.homeWidgetFrozen, true)
             .scaleEffect(isUp ? HomeDesign.liftedWidgetScale : 1)
             // Composited first, so the shadow follows the widget's
             // rounded shape rather than its square bounds.

@@ -1827,6 +1827,11 @@ static NSNotificationName const LCWindowTouchedNotification = @"LCWindowTouchedN
 - (void)appWasTouched {
     [self dismissWindowControls];
     [self raiseForTouch];
+    // A touch on the app goes straight to its own process, past
+    // this window's sendEvent, so this notification is the only
+    // way the host hears it: the floating Home button's wake
+    // from its five-second hide hangs here too (2.0.0.43).
+    [MultitaskDockManager noteFloatingButtonScreenTouch];
 }
 
 - (void)anotherWindowWasTouched:(NSNotification *)notification {

@@ -44,8 +44,8 @@ extension HomeScreenModel {
         if drag != nil {
             commitDrop()
         }
-        if let resize = widgetResize {
-            widgetResizeEnded(resize.item)
+        if widgetResize != nil {
+            forceFinishWidgetResize()
         }
         if let openFolderID {
             finishRenaming(openFolderID)
@@ -70,6 +70,16 @@ extension HomeScreenModel {
         guard isEditing, let metrics else {
             return
         }
+        // A drag whose release was lost (a cancelled gesture,
+        // a hierarchy change) must not wedge every later
+        // drag: a new finger on another icon starts clean.
+        if let drag, drag.item != item {
+            cancelDrag()
+        }
+        if drag == nil, isDropping {
+            isDropping = false
+            isDroppingIntoFolder = false
+        }
         if drag == nil {
             guard let origin = layout.slot(of: item) else {
                 return
@@ -89,6 +99,20 @@ extension HomeScreenModel {
         }
         let center = CGPoint(x: finger.x + drag.grabOffset.width, y: finger.y + drag.grabOffset.height)
         liftedIconCenter = center
+        // Slot-following is throttled: touch events arrive
+        // at up to 120Hz and each one rebuilt page grids.
+        // The copy still follows every event; the slots
+        // recompute on 4 points of travel or 33ms, and at
+        // once near the page-turn edges.
+        let now = Date().timeIntervalSinceReferenceDate
+        let edge = HomeDesign.pageTurnEdge
+        let nearEdge = finger.x < edge || finger.x > metrics.size.width - edge
+        let moved = lastFollowCenter.map { hypot(center.x - $0.x, center.y - $0.y) } ?? .infinity
+        guard nearEdge || moved >= 4 || now - lastFollowTime >= 0.033 else {
+            return
+        }
+        lastFollowCenter = center
+        lastFollowTime = now
         if let openFolderID, isFolderShown {
             followInFolder(openFolderID, center: center, metrics: metrics)
         } else {
@@ -197,9 +221,11 @@ extension HomeScreenModel {
         mergeTask = nil
         pendingMerge = nil
         blockedMerge = nil
+        lastFollowCenter = nil
         guard var drag, !isDropping, let metrics else {
             return
         }
+        startDropWatchdog(for: drag.item)
         if let mergeTarget = drag.mergeTarget, let slot = drag.preview.slot(of: mergeTarget) {
             let destination = iconCenter(of: slot, in: drag.preview, metrics: metrics)
             // The icons that joined go into the folder with it.
@@ -302,6 +328,24 @@ extension HomeScreenModel {
         dragEnded()
     }
 
+    /// Finishes a drop a second from now if its animation
+    /// completion never arrived — a lost completion used
+    /// to wedge the drag until edit mode cycled (2.0.0.43).
+    private func startDropWatchdog(for item: HomeItem) {
+        dropWatchdog?.cancel()
+        dropWatchdog = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled, let self, isDropping, drag?.item == item else {
+                return
+            }
+            if isDroppingIntoFolder {
+                commitMerge()
+            } else {
+                commitDrop()
+            }
+        }
+    }
+
     /// Puts the dragged icon down at once, where it was picked up.
     func cancelDrag() {
         stopPageTurn()
@@ -372,7 +416,7 @@ extension HomeScreenModel {
             merged.insert(extra, at: .folder(folder, index: .max))
         }
         finishDrop(with: merged)
-        logFolderMerge("commitMerge done folder=\(folder) new=\(newFolder != nil)")
+        logFolderMerge("commitMerge done folder=\(folder) new=\(newFolder != nil) count=\(merged.folders[folder]?.items.count ?? -1)")
         if let newFolder {
             openFolder(newFolder)
         }
@@ -381,7 +425,7 @@ extension HomeScreenModel {
     /// Leaves a breadcrumb for a folder merge in Documents/ZCFolderMerge.log,
     /// so a crash on this path can be told from the last line written.
     /// Best-effort only: a failed write is dropped, never thrown.
-    private func logFolderMerge(_ message: String) {
+    func logFolderMerge(_ message: String) {
         let stamp = ISO8601DateFormatter().string(from: Date())
         let line = "\(stamp) \(message)\n"
         guard let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?
@@ -402,6 +446,8 @@ extension HomeScreenModel {
     /// empty, staying on the page that shows, and puts the dragged icon down.
     /// A folder the icon was dragged out of, hidden since, closes for good.
     private func finishDrop(with dropped: HomeLayout) {
+        dropWatchdog?.cancel()
+        dropWatchdog = nil
         var final = dropped
         final.removeEmptyFolders()
         let currentPage = page ?? 0
@@ -415,6 +461,7 @@ extension HomeScreenModel {
             openFolderID = nil
         }
         page = min(max(currentPage - emptyPagesBefore, 0), final.pages.count - 1)
+        narrowBuiltPages()
         HomeLayoutStorage.save(final)
     }
 
@@ -562,14 +609,38 @@ extension HomeScreenModel {
         }
         let pageMetrics = shown.metrics(forPage: current, on: metrics)
         let place = pageMetrics.gridIndex(nearest: gridPoint(for: center, metrics: pageMetrics))
-        guard let index = shown.grid(forPage: current, on: metrics).item(covering: place) else {
+        // One grid build answers the item, its center and
+        // its frame; asking the layout for each rebuilt it
+        // every time (2.0.0.43).
+        let grid = shown.grid(forPage: current, on: metrics)
+        guard let index = grid.item(covering: place), index < grid.origins.count, let origin = grid.origins[index] else {
             return nil
         }
+        let item = shown.pages[current][index]
+        let frame: CGRect?
+        let itemCenter: CGPoint
+        switch item {
+        case .widget(let id):
+            // The frame stays nil for a widget, as it was:
+            // only a big folder's tile counts as covered
+            // whole (isOverIcon).
+            frame = nil
+            itemCenter = shown.widgets[id].map {
+                let widgetFrame = pageMetrics.widgetFrame(origin: origin, span: $0.size.span)
+                return CGPoint(x: widgetFrame.midX, y: widgetFrame.midY)
+            } ?? pageMetrics.iconCenter(at: origin)
+        case .folder(let id):
+            frame = shown.folders[id].flatMap { $0.isBig ? pageMetrics.folderFrame(origin: origin, span: $0.size.span) : nil }
+            itemCenter = frame.map { CGPoint(x: $0.midX, y: $0.midY) } ?? pageMetrics.iconCenter(at: origin)
+        case .app, .settings, .sources:
+            frame = nil
+            itemCenter = pageMetrics.iconCenter(at: origin)
+        }
         return HomeIconSpot(
-            item: shown.pages[current][index],
+            item: item,
             index: index,
-            center: shown.center(ofPage: current, index: index, on: metrics),
-            frame: shown.folderFrame(ofPage: current, index: index, on: metrics)
+            center: itemCenter,
+            frame: frame
         )
     }
 
@@ -878,8 +949,14 @@ extension HomeScreenModel {
         turned.target = target
         turned.preview = layout.moving(drag.item, with: drag.extras, to: target)
         turned.mergeTarget = nil
+        // The page it turns to is built before the turn, and
+        // the page itself animates on its own clock rather
+        // than inside the reflow spring (2.0.0.43).
+        includeInBuiltPages(page ?? 0, next)
         withAnimation(HomeDesign.reflow) {
             self.drag = turned
+        }
+        withAnimation(.easeInOut(duration: 0.3)) {
             page = next
         }
     }

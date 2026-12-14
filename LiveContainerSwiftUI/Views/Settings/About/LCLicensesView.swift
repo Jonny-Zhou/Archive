@@ -15,6 +15,7 @@ struct LCLicensesView: View {
                 ForEach(LCLicense.thirdParty) { license in
                     NavigationLink {
                         LCLicenseView(license: license)
+                            .presentedPageBacking()
                     } label: {
                         LCAboutRowLabel(title: license.name, detail: license.licenseName)
                     }

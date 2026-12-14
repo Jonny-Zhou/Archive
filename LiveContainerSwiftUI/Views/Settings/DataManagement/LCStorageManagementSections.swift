@@ -253,6 +253,7 @@ struct LCInstalledAppsSection: View {
     private func appRow(_ appItem: LCAppStorageItem) -> some View {
         NavigationLink {
             LCAppStorageDetailView(appItem: appItem)
+                .presentedPageBacking()
         } label: {
             HStack(spacing: 12) {
                 IconImageView(icon: appItem.appModel.appInfo.homeScreenIconIsDarkIcon(darkModeIcon) ?? UIImage())

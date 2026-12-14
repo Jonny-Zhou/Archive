@@ -38,6 +38,7 @@ struct AdvancedSettingsView: View {
                 NavigationLink {
                     LCMultitaskSettingView()
                         .settingsPageMargins()
+                        .presentedPageBacking()
                 } label: {
                     Text("lc.appBanner.multitask".loc)
                 }
@@ -50,6 +51,7 @@ struct AdvancedSettingsView: View {
                 NavigationLink {
                     JITSettingsView()
                         .settingsPageMargins()
+                        .presentedPageBacking()
                 } label: {
                     LabeledContent("zc.settings.advanced.jit".loc, value: jitEnabler.displayName)
                 }
@@ -99,6 +101,7 @@ struct AdvancedSettingsView: View {
                 NavigationLink {
                     LCJITLessDiagnoseView()
                         .settingsPageMargins()
+                        .presentedPageBacking()
                 } label: {
                     Text("lc.settings.jitlessDiagnose".loc)
                 }
@@ -107,6 +110,7 @@ struct AdvancedSettingsView: View {
                     NavigationLink {
                         DeveloperSettingsView()
                             .settingsPageMargins()
+                            .presentedPageBacking()
                     } label: {
                         Text("zc.settings.developer".loc)
                     }

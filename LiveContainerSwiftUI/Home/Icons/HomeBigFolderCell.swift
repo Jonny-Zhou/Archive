@@ -71,9 +71,20 @@ struct HomeBigFolderCell: View {
         var fromFrame: CGRect
         var start: Date
         var duration: TimeInterval
+        /// The folder's icon count when the resize began. A
+        /// count change mid-blend (an app dragged in) would
+        /// re-map every icon's blend endpoints and cross
+        /// their paths, so the blend snaps settled instead.
+        var count: Int
     }
 
     @State private var resize: Resize?
+    /// The unconditional settle: clears the resize 700ms
+    /// after it began whether or not the clock's ticks
+    /// arrived, so a stalled timeline can never leave the
+    /// tile frozen mid-blend with its icons small and
+    /// clustered (2.0.0.43).
+    @State private var resizeSettle: Task<Void, Never>?
     /// The span as of the tile's last frame change, so the
     /// next one can tell a resize from a reflow.
     @State private var lastSpan: (columns: Int, rows: Int) = (1, 1)
@@ -175,11 +186,15 @@ struct HomeBigFolderCell: View {
     /// The tile at a moment of its resize clock.
     private func content(at date: Date) -> some View {
         let isMergeTarget = model.drag?.mergeTarget == item
-        let frame = displayedFrame(at: date)
+        // An icon arriving or leaving mid-blend snaps the
+        // tile settled: the blend's endpoints are computed
+        // from the count it began with.
+        let countChanged = resize.map { $0.count != (folder?.items.count ?? 0) } ?? false
+        let frame = countChanged ? targetFrame : displayedFrame(at: date)
         let size = frame.size
         let shape = RoundedRectangle(cornerRadius: metrics.folderTileCornerRadius(tileSize: size), style: .continuous)
         let span = folder?.size.span ?? (columns: 1, rows: 1)
-        let resize = tileResize(at: date)
+        let resize = countChanged ? nil : tileResize(at: date)
 
         return ZStack(alignment: .topLeading) {
             Button(action: open) {
@@ -268,7 +283,7 @@ struct HomeBigFolderCell: View {
                 .offset(y: size.height + HomeDesign.labelSpacing)
                 .accessibilityHidden(true)
         }
-        .homeJiggle(isActive: model.isEditing && isOnScreen && !reduceMotion && !isLifted, seed: jiggleSeed, strength: jiggleStrength)
+        .homeJiggle(isActive: model.isEditing && isOnScreen && !reduceMotion && !isLifted && model.drag == nil && model.widgetResize == nil, seed: jiggleSeed, strength: jiggleStrength)
         .opacity(isLifted || isOpenFolder ? 0 : 1)
         // HomeLiftedIcon's copy takes the folder's place in the same spot
         // and look, and an open folder's view zooms out of its tile and
@@ -298,13 +313,7 @@ struct HomeBigFolderCell: View {
                 self.resize = nil
             } else {
                 let standing = displayedFrame(at: now, toward: oldFrame)
-                let keep = 1 - t
-                resize.fromFrame = CGRect(
-                    x: (standing.minX - targetFrame.minX * t) / keep,
-                    y: (standing.minY - targetFrame.minY * t) / keep,
-                    width: (standing.width - targetFrame.width * t) / keep,
-                    height: (standing.height - targetFrame.height * t) / keep
-                )
+                resize.fromFrame = retargetedFromFrame(standing: standing, at: t)
                 self.resize = resize
             }
         }
@@ -319,26 +328,40 @@ struct HomeBigFolderCell: View {
     /// from-span and the clock restarts — either way the
     /// icons move the smaller of the two jumps, and the
     /// tile's frame never jumps at all.
+    /// The from-frame that keeps the tile standing where it
+    /// stands at progress `t` toward the target, with the
+    /// extrapolated size held sane: late in a blend the
+    /// division by `1 - t` otherwise fabricates a negative
+    /// or enormous frame and the icons cluster in a corner.
+    private func retargetedFromFrame(standing: CGRect, at t: CGFloat) -> CGRect {
+        let keep = max(1 - t, 0.05)
+        func clamped(_ value: CGFloat, toward target: CGFloat) -> CGFloat {
+            min(max(value, target * 0.5), target * 2)
+        }
+        return CGRect(
+            x: (standing.minX - targetFrame.minX * t) / keep,
+            y: (standing.minY - targetFrame.minY * t) / keep,
+            width: clamped((standing.width - targetFrame.width * t) / keep, toward: targetFrame.width),
+            height: clamped((standing.height - targetFrame.height * t) / keep, toward: targetFrame.height)
+        )
+    }
+
     private func beginResize(to newSpan: (columns: Int, rows: Int), leaving oldFrame: CGRect, at now: Date) {
         let standing = displayedFrame(at: now, toward: oldFrame)
-        let duration = reduceMotion ? 0.2 : Self.spring.settlingDuration(target: 1, initialVelocity: 0, epsilon: 0.001)
+        let duration = reduceMotion ? 0.2 : min(Self.spring.settlingDuration(target: 1, initialVelocity: 0, epsilon: 0.001), 0.45)
+        let count = folder?.items.count ?? 0
         if let resize, progress(at: now) < 0.5 {
             // Keep the clock and the blend, shifting the
             // from-frame so the tile stands where it stands
             // at the progress it has reached.
             let t = min(max(progress(at: now), 0), 1)
-            let keep = 1 - t
             self.resize = Resize(
                 fromSpan: resize.fromSpan,
                 toSpan: newSpan,
-                fromFrame: CGRect(
-                    x: (standing.minX - targetFrame.minX * t) / keep,
-                    y: (standing.minY - targetFrame.minY * t) / keep,
-                    width: (standing.width - targetFrame.width * t) / keep,
-                    height: (standing.height - targetFrame.height * t) / keep
-                ),
+                fromFrame: retargetedFromFrame(standing: standing, at: t),
                 start: resize.start,
-                duration: resize.duration
+                duration: resize.duration,
+                count: count
             )
         } else {
             self.resize = Resize(
@@ -346,8 +369,21 @@ struct HomeBigFolderCell: View {
                 toSpan: newSpan,
                 fromFrame: standing,
                 start: now,
-                duration: duration
+                duration: duration,
+                count: count
             )
+        }
+        model.logFolderMerge("resize folder=\(item.id) \(lastSpan.columns)x\(lastSpan.rows)->\(newSpan.columns)x\(newSpan.rows) count=\(count) duration=\(duration)")
+        resizeSettle?.cancel()
+        resizeSettle = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(700))
+            guard !Task.isCancelled else {
+                return
+            }
+            if resize != nil {
+                model.logFolderMerge("resize settle-watchdog cleared folder=\(item.id)")
+            }
+            resize = nil
         }
     }
 

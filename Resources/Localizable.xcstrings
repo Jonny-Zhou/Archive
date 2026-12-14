@@ -39848,6 +39848,42 @@
         }
       }
     },
+    "zc.widget.clock.weekOfYear %lld" : {
+      "comment": "Clock widget, small: the week of the year.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Week %lld"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "第%lld周"
+          }
+        }
+      }
+    },
+    "zc.widget.clock.dayOfYear %lld" : {
+      "comment": "Clock widget, small: the day of the year.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Day %lld"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "第%lld天"
+          }
+        }
+      }
+    },
     "zc.widget.lunar" : {
       "comment": "Home Screen widget: the almanac widget's name.",
       "extractionState": "manual",

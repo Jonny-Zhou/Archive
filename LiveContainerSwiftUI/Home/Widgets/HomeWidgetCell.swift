@@ -84,10 +84,20 @@ struct HomeWidgetCell: View {
             }
         }
         .homeJiggle(
-            isActive: model.isEditing && isOnScreen && !reduceMotion && !isLifted && !isResizing,
+            // The glass cells rest while anything is dragged
+            // or resized: their backdrop resampling under a
+            // per-frame jiggle starved the drag (2.0.0.43).
+            isActive: model.isEditing && isOnScreen && !reduceMotion && !isLifted && !isResizing && model.drag == nil && model.widgetResize == nil,
             seed: jiggleSeed,
             strength: HomeWidgetDesign.jiggleStrength(widget.size)
         )
+        .onDisappear {
+            // A release the gesture system lost must not
+            // wedge the drag state until edit mode cycles.
+            if model.drag?.item == item {
+                model.dragEnded()
+            }
+        }
         .opacity(isLifted ? 0 : 1)
         .animation(nil, value: isLifted)
         // Once it's on screen, with nothing over the Home Screen, it asks
@@ -115,26 +125,25 @@ struct HomeWidgetCell: View {
         return resize.look
     }
 
-    /// The widget, at `shown` size. While it's resized, as SpringBoard draws
-    /// it, its content laid out at the size it's coming from shows in front,
-    /// stretched to the frame, fading and blurring as the corner nears the
-    /// next size, whose content, laid out at that size and stretched to the
-    /// frame too, comes into focus behind it.
+    /// The widget, at `shown` size. While it's resized, one
+    /// layer shows — the size the resize has settled on,
+    /// stretched to the frame, blurred a little through
+    /// the middle of the change where the layout flips.
+    /// Two crossfading layers (as this was) ghosted both
+    /// layouts over each other and doubled the glass and
+    /// timeline work every frame (2.0.0.43).
     private func content(shown: CGSize) -> some View {
         let radius = metrics.widgetCornerRadius
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         let look = resizeLook
-        let maxBlur = HomeWidgetDesign.resizeBlur
 
         return ZStack(alignment: .topLeading) {
             if let look {
-                if let next = look.to {
-                    layer(at: next, shown: shown)
-                        .blur(radius: maxBlur * (1 - look.progress), opaque: true)
-                }
-                layer(at: look.from, shown: shown)
-                    .blur(radius: maxBlur * look.progress, opaque: true)
-                    .opacity(1 - look.progress)
+                // The layout flips at the halfway point, where
+                // the blur peaks and hides the flip.
+                layer(at: look.progress > 0.5 ? (look.to ?? look.from) : look.from, shown: shown)
+                    .blur(radius: look.to == nil ? 0 : 6 * (1 - abs(look.progress * 2 - 1)))
+                    .environment(\.homeWidgetFrozen, true)
             } else {
                 layer(at: widget.size, shown: shown)
             }

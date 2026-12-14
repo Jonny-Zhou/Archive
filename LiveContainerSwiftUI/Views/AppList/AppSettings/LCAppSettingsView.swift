@@ -47,6 +47,62 @@ struct LCAppSettingsView: View {
         self.appInfo = model.appInfo
         self._model = ObservedObject(wrappedValue: model)
     }
+
+    // Split out of the JIT section (2.0.0.43): inlined, the section's
+    // expression outgrew the type-checker's time budget.
+    private var emulator32Options: [LCGlassPickerView<String>.Option] {
+        [LCGlassPickerView<String>.Option(value: "", title: "lc.common.default".loc)]
+            + sharedModel.arm32EmuApps.map {
+                LCGlassPickerView<String>.Option(value: $0.appInfo.relativeBundlePath!, title: $0.appInfo.displayName() ?? "")
+            }
+    }
+
+    @ViewBuilder private var jitFooterText: some View {
+        if #available(iOS 26.0, *), model.uiIsJITNeeded, JITEnablerType.current != .Zeus {
+            Text("lc.appSettings.launchWithJitDesc".loc + "\n" + "lc.appSettings.jit26.scriptDesc".loc)
+        } else {
+            Text("lc.appSettings.launchWithJitDesc".loc)
+        }
+    }
+
+    // Split out of the language section (2.0.0.43) for the same
+    // type-checker budget reason as the JIT section above.
+    @ViewBuilder private var languagePickerPage: some View {
+        if let supportedLanguage = model.supportedLanguages {
+            Form {
+                Section {
+                    Picker(selection: $model.uiSelectedLanguage) {
+                        Text("lc.common.auto".loc).tag("")
+
+                        ForEach(supportedLanguage, id:\.self) { language in
+                            if language != "Base" {
+                                VStack(alignment: .leading) {
+                                    Text(Locale(identifier: language).localizedString(forIdentifier: language) ?? language)
+                                    Text("\(Locale.current.localizedString(forIdentifier: language) ?? "") - \(language)")
+                                        .font(.footnote)
+                                        .foregroundStyle(.gray)
+                                }
+                                .tag(language)
+                            }
+                        }
+                    } label: {
+                        Text("lc.common.language".loc)
+                    }
+                    .pickerStyle(.inline)
+                }
+                .listRowBackground(LCGlassRowBackground())
+            }
+            .lcGlassForm()
+            .settingsPageMargins()
+            .presentedPageBacking()
+        } else {
+            Text("lc.common.loading".loc)
+                .onAppear() {
+                    Task{ loadSupportedLanguages() }
+                }
+                .presentedPageBacking()
+        }
+    }
     
     var body: some View {
         Form {
@@ -114,6 +170,7 @@ struct LCAppSettingsView: View {
                         NavigationLink {
                             LCContainerView(container: model.uiContainers[i], uiDefaultDataFolder: $model.uiDefaultDataFolder, delegate: self)
                                 .settingsPageMargins()
+                                .presentedPageBacking()
                         } label: {
                             Text(model.uiContainers[i].name)
                         }
@@ -207,21 +264,11 @@ struct LCAppSettingsView: View {
                     LCGlassPickerLink(
                         title: "lc.appSettings.selected32BitEmulator".loc,
                         selection: $model.uiSelected32BitEmulator,
-                        options: [LCGlassPickerView<String>.Option(value: "", title: "lc.common.default".loc)]
-                            + sharedModel.arm32EmuApps.map {
-                                LCGlassPickerView<String>.Option(value: $0.appInfo.relativeBundlePath!, title: $0.appInfo.displayName() ?? "")
-                            }
+                        options: emulator32Options
                     )
                 }
             } footer: {
-
-                    if #available(iOS 26.0, *), model.uiIsJITNeeded, JITEnablerType.current != .Zeus {
-                        Text("lc.appSettings.launchWithJitDesc".loc + "\n" + "lc.appSettings.jit26.scriptDesc".loc)
-
-                    } else {
-                        Text("lc.appSettings.launchWithJitDesc".loc)
-                    }
-                
+                jitFooterText
             }
             .listRowBackground(LCGlassRowBackground())
 
@@ -269,40 +316,7 @@ struct LCAppSettingsView: View {
 
             Section {
                 NavigationLink {
-                    if let supportedLanguage = model.supportedLanguages {
-                        Form {
-                            Section {
-                                Picker(selection: $model.uiSelectedLanguage) {
-                                    Text("lc.common.auto".loc).tag("")
-                                    
-                                    ForEach(supportedLanguage, id:\.self) { language in
-                                        if language != "Base" {
-                                            VStack(alignment: .leading) {
-                                                Text(Locale(identifier: language).localizedString(forIdentifier: language) ?? language)
-                                                Text("\(Locale.current.localizedString(forIdentifier: language) ?? "") - \(language)")
-                                                    .font(.footnote)
-                                                    .foregroundStyle(.gray)
-                                            }
-                                            .tag(language)
-                                        }
-
-                                    }
-                                } label: {
-                                    Text("lc.common.language".loc)
-                                }
-                                .pickerStyle(.inline)
-                            }
-                            .listRowBackground(LCGlassRowBackground())
-                        }
-                        .lcGlassForm()
-                        .settingsPageMargins()
-
-                    } else {
-                        Text("lc.common.loading".loc)
-                            .onAppear() {
-                                Task{ loadSupportedLanguages() }
-                            }
-                    }
+                    languagePickerPage
                 } label: {
                     HStack {
                         Text("lc.common.language".loc)

@@ -659,6 +659,15 @@ class AppInfoProvider {
     func setBuiltInScreenPresented(_ presented: Bool) {
         builtInScreenPresented = presented
         refreshFloatingHomeButton()
+        if presented {
+            // The cover's container settles above the window
+            // while it animates in; bring the button back to
+            // the front once it has, so it isn't left under
+            // the screen it floats over.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
+                self?.refreshFloatingHomeButton()
+            }
+        }
     }
 
     /// The same, without making the manager when it hasn't been:
@@ -741,7 +750,7 @@ class AppInfoProvider {
     /// A touch began somewhere in the app, as the touch monitor
     /// reports it: the button shows again and its five seconds
     /// start over, while it is on stage at all.
-    static func noteFloatingButtonScreenTouch() {
+    @objc public static func noteFloatingButtonScreenTouch() {
         guard isCreated else {
             return
         }
@@ -765,14 +774,20 @@ class AppInfoProvider {
     /// it stays out there — the Home Screen and the built-ins
     /// still get it, being in this window either way.
     var floatingHomeButtonShouldShow: Bool {
-        guard UserDefaults.standard.bool(forKey: "LCShowHomeButtonInApps") else {
-            return false
-        }
+        let globalOn = UserDefaults.standard.bool(forKey: "LCShowHomeButtonInApps")
         switch floatingHomeButtonContext {
-        case .builtIn, .desktop:
+        case .builtIn:
+            // A built-in screen always carries the button: with
+            // the setting on it is the global button; with it
+            // off it is the built-in's own — tap closes it,
+            // double tap opens the switcher, long press closes
+            // every app, the same actions either way
+            // (2.0.0.43).
             return true
+        case .desktop:
+            return globalOn
         case .guest:
-            guard isDockEnabled() else {
+            guard globalOn, isDockEnabled() else {
                 return false
             }
             guard let front = frontmostVisibleApp else {

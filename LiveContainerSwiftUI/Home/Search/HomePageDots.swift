@@ -28,6 +28,7 @@ struct HomePageDots: View {
             }
         }
         .animation(HomeDesign.modeChange, value: current)
+        .animation(HomeDesign.modeChange, value: count)
         .transition(.opacity)
         .accessibilityHidden(true)
     }

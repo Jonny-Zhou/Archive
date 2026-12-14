@@ -57,10 +57,12 @@ extension HomeScreenModel {
     /// beside the screen instead (`homeButtonInRow` false), as on an iPad
     /// turned to landscape.
     func pillContent(homeButtonInRow: Bool) -> HomePillContent {
-        if pageCount > 1 && (isEditing || showsPageDots || drag != nil) {
+        // The row never turns into the fixed round Home button
+        // (Jonny 2026-12-15): away from the first page it keeps
+        // the dots, and going home is the edge-snapping
+        // floating button's job.
+        if pageCount > 1 && (isEditing || showsPageDots || drag != nil || (page ?? 0) != 0) {
             .pageDots
-        } else if homeButtonInRow && homeButtonDoesSomething {
-            .homeButton
         } else {
             .search
         }

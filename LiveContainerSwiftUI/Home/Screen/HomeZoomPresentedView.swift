@@ -42,16 +42,34 @@ struct HomeZoomPresentedView: View {
             let radius = zoomRadius(frame: frame, scale: scale)
 
             ZStack {
+                // The shape's opaque floor: the screen's own
+                // wallpaper background, at the same place and
+                // scale as the screen, never fading. The content
+                // fades in over it, so the growing shape is
+                // opaque in every frame and the Home Screen's
+                // icons never ghost through it (2.0.0.43; the
+                // content's own fade used to take the wallpaper
+                // with it, and the square artwork only covered
+                // the shape's middle band).
+                PresentedWallpaperBackground()
+                    .frame(width: size.width, height: size.height)
+                    .clipShape(RoundedRectangle(cornerRadius: radius / max(scale, 0.01), style: .continuous))
+                    .scaleEffect(scale, anchor: .center)
+                    .offset(offset)
+                    .allowsHitTesting(false)
+
                 HomePresentedScreenView(screen: screen)
                     .opacity(contentOpacity)
                     .clipShape(RoundedRectangle(cornerRadius: radius / max(scale, 0.01), style: .continuous))
                     .scaleEffect(scale, anchor: .center)
                     .offset(offset)
 
-                artwork(side: size.width * scale, radius: radius)
-                    .position(x: size.width / 2 + offset.width, y: size.height / 2 + offset.height)
-                    .opacity(artworkOpacity)
-                    .allowsHitTesting(false)
+                if artworkOpacity > 0 {
+                    artwork(side: size.width * scale, radius: radius)
+                        .position(x: size.width / 2 + offset.width, y: size.height / 2 + offset.height)
+                        .opacity(artworkOpacity)
+                        .allowsHitTesting(false)
+                }
             }
             .frame(width: size.width, height: size.height)
         }
@@ -98,6 +116,13 @@ struct HomeZoomPresentedView: View {
         return frame
     }
 
+    /// The progress the geometry reads, held inside 0...1: a
+    /// spring's overshoot past either end must not stretch the
+    /// shape past full screen or shrink it inside the icon.
+    private var clampedProgress: CGFloat {
+        min(max(progress, 0), 1)
+    }
+
     /// The screen's scale at the zoom's progress: the icon's width
     /// over the screen's at the start, full size at the end. With
     /// Reduce Motion it stays full size and only the fade plays.
@@ -106,7 +131,7 @@ struct HomeZoomPresentedView: View {
             return 1
         }
         let start = frame.width / max(size.width, 1)
-        return start + (1 - start) * progress
+        return start + (1 - start) * clampedProgress
     }
 
     /// The screen's offset from the middle at the zoom's progress: at
@@ -115,8 +140,8 @@ struct HomeZoomPresentedView: View {
         guard !reduceMotion else {
             return .zero
         }
-        return CGSize(width: (frame.midX - size.width / 2) * (1 - progress),
-                      height: (frame.midY - size.height / 2) * (1 - progress))
+        return CGSize(width: (frame.midX - size.width / 2) * (1 - clampedProgress),
+                      height: (frame.midY - size.height / 2) * (1 - clampedProgress))
     }
 
     /// The screen's corner radius on screen: the icon's at the start,
@@ -126,29 +151,32 @@ struct HomeZoomPresentedView: View {
             return 0
         }
         let iconRadius = model.metrics?.iconCornerRadius ?? frame.width * HomeDesign.iconCornerFraction
-        return iconRadius * (1 - progress)
+        return iconRadius * (1 - clampedProgress)
     }
 
-    /// The screen's own content fades in as it grows, over its icon:
-    /// fully there a third of the way in, while the artwork over it
-    /// is still mostly solid, so the growing shape never goes
-    /// see-through. With Reduce Motion the fade is the whole
-    /// transition, spread over all of it.
+    /// The screen's own content fades in as it grows, over the
+    /// shape's opaque wallpaper floor: fully there a third of the
+    /// way in. With Reduce Motion the fade is the whole
+    /// transition, spread over all of it — over the same floor,
+    /// so the Home Screen never shows through the shape itself.
     private var contentOpacity: Double {
         if reduceMotion {
-            return Double(min(max(progress, 0), 1))
+            return Double(clampedProgress)
         }
-        return Double(min(max(progress / 0.35, 0), 1))
+        return Double(min(max((clampedProgress - 0.05) / 0.25, 0), 1))
     }
 
-    /// The icon's artwork fades out as the screen grows out of it,
-    /// starting once the content under it is nearly solid and gone
-    /// by halfway, so the two together always cover the shape.
+    /// The icon's artwork fades out early, while the shape is
+    /// still near the icon's size: gone by a third of the way.
+    /// Closing plays the same numbers backward, so the artwork
+    /// only returns once the shape has shrunk back near the
+    /// icon and slips into it — never as a large picture
+    /// hanging mid-screen (2.0.0.43).
     private var artworkOpacity: Double {
         guard !reduceMotion else {
             return 0
         }
-        return Double(1 - min(max((progress - 0.25) / 0.25, 0), 1))
+        return Double(1 - min(max((clampedProgress - 0.10) / 0.20, 0), 1))
     }
 
     /// The icon's artwork, growing with the screen until it fades.
@@ -192,7 +220,10 @@ struct HomeZoomPresentedView: View {
                 finish()
             }
         } else {
-            withAnimation(.spring(response: 0.42, dampingFraction: 0.92), completionCriteria: .logicallyComplete) {
+            // Critically damped going back: no overshoot past the
+            // icon, so the shape settles into it instead of
+            // bouncing around it.
+            withAnimation(.spring(response: 0.42, dampingFraction: 1.0), completionCriteria: .logicallyComplete) {
                 progress = 0
                 model.presentedZoomProgress = 0
             } completion: {

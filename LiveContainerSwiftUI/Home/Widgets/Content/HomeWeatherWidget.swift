@@ -118,14 +118,18 @@ struct HomeWeatherWidget: View {
     }
 
     private func smallWeather(_ reading: HomeWeather) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
+        // Type scales with the widget's side so the stack
+        // fits the smallest screens and fills the largest.
+        let scale = max(frameSize.width / HomeWidgetDesign.referenceSide, 0.95)
+        return VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top, spacing: 0) {
                 VStack(alignment: .leading, spacing: 0) {
                     Text(verbatim: reading.placeName.isEmpty ? "—" : reading.placeName)
                         .font(.system(size: 13, weight: .semibold))
                         .lineLimit(1)
+                        .minimumScaleFactor(0.7)
                     Text(verbatim: "\(Int(reading.temperature.rounded()))°")
-                        .font(.system(size: 40, weight: .semibold, design: .rounded))
+                        .font(.system(size: 33 * scale, weight: .semibold, design: .rounded))
                         .monospacedDigit()
                         .lineLimit(1)
                         .minimumScaleFactor(0.6)
@@ -137,17 +141,46 @@ struct HomeWeatherWidget: View {
                     .symbolRenderingMode(.multicolor)
                     .padding(.top, 2)
             }
-            Spacer(minLength: 0)
+            // The next hours fill the middle the small widget
+            // used to leave empty; without them (a reading
+            // from before forecasts), today's range bar
+            // anchors the bottom instead.
+            if let hourly = reading.hourly, !hourly.isEmpty {
+                HStack(spacing: 0) {
+                    ForEach(Array(hourly.prefix(4).enumerated()), id: \.offset) { _, hour in
+                        VStack(spacing: 0) {
+                            Text(verbatim: "\(hour.hour)时")
+                                .font(.system(size: 10 * scale))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                            Image(systemName: hour.symbol)
+                                .font(.system(size: 11 * scale))
+                                .symbolRenderingMode(.multicolor)
+                            Text(verbatim: "\(Int(hour.temperature.rounded()))°")
+                                .font(.system(size: 11 * scale, weight: .semibold))
+                                .monospacedDigit()
+                                .lineLimit(1)
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                }
+                .padding(.top, 3)
+            }
+            Spacer(minLength: 2)
             Text(verbatim: reading.condition)
-                .font(.system(size: 13, weight: .medium))
+                .font(.system(size: 12.5 * scale, weight: .medium))
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
             Text("zc.widget.weather.highLow %lld %lld".localizeWithFormat(Int(reading.high.rounded()), Int(reading.low.rounded())))
-                .font(.system(size: 12))
+                .font(.system(size: 11.5 * scale))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
                 .padding(.top, 1)
+            if reading.hourly?.isEmpty ?? true {
+                rangeBar(reading)
+                    .padding(.top, 5)
+            }
         }
         .padding(HomeWidgetDesign.contentInset)
         .frame(width: frameSize.width, height: frameSize.height, alignment: .topLeading)

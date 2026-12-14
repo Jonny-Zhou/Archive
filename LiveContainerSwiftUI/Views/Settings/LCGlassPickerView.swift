@@ -105,6 +105,7 @@ struct LCGlassPickerLink<Value: Hashable>: View {
         NavigationLink {
             LCGlassPickerView(title: title, selection: $selection, options: options, footer: footer)
                 .settingsPageMargins()
+                .presentedPageBacking()
         } label: {
             LabeledContent(title, value: valueTitle ?? selectedTitle)
         }
