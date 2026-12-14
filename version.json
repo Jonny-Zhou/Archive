@@ -1,7 +1,1 @@
-{
-  "version": "3.4.4",
-  "sha256": "6e0805a692ff3095bd9dbe8dc857a018ba24f1e6f804cbaec187aaaf2ab43c25",
-  "url": "https://cdn.jsdelivr.net/gh/Jonny-Zhou/LiveContainer@lchome/LCHome.dylib",
-  "url_github": "https://raw.githubusercontent.com/Jonny-Zhou/LiveContainer/lchome/LCHome.dylib",
-  "notes": "修复胶囊长按子菜单打不开：长按识别加固、子菜单打开时不再被自动收起打断；网格子菜单对齐新版布局（2列卡片/3/4/5列）。"
-}
+{"notes":"修复未选壁纸时关闭动态效果后背景变黑：关动画时恢复 LC 原本的背景颜色。","sha256":"abc0a633e26891bf05888033dbb139e4dda9541815f7c03387c09f85896373bc","url":"https://cdn.jsdelivr.net/gh/Jonny-Zhou/LiveContainer@lchome/LCHome.dylib","url_github":"https://raw.githubusercontent.com/Jonny-Zhou/LiveContainer/lchome/LCHome.dylib","version":"3.4.5"}
