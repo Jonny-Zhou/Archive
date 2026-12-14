@@ -157,7 +157,10 @@ class LCAppModel: ObservableObject, Hashable {
     
     public var displayName: String {
         get {
-            return appInfo.displayName() ?? "?"
+            // The name the person gave the app on the Home Screen,
+            // when they gave it one, over its bundle's name.
+            return HomeAppCustomizationStore.shared.customName(for: self)
+                ?? appInfo.displayName() ?? "?"
         }
     }
     

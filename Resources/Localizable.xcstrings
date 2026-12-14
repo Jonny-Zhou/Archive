@@ -32553,6 +32553,24 @@
         }
       }
     },
+    "zc.home.addToFolder" : {
+      "comment" : "Home Screen app menu: submenu that puts the app into a folder on the Home Screen.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add to Folder"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "添加到文件夹"
+          }
+        }
+      }
+    },
     "zc.home.appSettings" : {
       "comment" : "Home Screen icon menu: opens the app's settings in zContainer.",
       "extractionState" : "manual",
@@ -32567,6 +32585,24 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "App 设置"
+          }
+        }
+      }
+    },
+    "zc.home.changeIcon" : {
+      "comment" : "Home Screen app menu: gives the app an icon of its own on the Home Screen, from a photo.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Change Icon"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更换图标"
           }
         }
       }
@@ -32621,6 +32657,42 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "容器 %lld"
+          }
+        }
+      }
+    },
+    "zc.home.cropIcon" : {
+      "comment" : "Title of the screen that crops a picked photo to an app's icon.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Crop Icon"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "裁剪图标"
+          }
+        }
+      }
+    },
+    "zc.home.cropIconHint" : {
+      "comment" : "Hint under the crop square: how to move and zoom the photo being cropped to an app's icon.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pinch to zoom, drag to adjust"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "双指缩放，拖动调整位置"
           }
         }
       }
@@ -32805,6 +32877,24 @@
         }
       }
     },
+    "zc.home.newFolder" : {
+      "comment" : "Home Screen app menu, Add to Folder submenu: makes a new folder holding the app; also the title of the question asking the folder's name.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "New Folder"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新建文件夹"
+          }
+        }
+      }
+    },
     "zc.home.openInSplitScreen" : {
       "comment" : "Home Screen app menu on iPhone: opens the app in the top half of a split screen, with the bottom half then offering the apps to open beside it.",
       "extractionState" : "manual",
@@ -32855,6 +32945,42 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "文件夹大小"
+          }
+        }
+      }
+    },
+    "zc.home.removeFromFolder" : {
+      "comment" : "Home Screen app menu, Add to Folder submenu: takes the app out of its folder onto the Home Screen.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remove from Folder"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移出文件夹"
+          }
+        }
+      }
+    },
+    "zc.home.renameApp" : {
+      "comment" : "Home Screen app menu: gives the app a name of its own on the Home Screen; also the title of the question asking the name.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rename"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "修改名称"
           }
         }
       }
@@ -33233,6 +33359,60 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "第 %1$lld 页，共 %2$lld 页"
+          }
+        }
+      }
+    },
+    "zc.home.resetNameAndIcon" : {
+      "comment" : "Home Screen app menu: takes away the name and icon the person gave the app, so it shows its bundle's again.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restore Default Name and Icon"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "恢复默认名称和图标"
+          }
+        }
+      }
+    },
+    "zc.home.runSingleTask" : {
+      "comment" : "Home Screen app menu: launches the app the classic way, zContainer turning into it, whatever its multitasking setting says.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Launch Single-Task"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "单任务启动"
+          }
+        }
+      }
+    },
+    "zc.home.runSmallWindow" : {
+      "comment" : "Home Screen app menu: launches the app in a small multitasking window, whatever its multitasking and window-size settings say.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Launch in Small Window"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "小窗口启动"
           }
         }
       }

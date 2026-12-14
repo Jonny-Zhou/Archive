@@ -44,7 +44,7 @@ extension HomeScreenModel {
     /// the app and comes back to it. The iPad dock's recent apps note it
     /// once the zoom covers them, as iPadOS's change behind the app, or once
     /// it has opened without the zoom, with JIT or in a window.
-    func launch(_ app: LCAppModel, from item: HomeItem? = nil, startingAt startFrame: CGRect? = nil) {
+    func launch(_ app: LCAppModel, from item: HomeItem? = nil, startingAt startFrame: CGRect? = nil, multitask: Bool? = nil) {
         let zoomItem = item ?? .app(app.homeKey ?? "")
         let frame = startFrame ?? item.flatMap(iconFrame(of:)) ?? centeredIconFrame()
         let returnPage = page ?? 0
@@ -55,7 +55,7 @@ extension HomeScreenModel {
             HomeLayoutStorage.saveReturnPage(returnPage)
         }
         Task {
-            let didOpen = await coordinator.open(app) {
+            let didOpen = await coordinator.open(app, multitask: multitask) {
                 HomeLayoutStorage.saveReturnPage(returnPage)
                 await self.playLaunchZoom(HomeLaunchZoom(item: zoomItem, app: app, iconFrame: frame))
                 if let opened {
@@ -255,6 +255,86 @@ extension HomeScreenModel {
                 noteOpened(.app(key))
             }
         }
+    }
+
+    /// Launches an app the classic way, as Launch Single-Task in its
+    /// long-press menu does: zContainer turns into it, whatever its
+    /// multitasking setting says, zooming out of its icon as a tap
+    /// does. An app that can only run with multitasking already
+    /// running is asked about first, as a tap asks.
+    func openSingleTask(_ app: LCAppModel) {
+        if isSearching {
+            closeSearch()
+        }
+        launch(app, from: app.homeKey.map(HomeItem.app), multitask: false)
+    }
+
+    /// Launches an app in a small multitasking window, as Launch in
+    /// Small Window in its long-press menu does, whatever its
+    /// multitasking and window-size settings say. The small size is
+    /// asked for the next window only, through the one-shot override
+    /// the window reads as it is made; one left behind by a launch
+    /// that only brought a running window forward expires there.
+    func openInSmallWindow(_ app: LCAppModel) {
+        UserDefaults.standard.set(false, forKey: "LCNextLaunchMaximizedOverride")
+        UserDefaults.standard.set(Date().timeIntervalSinceReferenceDate, forKey: "LCNextLaunchMaximizedOverrideStamp")
+        Task {
+            if await coordinator.open(app, multitask: true), let key = app.homeKey {
+                noteOpened(.app(key))
+            }
+        }
+    }
+
+    /// Opens the app's data folder in Files, as Open Data Folder in
+    /// its long-press menu does: the selected container's folder,
+    /// through the shareddocuments scheme Files answers.
+    func openDataFolder(_ app: LCAppModel) {
+        guard let folderName = app.uiSelectedContainer?.folderName,
+              let url = URL(string: "shareddocuments://\(LCPath.dataPath.path)/\(folderName)") else {
+            return
+        }
+        UIApplication.shared.open(url)
+    }
+
+    /// Asks for the app's new name, as Rename in its long-press menu
+    /// does, once the menu has closed, so the question can open over
+    /// the Home Screen. The field starts with the name it shows now.
+    func renameAppFromMenu(_ app: LCAppModel) {
+        Task { [weak self] in
+            try? await Task.sleep(for: HomeDesign.menuCloseDuration)
+            guard let self else {
+                return
+            }
+            renameAppText = app.displayName
+            renamingApp = app
+        }
+    }
+
+    /// Gives the app being renamed the name typed for it. An empty
+    /// name takes its custom name away, so it goes by its bundle's
+    /// name again.
+    func confirmRenameApp() {
+        guard let app = renamingApp else {
+            return
+        }
+        renamingApp = nil
+        HomeAppCustomizationStore.shared.setName(renameAppText, for: app)
+    }
+
+    /// Opens the photo picker to change the app's icon, as Change
+    /// Icon in its long-press menu does, once the menu has closed,
+    /// so the picker opens over the Home Screen.
+    func changeIconFromMenu(_ app: LCAppModel) {
+        Task { [weak self] in
+            try? await Task.sleep(for: HomeDesign.menuCloseDuration)
+            self?.iconChangeApp = app
+        }
+    }
+
+    /// Takes away the name and icon the person gave the app, as
+    /// Restore Default Name and Icon in its long-press menu does.
+    func resetAppCustomization(_ app: LCAppModel) {
+        HomeAppCustomizationStore.shared.reset(for: app)
     }
 
     /// Makes a new container for an app and opens the app in it. A locked app

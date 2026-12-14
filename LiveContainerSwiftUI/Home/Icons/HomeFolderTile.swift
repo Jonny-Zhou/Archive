@@ -9,9 +9,11 @@ import SwiftUI
 /// takes, holding its icons in a grid of its own inside the glass. The
 /// icons are sized by the tile's columns alone — a 4×4's icons are a
 /// 4×2's size, never shrunk to squeeze more rows in — and rows read
-/// from the top, the air around them even, whatever space is left
-/// staying at the bottom. Icons past the slots gather in the last
-/// slot as a two-by-two grid of small icons, as a folder of one
+/// from the top, the air around them even. A 4×4's rows spread to
+/// fill its height, so no dead space is left at its bottom; the
+/// smaller tiles keep the proportions they have. Icons past the
+/// slots gather in the last slot as a two-by-two grid of small
+/// icons, as a folder of one
 /// place shows its first icons. The tile only draws; its cell puts
 /// the buttons over it.
 struct HomeFolderTile: View {
@@ -39,7 +41,7 @@ struct HomeFolderTile: View {
             if let overflowCenter = layout.overflowCenter {
                 overflowGrid(items: Array(allItems.dropFirst(items.count).prefix(4)), side: layout.side)
                     .position(overflowCenter)
-                    .transition(.scale(scale: 0.4).combined(with: .opacity))
+                    .transition(.scale(scale: 0.45).combined(with: .opacity))
             }
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
@@ -54,8 +56,10 @@ struct HomeFolderTile: View {
     /// same icons rearranging and gathering into the grid, never
     /// two sets of icons overlapping mid-change.
     private static func iconTransition(center: CGPoint, anchor: CGPoint) -> AnyTransition {
+        // It shrinks to the overflow grid's small-icon size, so it
+        // lands in the grid at the size it shows there.
         let flight = AnyTransition.offset(x: anchor.x - center.x, y: anchor.y - center.y)
-            .combined(with: .scale(scale: 0.35))
+            .combined(with: .scale(scale: 0.45))
             .combined(with: .opacity)
         return .asymmetric(insertion: flight, removal: flight)
     }
@@ -76,12 +80,12 @@ struct HomeFolderTile: View {
 
     /// Where the `index`-th icon of an overflow grid sits in its
     /// slot of `side`: two by two, reading from the top left, the
-    /// small icons sized as a folder of one place sizes its own —
-    /// the grid takes about two thirds of the slot, centered.
+    /// small icons sized so the grid fills the slot as a normal
+    /// icon does, centered, with a hair of air around it.
     static func overflowPlacement(index: Int, side: CGFloat)
         -> (offset: CGSize, mini: CGFloat) {
-        let mini = side * 0.30
-        let gap = side * 0.07
+        let mini = side * 0.45
+        let gap = side * 0.06
         let step = (mini + gap) / 2
         let column = index % 2
         let row = index / 2
@@ -100,9 +104,13 @@ struct HomeFolderTile: View {
     /// rows. Rows are the block's own, as many as fit at that size;
     /// they read from the top, the vertical air matching the
     /// horizontal where the tile allows and giving up a little
-    /// where it doesn't, leftover space staying at the bottom.
-    /// When the folder holds more icons than slots, the last slot
-    /// is left for their grid and its center comes back apart.
+    /// where it doesn't. A 4×4 instead divides its height evenly
+    /// between its rows, so the air above the first row, between
+    /// the rows and below the last is the same and the tile is
+    /// filled top to bottom; the smaller tiles are laid out as
+    /// they always were. When the folder holds more icons than
+    /// slots, the last slot is left for their grid and its center
+    /// comes back apart.
     static func iconLayout(tileSize: CGSize, span: (columns: Int, rows: Int), count: Int, metrics: HomeMetrics)
         -> (side: CGFloat, centers: [CGPoint], overflowCenter: CGPoint?, lastSlotCenter: CGPoint) {
         let columns = max(span.columns, 1)
@@ -112,7 +120,8 @@ struct HomeFolderTile: View {
         let minMarginY = side * 0.08
         let rowsFit = max(1, min(rows, Int((tileSize.height - minMarginY) / (side + minMarginY))))
         let slots = columns * rowsFit
-        let marginY = min(marginX, (tileSize.height - side * CGFloat(rowsFit)) / CGFloat(rowsFit + 1))
+        let evenMarginY = (tileSize.height - side * CGFloat(rowsFit)) / CGFloat(rowsFit + 1)
+        let marginY = columns == 4 && rows == 4 ? evenMarginY : min(marginX, evenMarginY)
         func center(ofSlot slot: Int) -> CGPoint {
             CGPoint(
                 x: marginX + side / 2 + CGFloat(slot % columns) * (side + marginX),

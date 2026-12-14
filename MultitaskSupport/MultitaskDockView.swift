@@ -42,7 +42,8 @@ class AppInfoProvider {
             guard let appDirs = try? FileManager.default.contentsOfDirectory(atPath: appsPath) else { continue }
             
             for appDir in appDirs where appDir.hasSuffix(".app") {
-                if let appInfo = LCAppInfo(bundlePath: "\(appsPath)/\(appDir)"), appInfo.displayName() == appName {
+                if let appInfo = LCAppInfo(bundlePath: "\(appsPath)/\(appDir)"),
+                   appInfo.displayName() == appName || HomeAppCustomizationStore.shared.customName(for: appInfo) == appName {
                     cacheQueue.async(flags: .barrier) { self.infoCacheByName[appName] = appInfo }
                     return appInfo
                 }
@@ -61,7 +62,10 @@ class AppInfoProvider {
         }
         
         for appModel in allApps {
-            if appModel.appInfo.displayName() == appName {
+            // By the name the Home Screen shows, which is the
+            // person's own when they renamed the app, or its
+            // bundle's.
+            if appModel.displayName == appName || appModel.appInfo.displayName() == appName {
                 return appModel.appInfo
             }
         }
@@ -918,7 +922,10 @@ class AppInfoProvider {
             return
         }
         
-        let appName = appInfo?.displayName() ?? "Unknown App"
+        // The name the Home Screen shows: the person's own when
+        // they renamed the app, else its bundle's.
+        let appName = appInfo.flatMap { HomeAppCustomizationStore.shared.customName(for: $0) }
+            ?? appInfo?.displayName() ?? "Unknown App"
         let appModel = DockAppModel(appName: appName, appUUID: appUUID, appInfo: appInfo, view: view)
         lastUsedAt[appUUID] = Date().timeIntervalSince1970
         
@@ -1672,6 +1679,11 @@ struct AppIconView: View {
 
     private func showIcon(of appInfo: LCAppInfo) {
         let isDark = darkModeIcon
+        if let icon = HomeAppCustomizationStore.shared.customIcon(for: appInfo) {
+            appIcon = icon
+            isLoading = false
+            return
+        }
         if let icon = appInfo.cachedHomeScreenIconIsDarkIcon(isDark) {
             appIcon = icon
             isLoading = false

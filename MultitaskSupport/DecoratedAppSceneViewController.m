@@ -517,8 +517,22 @@ static NSNotificationName const LCWindowTouchedNotification = @"LCWindowTouchedN
     _scaleRatio = 1.0;
     [self listenForAppTouches];
     // A window fills the screen when the setting says so, and floats
-    // otherwise, on iPhone as on iPad.
-    _isMaximized = [NSUserDefaults.lcUserDefaults boolForKey:@"LCLaunchMultitaskMaximized"];
+    // otherwise, on iPhone as on iPad. A one-shot override from a
+    // "launch in a small window" menu action wins over the setting
+    // and is consumed here; it carries a timestamp and expires after
+    // 30 seconds, so one left behind by a launch that only brought a
+    // running window forward doesn't leak into a later launch.
+    NSNumber *maximizedOverride = [NSUserDefaults.lcUserDefaults objectForKey:@"LCNextLaunchMaximizedOverride"];
+    NSTimeInterval overrideAge = NSDate.timeIntervalSinceReferenceDate - [NSUserDefaults.lcUserDefaults doubleForKey:@"LCNextLaunchMaximizedOverrideStamp"];
+    if (maximizedOverride != nil && overrideAge < 30) {
+        _isMaximized = maximizedOverride.boolValue;
+    } else {
+        _isMaximized = [NSUserDefaults.lcUserDefaults boolForKey:@"LCLaunchMultitaskMaximized"];
+    }
+    if (maximizedOverride != nil) {
+        [NSUserDefaults.lcUserDefaults removeObjectForKey:@"LCNextLaunchMaximizedOverride"];
+        [NSUserDefaults.lcUserDefaults removeObjectForKey:@"LCNextLaunchMaximizedOverrideStamp"];
+    }
     _appSceneVC = [[AppSceneViewController alloc] initWithBundleId:bundleId dataUUID:dataUUID delegate:self];
     self.title = windowName;
     [self setupDecoratedView];

@@ -126,26 +126,3 @@ enum HomeWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
     }
 }
 
-extension HomeWidget {
-    /// The widgets iOS 26.5's Home Screen starts with on its first page, in
-    /// order: on iPhone, Maps and a stack of Calendar, News and Photos, both
-    /// small; on iPad, as SpringBoard lays them out, a large stack of News,
-    /// Maps and Photos and a large Reminders, then a medium Calendar beside
-    /// a large one, and a medium Maps under the medium Calendar.
-    static var firstPageDefaults: [HomeWidget] {
-        if SharedModel.isPhone {
-            [
-                HomeWidget(size: .small, kinds: [.maps]),
-                HomeWidget(size: .small, kinds: [.calendar, .news, .photos]),
-            ]
-        } else {
-            [
-                HomeWidget(size: .large, kinds: [.news, .maps, .photos]),
-                HomeWidget(size: .large, kinds: [.reminders]),
-                HomeWidget(size: .medium, kinds: [.calendar]),
-                HomeWidget(size: .large, kinds: [.calendar]),
-                HomeWidget(size: .medium, kinds: [.maps]),
-            ]
-        }
-    }
-}

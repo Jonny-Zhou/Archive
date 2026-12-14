@@ -109,6 +109,131 @@ extension HomeScreenModel {
         displayedLayout.folders[id]?.size ?? .oneByOne
     }
 
+    /// The folders in the order their icons stand on the Home Screen:
+    /// the dock's first, then each page's, for an app's Add to Folder
+    /// menu to offer.
+    var foldersInHomeScreenOrder: [(id: String, folder: HomeFolder)] {
+        var seen = Set<String>()
+        var ordered: [(id: String, folder: HomeFolder)] = []
+        func add(_ item: HomeItem) {
+            guard case .folder(let id) = item, seen.insert(id).inserted,
+                  let folder = layout.folders[id] else {
+                return
+            }
+            ordered.append((id, folder))
+        }
+        layout.dock.forEach(add)
+        layout.pages.forEach { $0.forEach(add) }
+        return ordered
+    }
+
+    /// The folder an app is in, by its id, or nil when it stands on
+    /// a page or in the dock.
+    func folderID(containing app: LCAppModel) -> String? {
+        guard let key = app.homeKey,
+              case .folder(let id, _)? = layout.slot(of: .app(key)) else {
+            return nil
+        }
+        return id
+    }
+
+    /// Puts an app into a folder, at its end, as Add to Folder in
+    /// its long-press menu does. The folder it leaves, when it was
+    /// in one, goes away if the app was its last.
+    func moveApp(_ app: LCAppModel, toFolder id: String) {
+        guard let key = app.homeKey, layout.folders[id] != nil,
+              folderID(containing: app) != id else {
+            return
+        }
+        let item = HomeItem.app(key)
+        var updated = layout.moving(item, to: .folder(id, index: layout.folders[id]?.items.count ?? 0))
+        updated.removeEmptyFolders()
+        updated.removeEmptyPages()
+        applyFolderMove(updated)
+    }
+
+    /// Takes an app out of its folder onto the first free place, as
+    /// Remove from Folder in its long-press menu does.
+    func removeAppFromFolder(_ app: LCAppModel) {
+        guard let key = app.homeKey, folderID(containing: app) != nil else {
+            return
+        }
+        var updated = layout
+        updated.remove(.app(key))
+        updated.append(.app(key))
+        updated.removeEmptyFolders()
+        updated.removeEmptyPages()
+        applyFolderMove(updated)
+    }
+
+    /// Asks for a new folder's name, as New Folder in an app's Add
+    /// to Folder menu does, once the menu has closed, so the
+    /// question can open over the Home Screen.
+    func createFolderFromMenu(for app: LCAppModel) {
+        Task { [weak self] in
+            try? await Task.sleep(for: HomeDesign.menuCloseDuration)
+            guard let self else {
+                return
+            }
+            newFolderName = ""
+            newFolderApp = app
+        }
+    }
+
+    /// Makes the folder asked for, holding the app it was asked
+    /// from, where the app stands now; an app in a folder leaves it
+    /// for the new one, which takes the first free place. A name
+    /// left empty gives the folder the default name, as iOS does.
+    func confirmCreateFolder() {
+        guard let app = newFolderApp, let key = app.homeKey else {
+            return
+        }
+        newFolderApp = nil
+        let item = HomeItem.app(key)
+        let name = newFolderName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let id = UUID().uuidString
+        var updated = layout
+        updated.materializeCells()
+        let cell = updated.cells[item.id]
+        let slot = updated.slot(of: item)
+        updated.remove(item)
+        updated.folders[id] = HomeFolder(name: name.isEmpty ? HomeFolder.defaultName : name, items: [item])
+        switch slot {
+        case .dock(let index)?:
+            updated.insert(.folder(id), at: .dock(index))
+        case .page(let page, _)?:
+            if let cell {
+                updated.insert(.folder(id), at: .pageCell(page, column: cell.column, row: cell.row))
+            } else {
+                updated.append(.folder(id))
+            }
+        case .folder?, .pageCell?, nil:
+            updated.append(.folder(id))
+        }
+        updated.removeEmptyFolders()
+        updated.removeEmptyPages()
+        applyFolderMove(updated)
+    }
+
+    /// Lays the Home Screen out after an app moved into, out of or
+    /// with a folder from its menu, and saves it. A folder open
+    /// over the Home Screen that went away closes with it; one
+    /// that lost its last page shows the page now last.
+    private func applyFolderMove(_ updated: HomeLayout) {
+        withAnimation(HomeDesign.reflow) {
+            layout = updated
+        }
+        HomeLayoutStorage.save(updated)
+        if let openFolderID, updated.folders[openFolderID] == nil {
+            self.openFolderID = nil
+            isFolderShown = false
+            isFolderSettled = false
+        } else if let openFolderID, let folder = updated.folders[openFolderID],
+                  let folderPage, folderPage >= folder.pageCount {
+            self.folderPage = folder.pageCount - 1
+        }
+    }
+
     /// Where the open folder's panel and icons go on this screen.
     var folderMetrics: HomeFolderMetrics? {
         metrics.map(HomeFolderMetrics.init)

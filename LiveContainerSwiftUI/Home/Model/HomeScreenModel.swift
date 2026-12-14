@@ -159,6 +159,19 @@ final class HomeScreenModel {
     /// An app asked to go on the iPhone's own Home Screen from its long-press
     /// menu, for AppShortcutPresenter to put there.
     var shortcutRequest: AppShortcutRequest?
+    /// The app whose name is being changed from its long-press menu,
+    /// while the question shows.
+    var renamingApp: LCAppModel?
+    /// The name being typed for that app.
+    var renameAppText = ""
+    /// The app whose icon is being changed from its long-press menu,
+    /// while the photo picker shows.
+    var iconChangeApp: LCAppModel?
+    /// The app a new folder is being made for from its long-press
+    /// menu, while the question shows.
+    var newFolderApp: LCAppModel?
+    /// The new folder's name, as typed.
+    var newFolderName = ""
 
     /// The app zooming open from its icon, just before zContainer turns into it.
     var launchZoom: HomeLaunchZoom?

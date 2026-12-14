@@ -7,8 +7,9 @@ import SwiftUI
 
 /// What opens over the Home Screen: Settings and an app's settings, the
 /// question before an app is deleted, the install link question, Files, the
-/// photo picker for a wallpaper, and Add to Home Screen's sheet, from an
-/// app's long-press menu.
+/// photo picker for a wallpaper, and, from an app's long-press menu, Add
+/// to Home Screen's sheet, the rename and new-folder questions, and the
+/// photo picker for its icon.
 /// The Home Screen view applies it once, through `homePresentations(zoomNamespace:)`.
 struct HomePresentations: ViewModifier {
     /// The namespace Settings and app settings zoom out of icons in.
@@ -59,6 +60,29 @@ struct HomePresentations: ViewModifier {
                 Button("lc.common.install".loc, action: model.installFromEnteredURL)
                 Button("lc.common.cancel".loc, role: .cancel) { }
             }
+            .alert(
+                "zc.home.renameApp".loc,
+                isPresented: Binding<Bool>.isPresented(for: $model.renamingApp),
+                presenting: model.renamingApp
+            ) { app in
+                TextField(text: $model.renameAppText, prompt: Text(verbatim: app.appInfo.displayName() ?? "")) {
+                    Text("zc.home.renameApp".loc)
+                }
+                Button("lc.common.ok".loc, action: model.confirmRenameApp)
+                Button("lc.common.cancel".loc, role: .cancel) { }
+            }
+            .alert(
+                "zc.home.newFolder".loc,
+                isPresented: Binding<Bool>.isPresented(for: $model.newFolderApp),
+                presenting: model.newFolderApp
+            ) { _ in
+                TextField(text: $model.newFolderName, prompt: Text("zc.home.folderNameField".loc)) {
+                    Text("zc.home.newFolder".loc)
+                }
+                Button("lc.common.ok".loc, action: model.confirmCreateFolder)
+                Button("lc.common.cancel".loc, role: .cancel) { }
+            }
+            .homeAppIconPicker(app: $model.iconChangeApp)
             .wallpaperPicker(isPresented: $model.isPickingWallpaper)
             .betterFileImporter(
                 isPresented: $model.isChoosingIPA,

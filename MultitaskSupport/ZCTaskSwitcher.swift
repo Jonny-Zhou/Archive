@@ -614,6 +614,10 @@ final class ZCTaskSwitcherController: NSObject {
     private func loadIcon(for placement: ZCSwitcherPlacement) {
         let dark = LCUtils.appGroupUserDefault.bool(forKey: "darkModeIcon")
         if let appInfo = placement.appInfo {
+            if let icon = HomeAppCustomizationStore.shared.customIcon(for: appInfo) {
+                placement.titleIconView?.image = icon
+                return
+            }
             if let icon = appInfo.cachedHomeScreenIconIsDarkIcon(dark) {
                 placement.titleIconView?.image = icon
                 return
@@ -629,7 +633,9 @@ final class ZCTaskSwitcherController: NSObject {
             let found = AppInfoProvider.shared.findAppInfo(appName: name, dataUUID: uuid)
             DispatchQueue.main.async {
                 guard let placement, let found else { return }
-                if let icon = found.cachedHomeScreenIconIsDarkIcon(dark) {
+                if let icon = HomeAppCustomizationStore.shared.customIcon(for: found) {
+                    placement.titleIconView?.image = icon
+                } else if let icon = found.cachedHomeScreenIconIsDarkIcon(dark) {
                     placement.titleIconView?.image = icon
                 } else {
                     found.drawHomeScreenIconIsDarkIcon(dark) { [weak placement] in
