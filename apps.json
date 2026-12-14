@@ -17,12 +17,21 @@
       "tintColor": "#CE55A2",
       "screenshotURLs": [],
       "category": "utilities",
-      "version": "2.0.6.20",
-      "versionDate": "2026-12-14T07:08:57Z",
-      "versionDescription": "新增桌面粒子动画（8 种效果），长按菜单调窄并调整顺序",
+      "version": "2.0.6.22",
+      "versionDate": "2026-12-14T07:22:55Z",
+      "versionDescription": "长按菜单原生样式，编辑壁纸直达选图，动画管理子菜单，添加 App 二级菜单，版本号去括号",
       "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
-      "size": 11280677,
+      "size": 11287123,
       "versions": [
+        {
+          "version": "2.0.6.22",
+          "buildVersion": "2.0.6.22",
+          "date": "2026-12-14T07:22:55Z",
+          "localizedDescription": "长按菜单原生样式，编辑壁纸直达选图，动画管理子菜单，添加 App 二级菜单，版本号去括号",
+          "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
+          "size": 11287123,
+          "minOSVersion": "17.0"
+        },
         {
           "version": "2.0.6.20",
           "buildVersion": "20",
