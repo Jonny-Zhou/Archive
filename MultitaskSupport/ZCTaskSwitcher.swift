@@ -66,8 +66,16 @@ private final class ZCSwitcherPlacement {
     /// the card while its scene reconnects on the way back, so the
     /// card never shows black.
     var snapshotView: UIView?
-    /// The card's title in the overlay: its app's icon and name.
+    /// How many remote-scene layers the card's window held at the
+    /// last count: a rise on the way back from the background means
+    /// the scene reconnected, and its new layers need silencing.
+    var lastRemoteLayerCount = 0
+    /// The card's title in the overlay: its app's icon and name. The
+    /// name sits in a clipping view at its full width, so the scroll
+    /// only moves the clip and never makes the label lay its text out
+    /// again.
     var titleIconView: UIImageView?
+    var titleClipView: UIView?
     var titleLabel: UILabel?
     /// The name's width at the title's font, measured once.
     var titleNameWidth: CGFloat = 0
@@ -131,9 +139,21 @@ final class ZCTaskSwitcherController: NSObject {
     /// page it was on, so the deck comes back as it was left.
     private var backgroundedWhileOpen = false
     private var savedPageFloat: CGFloat = 0
-    /// Until when the watchdog holds off tearing the deck down after a
-    /// return to the foreground, while scenes reconnect.
-    private var foregroundGraceUntil: Date?
+    /// The foreground recovery after a return from the background:
+    /// scenes reconnect their remote layers over some moments, and
+    /// until they have — or the recovery's cap passes — the deck
+    /// waits under its stills and nothing is torn down or restored.
+    /// A scene whose layers are still missing is reconnecting, not
+    /// gone: treating it as gone restored the front window full
+    /// screen over a black flash.
+    private var foregroundRecoveryUntil: Date?
+    private var recoveryTimer: Timer?
+    private var recoveryStartedAt: Date?
+    /// When each card first looked gone, so a card is restored only
+    /// when it still looks gone at a second check well after the
+    /// first: a window flickering out of the dock's list while its
+    /// scene reconnects is not a window that left.
+    private var goneFirstSeen: [ObjectIdentifier: Date] = [:]
     private var draggedPlacement: ZCSwitcherPlacement?
     private var panStartPoint = CGPoint.zero
 
@@ -389,7 +409,92 @@ final class ZCTaskSwitcherController: NSObject {
             }
         }
         walk(placement.view.layer)
+        placement.lastRemoteLayerCount = remote
         ZCSwitcherLog.write("suppress \(placement.appName): layers=\(silenced) remote=\(remote)")
+    }
+
+    /// How many remote-scene layers a card's window holds now: the
+    /// layers its scene renders through, which disconnect in the
+    /// background and reconnect, as new layers, on the way back.
+    private func remoteLayerCount(of placement: ZCSwitcherPlacement) -> Int {
+        guard let hostClass: AnyClass = NSClassFromString("CALayerHost") else { return 0 }
+        var count = 0
+        func walk(_ layer: CALayer) {
+            for child in layer.sublayers ?? [] {
+                if child.isKind(of: hostClass) {
+                    count += 1
+                }
+                walk(child)
+            }
+        }
+        walk(placement.view.layer)
+        return count
+    }
+
+    /// Whether the deck is waiting for its scenes to reconnect after
+    /// a return to the foreground.
+    private var isRecoveringFromBackground: Bool {
+        foregroundRecoveryUntil != nil
+    }
+
+    /// Starts the foreground recovery: poll the cards' remote layers
+    /// until every scene is back, silencing each scene's new layers
+    /// as they appear, and only then let the stills go. The cap keeps
+    /// a scene that never reconnects from holding the deck forever;
+    /// what happens then is logged, and the ordinary watch takes
+    /// over with its gone checks confirmed twice before any restore.
+    private func beginForegroundRecovery() {
+        recoveryTimer?.invalidate()
+        recoveryStartedAt = Date()
+        foregroundRecoveryUntil = Date().addingTimeInterval(6)
+        ZCSwitcherLog.write("foreground recovery: waiting for scenes to reconnect")
+        recoveryTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+            self?.recoveryTick()
+        }
+    }
+
+    private func recoveryTick() {
+        guard isOpen, let until = foregroundRecoveryUntil else {
+            endForegroundRecovery(reason: "deck closed")
+            return
+        }
+        var waiting: [String] = []
+        for placement in placements {
+            let count = remoteLayerCount(of: placement)
+            if count > placement.lastRemoteLayerCount {
+                // The scene reconnected: its new layers take touches
+                // until they are silenced like the old ones.
+                suppressLayerInput(placement)
+                ZCSwitcherLog.write("foreground recovery: \(placement.appName) reconnected remote=\(count)")
+            } else {
+                placement.lastRemoteLayerCount = count
+            }
+            if count == 0 {
+                waiting.append(placement.appName)
+            }
+        }
+        if waiting.isEmpty {
+            endForegroundRecovery(reason: "all scenes reconnected")
+        } else if Date() >= until {
+            endForegroundRecovery(reason: "cap reached, still waiting: \(waiting.joined(separator: ", "))")
+        }
+    }
+
+    private func endForegroundRecovery(reason: String) {
+        guard foregroundRecoveryUntil != nil else { return }
+        foregroundRecoveryUntil = nil
+        recoveryTimer?.invalidate()
+        recoveryTimer = nil
+        let elapsed = recoveryStartedAt.map { Date().timeIntervalSince($0) } ?? 0
+        recoveryStartedAt = nil
+        ZCSwitcherLog.write("foreground recovery done (\(reason)) after \(String(format: "%.2f", elapsed))s")
+        guard isOpen else { return }
+        layoutDeck(pageFloat: currentPageFloat, animated: false)
+        removeSnapshots(animated: true)
+        // Anything that looked gone while the scenes were away is
+        // judged afresh from here.
+        goneFirstSeen = [:]
+        validate()
     }
 
     /// Gives the borrowed window's layers their hit-testing back.
@@ -474,10 +579,18 @@ final class ZCTaskSwitcherController: NSObject {
             label.textColor = .white
             label.lineBreakMode = .byTruncatingTail
             label.numberOfLines = 1
-            titles.addSubview(label)
-            placement.titleLabel = label
             placement.titleNameWidth = (placement.appName as NSString)
                 .size(withAttributes: [.font: label.font as Any]).width
+            // The label keeps its full width inside a clipping view:
+            // the scroll moves the clip, and the text is laid out once.
+            label.frame = CGRect(x: 0, y: 0, width: placement.titleNameWidth, height: 24)
+            let clip = UIView()
+            clip.clipsToBounds = true
+            clip.isUserInteractionEnabled = false
+            clip.addSubview(label)
+            titles.addSubview(clip)
+            placement.titleClipView = clip
+            placement.titleLabel = label
         }
 
         let cardPan = UIPanGestureRecognizer(target: self, action: #selector(cardPanned(_:)))
@@ -541,6 +654,21 @@ final class ZCTaskSwitcherController: NSObject {
         CATransaction.setDisableActions(!animated)
         for (placement, frame) in zip(placements, frames) {
             placement.previewRect = frame.rect
+            // A card wholly off the screen's right edge is not placed
+            // while the deck scrolls: its window, shadow and title keep
+            // their last state, hidden, until it scrolls back in. An
+            // asserting pass places every card regardless.
+            let visualMinX = frame.rect.midX - frame.rect.width * frame.scale / 2
+            if !asserting, visualMinX > layout.screenSize.width + 8,
+               !placement.isClosing, placement.reboundAnimator == nil {
+                if placement.titleClipView?.alpha != 0 {
+                    placement.titleClipView?.alpha = 0
+                }
+                if placement.titleIconView?.alpha != 0 {
+                    placement.titleIconView?.alpha = 0
+                }
+                continue
+            }
             // A card on its way out, or springing back from a drag, is
             // placed by its own animation until it settles.
             if !placement.isClosing && placement.reboundAnimator == nil {
@@ -549,10 +677,30 @@ final class ZCTaskSwitcherController: NSObject {
             let nextLeft = placement.index + 1 < frames.count ? frames[placement.index + 1].rect.minX : nil
             let title = layout.titleFrame(cardRect: frame.rect, scale: frame.scale,
                                           nextCardLeft: nextLeft, nameWidth: placement.titleNameWidth)
-            placement.titleIconView?.frame = title.iconFrame
-            placement.titleIconView?.alpha = title.iconAlpha
-            placement.titleLabel?.frame = title.nameFrame
-            placement.titleLabel?.alpha = title.nameAlpha
+            // Title writes are guarded by a visible difference: writing
+            // a frame or an alpha that barely moved still costs the
+            // render server a commit on every scroll frame.
+            if let icon = placement.titleIconView {
+                if abs(icon.frame.minX - title.iconFrame.minX) > 0.5
+                    || abs(icon.frame.minY - title.iconFrame.minY) > 0.5
+                    || icon.frame.size != title.iconFrame.size {
+                    icon.frame = title.iconFrame
+                }
+                if abs(icon.alpha - title.iconAlpha) > 0.01 {
+                    icon.alpha = title.iconAlpha
+                }
+            }
+            if let clip = placement.titleClipView {
+                if abs(clip.frame.minX - title.nameFrame.minX) > 0.5
+                    || abs(clip.frame.minY - title.nameFrame.minY) > 0.5
+                    || abs(clip.frame.width - title.nameFrame.width) > 0.5
+                    || clip.frame.height != title.nameFrame.height {
+                    clip.frame = title.nameFrame
+                }
+                if abs(clip.alpha - title.nameAlpha) > 0.01 {
+                    clip.alpha = title.nameAlpha
+                }
+            }
         }
         if asserting {
             assertStackOrder()
@@ -623,20 +771,23 @@ final class ZCTaskSwitcherController: NSObject {
             sceneLayer.cornerRadius = radius
         }
         if let shadow = placement.shadowView {
-            let scaled = frame.rect.insetBy(dx: -frame.rect.width * (frame.scale - 1) / 2,
-                                            dy: -frame.rect.height * (frame.scale - 1) / 2)
-            shadow.frame = scaled.offsetBy(dx: 0, dy: placement.dragOffsetY)
-            if shadow.alpha != 1 {
-                shadow.alpha = 1
-            }
-            // The path is rebuilt only when the card's size has moved
-            // enough to see: mid-scroll it changes by fractions of a
-            // point a frame, and a shadow's blur hides that.
-            if abs(scaled.width - placement.shadowPathWidth) > 2 {
-                placement.shadowPathWidth = scaled.width
+            // The shadow keeps the card's scale-1 size and follows by
+            // center and transform alone: resizing its frame every
+            // scroll frame made the render server redraw its blur
+            // every frame. Its bounds and path are rebuilt only when
+            // the card's own size really changes.
+            if abs(frame.rect.width - placement.shadowPathWidth) > 2 || shadow.bounds.isEmpty {
+                placement.shadowPathWidth = frame.rect.width
+                shadow.transform = .identity
+                shadow.bounds = CGRect(origin: .zero, size: frame.rect.size)
                 shadow.layer.shadowPath = UIBezierPath(
                     roundedRect: shadow.bounds,
-                    cornerRadius: ZCSwitcherMetrics.previewCornerShare * scaled.width).cgPath
+                    cornerRadius: ZCSwitcherMetrics.previewCornerShare * frame.rect.width).cgPath
+            }
+            shadow.center = CGPoint(x: frame.rect.midX, y: frame.rect.midY + placement.dragOffsetY)
+            shadow.transform = CGAffineTransform(scaleX: frame.scale, y: frame.scale)
+            if shadow.alpha != 1 {
+                shadow.alpha = 1
             }
         }
     }
@@ -856,7 +1007,7 @@ final class ZCTaskSwitcherController: NSObject {
             guard let self else { return }
             let valid = placement.isStillValid
                 && dockManager?.apps.contains { $0.appUUID == uuid && $0.view === placement.view } == true
-            teardown()
+            teardown(reason: "tap card \(placement.appName)")
             if valid {
                 dockManager?.bringMultitaskViewToFront(uuid: uuid)
             }
@@ -882,7 +1033,7 @@ final class ZCTaskSwitcherController: NSObject {
             placement.shadowView?.center.y -= travel
             placement.shadowView?.alpha = 0
             placement.titleIconView?.alpha = 0
-            placement.titleLabel?.alpha = 0
+            placement.titleClipView?.alpha = 0
         }
         animator.addCompletion { [weak self] _ in
             guard let self else { return }
@@ -894,7 +1045,7 @@ final class ZCTaskSwitcherController: NSObject {
             placement.shadowView?.removeFromSuperview()
             placement.snapshotView?.removeFromSuperview()
             placement.titleIconView?.removeFromSuperview()
-            placement.titleLabel?.removeFromSuperview()
+            placement.titleClipView?.removeFromSuperview()
             if valid {
                 placement.decoratedVC.closeWindow()
             }
@@ -942,7 +1093,7 @@ final class ZCTaskSwitcherController: NSObject {
         guard isOpen else { return }
         removeSnapshots(animated: false)
         if isTransitioning {
-            teardown()
+            teardown(reason: "dismiss while transitioning")
             if goHome {
                 dockManager?.minimizeAllWindows()
             }
@@ -962,7 +1113,7 @@ final class ZCTaskSwitcherController: NSObject {
         }
         animator.addCompletion { [weak self] _ in
             guard let self else { return }
-            teardown()
+            teardown(reason: "dismiss")
             if goHome {
                 dockManager?.minimizeAllWindows()
             }
@@ -973,9 +1124,9 @@ final class ZCTaskSwitcherController: NSObject {
     /// Closes the switcher at once, windows restored in the same breath:
     /// for the paths that act on the windows right after, like bringing
     /// one forward or closing them all.
-    func dismissImmediately() {
+    func dismissImmediately(reason: String = "user action") {
         guard isOpen else { return }
-        teardown()
+        teardown(reason: reason)
     }
 
     // MARK: - Giving the windows back
@@ -1013,13 +1164,20 @@ final class ZCTaskSwitcherController: NSObject {
     }
 
     /// Ends the switcher: every window restored, the stacking as it was,
-    /// focus given back, and the switcher's own views gone.
-    private func teardown() {
+    /// focus given back, and the switcher's own views gone. The reason
+    /// is logged: a teardown nobody asked for restores the front
+    /// window full screen, and the log should say whose doing it was.
+    private func teardown(reason: String = "user action") {
+        ZCSwitcherLog.write("teardown: \(reason)")
         watchdog?.invalidate()
         watchdog = nil
+        recoveryTimer?.invalidate()
+        recoveryTimer = nil
+        foregroundRecoveryUntil = nil
+        recoveryStartedAt = nil
+        goneFirstSeen = [:]
         stopObservingAppLifecycle()
         backgroundedWhileOpen = false
-        foregroundGraceUntil = nil
         for placement in placements {
             restore(placement)
         }
@@ -1063,22 +1221,21 @@ final class ZCTaskSwitcherController: NSObject {
     /// reshapes the deck before anything can go stale. Between those, a
     /// card that drifted from its place is put back — but only then:
     /// a deck at rest is left untouched, so the watch costs a scroll
-    /// nothing. In the first moments back from the background the deck
-    /// is given time to settle instead of being torn down: scenes
-    /// reconnect, windows are re-hosted, and what looks gone may only
-    /// be on its way back. Tearing down then would restore the front
-    /// window full screen — the deck vanishing into the last app.
+    /// nothing. While the scenes reconnect after a return from the
+    /// background nothing is judged gone at all, and afterwards a
+    /// card must look gone twice, well apart, before it is restored:
+    /// tearing a card out on a flicker restored the front window full
+    /// screen — the deck vanishing into the last app.
     private func validate() {
         guard isOpen, let dockManager else { return }
         let hostView = dockManager.windowHostingView
-        let inGrace = foregroundGraceUntil.map { Date() < $0 } ?? false
         if hostView.window == nil {
-            if inGrace {
-                ZCSwitcherLog.write("validate: host window missing in foreground grace, waiting")
+            if isRecoveringFromBackground {
+                ZCSwitcherLog.write("validate: host window missing during foreground recovery, waiting")
                 return
             }
             ZCSwitcherLog.write("validate: host window gone, teardown")
-            teardown()
+            teardown(reason: "host window gone")
             return
         }
         if hostView.bounds != presentedBounds {
@@ -1112,30 +1269,66 @@ final class ZCTaskSwitcherController: NSObject {
                 assertStackOrder()
             }
         }
-        if inGrace {
+        // While the scenes reconnect, a card whose window flickers out
+        // of the dock's list is on its way back, not gone: no card is
+        // restored until the recovery ends.
+        if isRecoveringFromBackground {
             return
         }
-        let gone = placements.filter { placement in
-            !placement.isStillValid
-                || dockManager.apps.contains { $0.appUUID == placement.appUUID && $0.view === placement.view } == false
-                || PiPManager.shared?.isPiP(withDecoratedVC: placement.decoratedVC) == true
+        // A card is restored only when it still looks gone at a second
+        // check well after the first, so a momentary flicker — a
+        // window re-hosted, the dock's list rebuilt — never tears a
+        // card out of the deck.
+        let now = Date()
+        var confirmedGone: [ZCSwitcherPlacement] = []
+        var firstSeen: [ZCSwitcherPlacement] = []
+        for placement in placements {
+            let invalid = !placement.isStillValid
+            let notInApps = dockManager.apps.contains { $0.appUUID == placement.appUUID && $0.view === placement.view } == false
+            let inPiP = PiPManager.shared?.isPiP(withDecoratedVC: placement.decoratedVC) == true
+            guard invalid || notInApps || inPiP else {
+                goneFirstSeen[ObjectIdentifier(placement)] = nil
+                continue
+            }
+            if let first = goneFirstSeen[ObjectIdentifier(placement)], now.timeIntervalSince(first) >= 1.2 {
+                ZCSwitcherLog.write("validate: \(placement.appName) gone confirmed (invalid=\(invalid) notInApps=\(notInApps) pip=\(inPiP))")
+                confirmedGone.append(placement)
+            } else {
+                if goneFirstSeen[ObjectIdentifier(placement)] == nil {
+                    goneFirstSeen[ObjectIdentifier(placement)] = now
+                    ZCSwitcherLog.write("validate: \(placement.appName) looks gone (invalid=\(invalid) notInApps=\(notInApps) pip=\(inPiP)), confirming")
+                }
+                firstSeen.append(placement)
+            }
         }
-        guard !gone.isEmpty else { return }
+        if !firstSeen.isEmpty {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.3) { [weak self] in
+                self?.validate()
+            }
+        }
+        guard !confirmedGone.isEmpty else { return }
+        let gone = confirmedGone
         let removedIndices = gone.map(\.index)
         for placement in gone {
+            goneFirstSeen[ObjectIdentifier(placement)] = nil
             restore(placement)
             placement.shadowView?.removeFromSuperview()
             placement.snapshotView?.removeFromSuperview()
             placement.titleIconView?.removeFromSuperview()
-            placement.titleLabel?.removeFromSuperview()
+            placement.titleClipView?.removeFromSuperview()
         }
         placements.removeAll { placement in gone.contains { $0 === placement } }
         reflow(removedIndices: removedIndices)
     }
 
     /// A window left the dock: the deck settles at once rather than at
-    /// the next watch.
+    /// the next watch — unless the scenes are still reconnecting, when
+    /// the recovery's end judges it afresh.
     func taskDidLeave() {
+        if isRecoveringFromBackground {
+            ZCSwitcherLog.write("taskDidLeave during foreground recovery, deferring")
+            return
+        }
         validate()
     }
 
@@ -1182,12 +1375,12 @@ final class ZCTaskSwitcherController: NSObject {
     /// The app is coming back: put the deck back as it was left before
     /// the first frame shows — borrowed state re-asserted, scenes'
     /// layers silenced again where reconnecting made new ones, the
-    /// deck on its saved page — and give the watchdog a grace period
-    /// while everything settles.
+    /// deck on its saved page — and start the recovery that waits for
+    /// the scenes' remote layers to reconnect before anything is
+    /// judged gone.
     @objc private func appWillEnterForeground() {
         guard isOpen, backgroundedWhileOpen else { return }
         backgroundedWhileOpen = false
-        foregroundGraceUntil = Date().addingTimeInterval(1.5)
         ZCSwitcherLog.write("returning to foreground with deck open page=\(savedPageFloat)")
         for placement in placements {
             suppressLayerInput(placement)
@@ -1215,18 +1408,17 @@ final class ZCTaskSwitcherController: NSObject {
         watchdog = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             self?.validate()
         }
+        beginForegroundRecovery()
     }
 
-    /// The app is active again: the scenes have had their moment to
-    /// reconnect, so the stills fade away over the live cards and the
-    /// deck is asserted once more.
+    /// The app is active again. The stills stay until the recovery
+    /// sees the scenes' layers back — a fixed moment was too short
+    /// for some scenes and too long for others — so becoming active
+    /// only makes sure the recovery is running.
     @objc private func appDidBecomeActive() {
-        guard isOpen else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
-            guard let self, isOpen else { return }
-            layoutDeck(pageFloat: currentPageFloat, animated: false)
-            removeSnapshots(animated: true)
-            ZCSwitcherLog.write("foreground settled, stills removed")
+        guard isOpen, backgroundedWhileOpen == false else { return }
+        if !isRecoveringFromBackground, placements.contains(where: { $0.snapshotView != nil }) {
+            beginForegroundRecovery()
         }
     }
 

@@ -39,15 +39,13 @@ struct HomeFolderTile: View {
     }
 
     /// The icons' side and centers inside a tile of `tileSize` spanning
-    /// `span` places, for `count` icons shown: a grid with even padding
-    /// at the glass's edges and a fixed gap between icons, the block of
-    /// icons centered in the tile as one piece. The side is the page's
-    /// icon size where the full span has room for it, and shrinks to fit
-    /// where it doesn't, so icons never change size as the folder fills.
-    /// Centering the block, rather than spreading it over the whole
-    /// tile, keeps two icons in a 1×2 or 2×1 tile side by side in the
-    /// middle instead of pinned to the ends, and a partly filled 4×4
-    /// sits in the middle instead of against the top.
+    /// `span` places, for `count` icons shown: a grid starting at the
+    /// glass's top padding, rows filling left to right, with a fixed
+    /// gap between icons. The side is the page's icon size where the
+    /// full span has room for it, and shrinks to fit where it doesn't,
+    /// so icons never change size as the folder fills. The block starts
+    /// at the top, never centered down the tile: a partly filled 4×4
+    /// reads from its top row, as iOS's folder tiles do.
     static func iconLayout(tileSize: CGSize, span: (columns: Int, rows: Int), count: Int, metrics: HomeMetrics)
         -> (side: CGFloat, centers: [CGPoint]) {
         let columns = max(span.columns, 1)
@@ -58,12 +56,8 @@ struct HomeFolderTile: View {
         let sideDown = (tileSize.height - pad * 2 - gap * CGFloat(rows - 1)) / CGFloat(rows)
         let side = max(min(sideAcross, sideDown, metrics.iconSize), 1)
         let shown = min(max(count, 0), columns * rows)
-        let blockColumns = min(columns, max(shown, 1))
-        let blockRows = shown > 0 ? (shown + columns - 1) / columns : 1
-        let blockWidth = side * CGFloat(blockColumns) + gap * CGFloat(blockColumns - 1)
-        let blockHeight = side * CGFloat(blockRows) + gap * CGFloat(blockRows - 1)
-        let firstX = (tileSize.width - blockWidth) / 2 + side / 2
-        let firstY = (tileSize.height - blockHeight) / 2 + side / 2
+        let firstX = pad + side / 2
+        let firstY = pad + side / 2
         var centers: [CGPoint] = []
         for index in 0..<shown {
             centers.append(CGPoint(

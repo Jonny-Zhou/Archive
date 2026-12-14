@@ -559,7 +559,7 @@ class AppInfoProvider {
     /// The home button's long press: every running app closes.
     func closeAllApps() {
         if taskSwitcher.isOpen {
-            taskSwitcher.dismissImmediately()
+            taskSwitcher.dismissImmediately(reason: "close all apps")
         }
         let closing = apps
         guard !closing.isEmpty else {
@@ -833,7 +833,7 @@ class AppInfoProvider {
         // The switcher gives its windows back before one comes forward,
         // so it comes forward from the state it was in, not from a card.
         if taskSwitcher.isOpen {
-            taskSwitcher.dismissImmediately()
+            taskSwitcher.dismissImmediately(reason: "bring window to front")
         }
         guard let windowScene = keyWindow?.windowScene else {
             return false
