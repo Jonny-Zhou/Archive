@@ -446,7 +446,7 @@ static void SSStyleUpdateMarker(UIStackView* marker)
     label.numberOfLines = 1;
     label.adjustsFontSizeToFitWidth = YES;
     label.minimumScaleFactor = 0.75;
-    label.textColor = [UIColor colorWithRed:1.0 green:200.0 / 255.0 blue:87.0 / 255.0 alpha:1.0];
+    label.textColor = [UIColor colorWithRed:14.0 / 255.0 green:124.0 / 255.0 blue:62.0 / 255.0 alpha:1.0];
     CGFloat pointSize = label.font ? label.font.pointSize : 13;
     label.font = [UIFont systemFontOfSize:pointSize weight:UIFontWeightSemibold];
     [label setContentHuggingPriority:249 forAxis:UILayoutConstraintAxisHorizontal];
