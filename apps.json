@@ -17,12 +17,19 @@
       "tintColor": "#CE55A2",
       "screenshotURLs": [],
       "category": "utilities",
-      "version": "2.0.0.25",
-      "versionDate": "2026-12-14T08:56:47Z",
-      "versionDescription": "修复双击主页键卡片切换器，动画效果两列，动画行流星图标，子菜单改名开启动画，版本号 2.0.0.24",
+      "version": "2.0.0.26",
+      "versionDate": "2026-12-14T09:33:18Z",
+      "versionDescription": "桌面大文件夹：编辑状态长按文件夹选大小（1×2、2×1、2×2、4×4），大文件夹里直接显示应用图标、点开应用；修复设置打开/关闭过渡时屏幕一圈白框（夜间黑框）",
       "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
-      "size": 11282995,
+      "size": 11315428,
       "versions": [
+        {
+          "version": "2.0.0.26",
+          "versionDate": "2026-12-14T09:33:18Z",
+          "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
+          "size": 11315428,
+          "localizedDescription": "桌面大文件夹：编辑状态长按文件夹选大小（1×2、2×1、2×2、4×4），大文件夹里直接显示应用图标、点开应用；修复设置打开/关闭过渡时屏幕一圈白框（夜间黑框）"
+        },
         {
           "version": "2.0.0.25",
           "date": "2026-12-14T08:56:47Z",
