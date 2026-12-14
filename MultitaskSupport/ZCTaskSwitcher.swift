@@ -46,6 +46,10 @@ private final class ZCSwitcherPlacement {
     var savedSceneMasksToBounds = false
     var savedSceneCornerRadius: CGFloat = 0
     var savedSceneMaskedCorners: CACornerMask = []
+    /// The hit-testing each layer allowed before the switcher silenced
+    /// it: the window's own layer and every remote-scene layer under it,
+    /// put back when the window is returned.
+    var savedLayerHitTesting = NSMapTable<CALayer, NSNumber>.weakToStrongObjects()
     /// The window's decorations the switcher hid (its controls capsule,
     /// resize handle, border and the like), with the hidden state each
     /// had, to put back as they were.
@@ -147,6 +151,15 @@ final class ZCTaskSwitcherController: NSObject {
         isTransitioning = true
         dockManager.isDockInUse = true
         dockManager.cancelAutoTuck()
+        // The home button stays reachable while the deck is up — its
+        // long press closes every app, the deck included — so the dock
+        // comes out of its side if it was tucked away or hidden.
+        if !dockManager.isVisible {
+            dockManager.showDock()
+        }
+        if dockManager.isDockHidden {
+            dockManager.showDockFromHidden()
+        }
         presentedBounds = hostView.bounds
         originalSubviewOrder = hostView.subviews
         savedFirstResponder = window.firstResponder(in: hostView)
@@ -279,6 +292,13 @@ final class ZCTaskSwitcherController: NSObject {
         view.isHidden = false
         view.alpha = 1
         view.isUserInteractionEnabled = false
+        // A hosted scene can still receive touches at its Core Animation
+        // context even with interaction off and the switcher's overlay
+        // above it — the guest scrolled under the finger in 2.0.0.24
+        // while the deck stood still. Silence the layers themselves:
+        // the window's layer and every remote-scene (CALayerHost) layer
+        // under it stop hit-testing until the window is given back.
+        suppressLayerInput(placement)
         view.accessibilityElementsHidden = true
         view.clipsToBounds = true
         view.layer.cornerCurve = .continuous
@@ -300,6 +320,49 @@ final class ZCTaskSwitcherController: NSObject {
         }
     }
 
+    // MARK: - Silencing the borrowed windows' layers
+
+    /// Stops the borrowed window's layers from taking touches: its own
+    /// layer, and every remote-scene layer beneath it. The scene's
+    /// touches are delivered at the Core Animation context, under
+    /// UIKit's hit testing, so only the layers' own hit-testing switch
+    /// closes that door. What each layer allowed is saved for the
+    /// restore.
+    private func suppressLayerInput(_ placement: ZCSwitcherPlacement) {
+        var silenced = 0
+        var remote = 0
+        if zcSetLayerAllowsHitTesting(placement.view.layer, false,
+                                      savingInto: placement.savedLayerHitTesting) {
+            silenced += 1
+        }
+        let hostClass: AnyClass? = NSClassFromString("CALayerHost")
+        func walk(_ layer: CALayer) {
+            for child in layer.sublayers ?? [] {
+                if let hostClass, child.isKind(of: hostClass) {
+                    if zcSetLayerAllowsHitTesting(child, false,
+                                                  savingInto: placement.savedLayerHitTesting) {
+                        silenced += 1
+                        remote += 1
+                    }
+                }
+                walk(child)
+            }
+        }
+        walk(placement.view.layer)
+        ZCSwitcherLog.write("suppress \(placement.appName): layers=\(silenced) remote=\(remote)")
+    }
+
+    /// Gives the borrowed window's layers their hit-testing back.
+    private func restoreLayerInput(_ placement: ZCSwitcherPlacement) {
+        let saved = placement.savedLayerHitTesting
+        let keys = saved.keyEnumerator()
+        while let layer = keys.nextObject() as? CALayer {
+            guard let was = saved.object(forKey: layer) else { continue }
+            zcSetLayerAllowsHitTesting(layer, was.boolValue, savingInto: nil)
+        }
+        placement.savedLayerHitTesting.removeAllObjects()
+    }
+
     private func makeShadowView() -> UIView {
         let shadow = UIView()
         shadow.backgroundColor = .clear
@@ -317,10 +380,21 @@ final class ZCTaskSwitcherController: NSObject {
     /// scroll view for the deck's sideways travel, the titles above it,
     /// and the tap and card-drag gestures.
     private func buildOverlay(in window: UIWindow) {
-        let overlay = UIView(frame: window.bounds)
+        let overlay = ZCSwitcherOverlayView(frame: window.bounds)
         overlay.backgroundColor = .clear
         overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        window.addSubview(overlay)
+        // Over the cards, under the dock: the deck takes the touches,
+        // and the home button keeps its own — its long press closes
+        // every app from inside the deck too. In 2.0.0.24 the overlay
+        // went over the dock as well, and the long press never landed.
+        var dockIndex = -1
+        if let dockView = dockManager?.hostingController?.view, dockView.superview === window {
+            window.insertSubview(overlay, belowSubview: dockView)
+            dockIndex = window.subviews.firstIndex(of: dockView) ?? -1
+        } else {
+            window.addSubview(overlay)
+        }
+        ZCSwitcherLog.write("overlay placed index=\(window.subviews.firstIndex(of: overlay) ?? -1) dockIndex=\(dockIndex) windowSubviews=\(window.subviews.count)")
         self.overlay = overlay
 
         let scrollView = UIScrollView(frame: overlay.bounds)
@@ -500,6 +574,7 @@ final class ZCTaskSwitcherController: NSObject {
             guard let placement = placement(at: point), !placement.isClosing else {
                 // No card under the finger: fail, so the scroll view's
                 // pan (waiting on this one) can take the touch.
+                ZCSwitcherLog.write("card pan began: no card at \(point), failing to scroll")
                 pan.isEnabled = false
                 pan.isEnabled = true
                 return
@@ -744,6 +819,7 @@ final class ZCTaskSwitcherController: NSObject {
         view.layer.maskedCorners = placement.savedMaskedCorners
         view.layer.shadowOpacity = placement.savedShadowOpacity
         view.isUserInteractionEnabled = placement.savedInteraction
+        restoreLayerInput(placement)
         view.accessibilityElementsHidden = placement.savedAccessibilityHidden
         let sceneView = placement.decoratedVC.appSceneVC.view
         sceneView?.layer.masksToBounds = placement.savedSceneMasksToBounds
@@ -871,7 +947,10 @@ extension ZCTaskSwitcherController: UIGestureRecognizerDelegate {
         guard let pan = gestureRecognizer as? UIPanGestureRecognizer, let overlay else {
             return true
         }
-        return zcSwitcherIsCardDrag(velocity: pan.velocity(in: overlay))
+        let velocity = pan.velocity(in: overlay)
+        let isCardDrag = zcSwitcherIsCardDrag(velocity: velocity)
+        ZCSwitcherLog.write("cardPan shouldBegin=\(isCardDrag) velocity=\(velocity)")
+        return isCardDrag
     }
 }
 
@@ -888,6 +967,47 @@ private extension UIWindow {
             }
         }
         return nil
+    }
+}
+
+/// Sets a layer's own hit-testing switch (`allowsHitTesting`, the
+/// switch Core Animation consults when it delivers touches to a hosted
+/// scene's context), saving what it was first when asked. Returns
+/// whether the layer had the switch to set.
+@discardableResult
+private func zcSetLayerAllowsHitTesting(_ layer: CALayer, _ allows: Bool,
+                                        savingInto saved: NSMapTable<CALayer, NSNumber>?) -> Bool {
+    typealias GetIMP = @convention(c) (AnyObject, Selector) -> Bool
+    typealias SetIMP = @convention(c) (AnyObject, Selector, Bool) -> Void
+    let get = Selector("allowsHitTesting")
+    let set = Selector("setAllowsHitTesting:")
+    guard layer.responds(to: get), layer.responds(to: set),
+          let getIMP = layer.method(for: get),
+          let setIMP = layer.method(for: set) else {
+        return false
+    }
+    if let saved, saved.object(forKey: layer) == nil {
+        saved.setObject(NSNumber(value: unsafeBitCast(getIMP, to: GetIMP.self)(layer, get)),
+                        forKey: layer)
+    }
+    unsafeBitCast(setIMP, to: SetIMP.self)(layer, set, allows)
+    return true
+}
+
+/// The switcher's touch surface. It notes where each touch lands, so
+/// the log can say whether the deck or something under it took a touch
+/// the deck should have had.
+private final class ZCSwitcherOverlayView: UIView {
+    private var lastHitName = ""
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        let hit = super.hitTest(point, with: event)
+        let name = hit.map { String(describing: type(of: $0)) } ?? "nil"
+        if name != lastHitName {
+            lastHitName = name
+            ZCSwitcherLog.write("overlay hitTest -> \(name) at \(point)")
+        }
+        return hit
     }
 }
 
