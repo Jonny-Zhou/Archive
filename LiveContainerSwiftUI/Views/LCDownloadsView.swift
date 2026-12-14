@@ -53,6 +53,16 @@ private let lcDownloadsDateFormatter: DateFormatter = {
     return formatter
 }()
 
+/// MM-dd for the list card's date · size line, the
+/// source cards' card metadata format (Jonny
+/// 2026-12-13). File scope for the same generic-type
+/// reason as above.
+private let lcDownloadsShortDateFormatter: DateFormatter = {
+    let formatter = DateFormatter()
+    formatter.dateFormat = "MM-dd"
+    return formatter
+}()
+
 struct LCDownloadsView<SegmentPicker: View>: View {
     private let segmentPicker: SegmentPicker
 
@@ -369,22 +379,13 @@ struct LCDownloadsView<SegmentPicker: View>: View {
             .clipShape(Capsule())
     }
 
-    /// MM-dd for the list card's date · size line,
-    /// the source cards' card metadata format
-    /// (Jonny 2026-12-13).
-    private static let shortDateFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "MM-dd"
-        return formatter
-    }()
-
     /// The list card's date · size line; a partial
     /// package shows its downloaded-of-total
     /// progress instead (the native card's detail
     /// line carries the same text).
     private func dateSizeText(for record: LCDownloadedPackage) -> String {
         if record.isComplete {
-            return Self.shortDateFormatter.string(from: record.savedAt)
+            return lcDownloadsShortDateFormatter.string(from: record.savedAt)
                 + " · " + Self.formatSize(record.size)
         }
         if record.totalBytes > 0 {
