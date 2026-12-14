@@ -38,37 +38,66 @@ struct HomeFolderTile: View {
         let allItems = folder?.items ?? []
         let layout = Self.iconLayout(tileSize: size, span: span, count: allItems.count, metrics: metrics)
         let blend = resizeBlend(span: span, count: allItems.count)
+        let radius = cornerRadius(span: span, blend: blend)
 
         // Every icon stays in the tree for as long as it's in the
         // folder, at a slot, in the overflow grid, or tucked away
-        // invisible behind the grid. A resize only moves, shrinks
-        // and fades these same views, interpolated between the
-        // old and new layouts by the resize's progress, so no
-        // icon is ever inserted, removed or teleported mid-resize
-        // and no half-gone copy is left lingering where its slot
-        // used to be.
+        // invisible behind the grid. Each icon is drawn once at a
+        // fixed base size and only ever moved and uniformly scaled
+        // by transform — its frame never takes part in the tile's
+        // size interpolation, so a resize can't stretch it — and
+        // its transform interpolates between the old and new
+        // layouts by the resize's progress, so no icon is ever
+        // inserted, removed or teleported mid-resize and no
+        // half-gone copy is left lingering where its slot used
+        // to be. A folder of one place goes through this same
+        // tile (its layout is the three-by-three of small icons),
+        // so growing from one place never swaps views or
+        // crossfades two copies of its icons.
         ZStack(alignment: .topLeading) {
             ForEach(Array(allItems.enumerated()), id: \.element.id) { index, item in
                 let placement = blendedPlacement(index: index, layout: layout, blend: blend)
-                HomeFolderMiniIcon(item: item, size: placement.side, darkModeIcon: darkModeIcon)
-                    .scaleEffect(placement.scale)
+                HomeFolderMiniIcon(item: item, size: metrics.iconSize, darkModeIcon: darkModeIcon)
+                    .scaleEffect(placement.side * placement.scale / metrics.iconSize)
                     .opacity(placement.opacity)
                     .position(placement.center)
-                    .transition(.opacity)
             }
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
-        .clipShape(RoundedRectangle(cornerRadius: metrics.folderTileCornerRadius(tileSize: size), style: .continuous))
-        .homeFolderGlass(cornerRadius: metrics.folderTileCornerRadius(tileSize: size))
+        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+        .homeFolderGlass(cornerRadius: radius)
         .accessibilityHidden(true)
     }
+
+    /// The tile's corner radius: an icon's while the folder takes
+    /// one place, a big tile's otherwise, interpolated between
+    /// the two while a resize between them runs.
+    private func cornerRadius(span: (columns: Int, rows: Int),
+                              blend: (from: Self.Layout, to: Self.Layout, progress: CGFloat)?) -> CGFloat {
+        func settled(_ span: (columns: Int, rows: Int), _ tileSize: CGSize) -> CGFloat {
+            span.columns == 1 && span.rows == 1
+                ? metrics.iconCornerRadius
+                : metrics.folderTileCornerRadius(tileSize: tileSize)
+        }
+        guard let blend, let resizeFrom else {
+            return settled(span, size)
+        }
+        let from = settled(resizeFrom.span, resizeFrom.size)
+        let to = settled(span, resizeFrom.target)
+        return from + (to - from) * blend.progress
+    }
+
+    /// One layout of the tile's icons: the side a slot's icon is
+    /// drawn at before its scale, the slots' centers, where the
+    /// overflow grid sits, the last slot's center, and the scale
+    /// slot icons take — 1 in a big tile, and in a tile of one
+    /// place the small icons' share of the whole icon.
+    typealias Layout = (side: CGFloat, centers: [CGPoint], overflowCenter: CGPoint?, lastSlotCenter: CGPoint, slotScale: CGFloat)
 
     /// The old and new layouts and the resize's progress between
     /// them, while a resize is in flight.
     private func resizeBlend(span: (columns: Int, rows: Int), count: Int)
-        -> (from: (side: CGFloat, centers: [CGPoint], overflowCenter: CGPoint?, lastSlotCenter: CGPoint),
-            to: (side: CGFloat, centers: [CGPoint], overflowCenter: CGPoint?, lastSlotCenter: CGPoint),
-            progress: CGFloat)? {
+        -> (from: Layout, to: Layout, progress: CGFloat)? {
         guard let resizeFrom else { return nil }
         let from = Self.iconLayout(tileSize: resizeFrom.size, span: resizeFrom.span, count: count, metrics: metrics)
         let to = Self.iconLayout(tileSize: resizeFrom.target, span: span, count: count, metrics: metrics)
@@ -89,10 +118,8 @@ struct HomeFolderTile: View {
     /// layouts while a resize is in flight, its settled place
     /// otherwise.
     private func blendedPlacement(index: Int,
-                                  layout: (side: CGFloat, centers: [CGPoint], overflowCenter: CGPoint?, lastSlotCenter: CGPoint),
-                                  blend: (from: (side: CGFloat, centers: [CGPoint], overflowCenter: CGPoint?, lastSlotCenter: CGPoint),
-                                          to: (side: CGFloat, centers: [CGPoint], overflowCenter: CGPoint?, lastSlotCenter: CGPoint),
-                                          progress: CGFloat)?)
+                                  layout: Layout,
+                                  blend: (from: Layout, to: Layout, progress: CGFloat)?)
         -> (center: CGPoint, scale: CGFloat, opacity: Double, side: CGFloat) {
         guard let blend else {
             let p = Self.placement(index: index, layout: layout)
@@ -115,13 +142,13 @@ struct HomeFolderTile: View {
     /// grid in the last slot — the first four of them in the
     /// grid's two by two, the rest hidden behind the grid until
     /// a resize or a removal gives them a place.
-    private static func placement(index: Int, layout: (side: CGFloat, centers: [CGPoint], overflowCenter: CGPoint?, lastSlotCenter: CGPoint))
+    private static func placement(index: Int, layout: Layout)
         -> (center: CGPoint, scale: CGFloat, opacity: Double) {
         if index < layout.centers.count {
-            return (layout.centers[index], 1, 1)
+            return (layout.centers[index], layout.slotScale, 1)
         }
         guard let overflow = layout.overflowCenter else {
-            return (layout.lastSlotCenter, 0.45, 0)
+            return (layout.lastSlotCenter, layout.slotScale, 0)
         }
         let over = index - layout.centers.count
         guard over < 4 else {
@@ -165,9 +192,30 @@ struct HomeFolderTile: View {
     /// slots, the last slot is left for their grid and its center
     /// comes back apart.
     static func iconLayout(tileSize: CGSize, span: (columns: Int, rows: Int), count: Int, metrics: HomeMetrics)
-        -> (side: CGFloat, centers: [CGPoint], overflowCenter: CGPoint?, lastSlotCenter: CGPoint) {
+        -> Layout {
         let columns = max(span.columns, 1)
         let rows = max(span.rows, 1)
+        // A folder of one place: its first nine icons small, three
+        // by three from the top left, centered on the glass, as
+        // iOS draws a folder's icon. The side is the whole icon
+        // and the slot scale shrinks each icon to its small size,
+        // so a resize into a big tile interpolates these same
+        // icons out to their slots.
+        if columns == 1 && rows == 1 {
+            let (mini, gap) = HomeDesign.folderMini(iconSize: tileSize.width)
+            let grid = HomeFolderMetrics.columns
+            let total = mini * CGFloat(grid) + gap * CGFloat(grid - 1)
+            let start = (tileSize.width - total) / 2 + mini / 2
+            let shown = min(max(count, 0), grid * grid)
+            let centers = (0..<shown).map { slot in
+                CGPoint(
+                    x: start + CGFloat(slot % grid) * (mini + gap),
+                    y: start + CGFloat(slot / grid) * (mini + gap)
+                )
+            }
+            let last = centers.last ?? CGPoint(x: tileSize.width / 2, y: tileSize.height / 2)
+            return (tileSize.width, centers, nil, last, mini / max(tileSize.width, 1))
+        }
         let side = max(tileSize.width / (CGFloat(columns) + 0.3 * CGFloat(columns + 1)), 1)
         let marginX = (tileSize.width - side * CGFloat(columns)) / CGFloat(columns + 1)
         let minMarginY = side * 0.08
@@ -185,6 +233,6 @@ struct HomeFolderTile: View {
         let shown = hasOverflow ? slots - 1 : min(max(count, 0), slots)
         let centers = (0..<shown).map(center(ofSlot:))
         let lastSlotCenter = center(ofSlot: slots - 1)
-        return (side, centers, hasOverflow ? lastSlotCenter : nil, lastSlotCenter)
+        return (side, centers, hasOverflow ? lastSlotCenter : nil, lastSlotCenter, 1)
     }
 }

@@ -20,6 +20,7 @@ struct AddToHomeScreenJITSection: View {
         } footer: {
             Text(footerKey.loc)
         }
+        .listRowBackground(LCGlassRowBackground())
     }
 
     /// Why the icon opens the app with JIT, or what the switch does.

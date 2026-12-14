@@ -33,6 +33,7 @@ struct SettingsPageHeader<Icon: View>: View {
             .accessibilityAddTraits(.isHeader)
             .listRowInsets(SettingsDesign.pageHeaderInsets)
         }
+        .listRowBackground(LCGlassRowBackground())
     }
 }
 

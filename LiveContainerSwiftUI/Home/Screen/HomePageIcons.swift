@@ -45,7 +45,7 @@ struct HomePageIcons: View {
                     )
                     .position(x: Double(placement.slot.page ?? 0) * metrics.size.width + showing.midX, y: showing.midY)
                     .zIndex(live == nil ? 0 : 1)
-                } else if let frame = folderFrame(of: placement.slot, in: shown) {
+                } else if let frame = folderTileFrame(of: placement.slot, in: shown) {
                     HomeBigFolderCell(
                         item: placement.item,
                         size: frame.size,
@@ -124,5 +124,25 @@ struct HomePageIcons: View {
             return nil
         }
         return shown.folderFrame(ofPage: page, index: index, on: metrics)
+    }
+
+    /// The frame of the folder at a slot at any size: a big
+    /// folder's block frame, or for a folder of one place the
+    /// icon's own frame at its slot. Every folder renders
+    /// through HomeBigFolderCell, so changing size never swaps
+    /// the folder's view for another kind and crossfades two
+    /// copies of its icons.
+    private func folderTileFrame(of slot: HomeSlot, in shown: HomeLayout) -> CGRect? {
+        if let frame = folderFrame(of: slot, in: shown) {
+            return frame
+        }
+        guard case .page(let page, let index) = slot,
+              case .folder = shown.pages[page][index] else {
+            return nil
+        }
+        let pageMetrics = shown.metrics(forPage: page, on: metrics)
+        let center = pageMetrics.iconCenter(at: shown.place(ofPage: page, index: index, on: metrics))
+        let side = pageMetrics.iconSize
+        return CGRect(x: center.x - side / 2, y: center.y - side / 2, width: side, height: side)
     }
 }

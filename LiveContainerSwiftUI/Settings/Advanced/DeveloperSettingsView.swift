@@ -27,6 +27,7 @@ struct DeveloperSettingsView: View {
             } footer: {
                 Text("lc.settings.injectLCItselfDesc".loc)
             }
+            .listRowBackground(LCGlassRowBackground())
 
             Section {
                 Toggle("zc.settings.developer.ignoreJIT".loc, isOn: $ignoreJITOnLaunch)
@@ -35,6 +36,7 @@ struct DeveloperSettingsView: View {
                 Toggle("zc.settings.developer.sharePrivateData".loc, isOn: $sharePrivateDataWithLiveProcess)
                 Toggle("zc.settings.developer.noWatchdog".loc, isOn: $disableLiveProcessWatchdog)
             }
+            .listRowBackground(LCGlassRowBackground())
 
             Section {
                 Button("zc.settings.developer.exportCertificate".loc, action: exportCertificate)
@@ -43,13 +45,16 @@ struct DeveloperSettingsView: View {
             } footer: {
                 Text("zc.settings.developer.exportFooter".loc)
             }
+            .listRowBackground(LCGlassRowBackground())
 
             Section {
                 Button("zc.settings.developer.resetSymbolOffsets".loc, action: DeveloperTools.resetSymbolOffsets)
                 Button("zc.settings.developer.flex".loc, action: DeveloperTools.showFLEXOverlay)
                     .disabled(!DeveloperTools.isFLEXAvailable)
             }
+            .listRowBackground(LCGlassRowBackground())
         }
+        .lcGlassForm()
         .navigationTitle("zc.settings.developer".loc)
         .navigationBarTitleDisplayMode(.inline)
         .alert(

@@ -30,6 +30,7 @@ struct JITSettingsView: View {
             } footer: {
                 Text("lc.settings.JitDesc".loc)
             }
+            .listRowBackground(LCGlassRowBackground())
 
             if enabler.needsServerAddress {
                 Section {
@@ -50,8 +51,10 @@ struct JITSettingsView: View {
                         }
                     }
                 }
+                .listRowBackground(LCGlassRowBackground())
             }
         }
+        .lcGlassForm()
         .navigationTitle("zc.settings.advanced.jit".loc)
         .navigationBarTitleDisplayMode(.inline)
     }

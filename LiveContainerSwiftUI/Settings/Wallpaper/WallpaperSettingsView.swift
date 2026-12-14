@@ -21,6 +21,7 @@ struct WallpaperSettingsView: View {
                     .frame(maxWidth: .infinity)
                     .listRowBackground(Color.clear)
             }
+            .listRowBackground(LCGlassRowBackground())
 
             Section {
                 Button("zc.settings.wallpaper.choose".loc, action: choose)
@@ -33,13 +34,16 @@ struct WallpaperSettingsView: View {
                     Text("zc.settings.wallpaper.dimFooter".loc)
                 }
             }
+            .listRowBackground(LCGlassRowBackground())
 
             if hasPhoto {
                 Section {
                     Button("zc.settings.wallpaper.useDefault".loc, action: wallpaper.useDefault)
                 }
+                .listRowBackground(LCGlassRowBackground())
             }
         }
+        .lcGlassForm()
         .navigationTitle("zc.settings.wallpaper".loc)
         .navigationBarTitleDisplayMode(.inline)
         .animation(.default, value: hasPhoto)

@@ -31,13 +31,16 @@ struct ResetSettingsView: View {
                         Text("zc.settings.reset.homeScreenMessage".loc)
                     }
             }
+            .listRowBackground(LCGlassRowBackground())
 
             Section {
                 Button("lc.settings.clearNotifications".loc, action: clearNotifications)
             } footer: {
                 Text("zc.settings.reset.notificationsFooter".loc)
             }
+            .listRowBackground(LCGlassRowBackground())
         }
+        .lcGlassForm()
         .navigationTitle("lc.common.reset".loc)
         .navigationBarTitleDisplayMode(.inline)
         .sensoryFeedback(.success, trigger: resetCount)

@@ -6,24 +6,18 @@
 import SwiftUI
 
 /// The screen open over the Home Screen: zContainer's Settings or Sources,
-/// or an app's settings. The Home button at the bottom goes back to the Home
-/// Screen from any of its pages, or on an iPad, beside the edge the iPad's
-/// own Home
-/// button is on as it's turned. Settings on an iPad wide enough for its
-/// sidebar shows the button at the bottom of the sidebar instead, while that
-/// edge is the bottom.
+/// or an app's settings. Dragging it down closes it back to the Home
+/// Screen, so it carries no Home button bar of its own. Behind its
+/// content it shows the Home Screen's wallpaper, as LC's pages do
+/// over theirs, so the built-in apps sit on the desktop rather
+/// than on black.
 struct HomePresentedScreenView: View {
     /// Which screen to show.
     let screen: HomePresentedScreen
 
-    @Environment(HomeScreenModel.self) private var model
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @Environment(\.homeButtonEdge) private var homeButtonEdge
     /// This screen's whole size, measured on iPad only and handed down as
     /// `presentedScreenSize`. It stays nil on iPhone.
     @State private var size: CGSize?
-    /// Whether Settings' list shows the Home button in its own bottom bar.
-    @State private var settingsHasHomeButton = false
 
     var body: some View {
         Group {
@@ -36,11 +30,11 @@ struct HomePresentedScreenView: View {
                 HomeAppSettingsScreen(app: app)
             }
         }
-        .onPreferenceChange(SettingsBottomBarHomeButton.self) { hasButton in
-            settingsHasHomeButton = hasButton
-        }
-        .homeButtonBar(isShown: showsHomeButtonBar && !settingsHasHomeButton, action: model.goHome)
+        // The screens' own scroll views let the wallpaper show
+        // through where their cards and glass don't cover it.
+        .scrollContentBackground(.hidden)
         .background {
+            PresentedWallpaperBackground()
             if !SharedModel.isPhone {
                 Color.clear
                     .ignoresSafeArea()
@@ -53,16 +47,47 @@ struct HomePresentedScreenView: View {
         .tint(AppAccent.color)
     }
 
-    /// Whether the Home button shows in a bar across the bottom, which it
-    /// does except where Settings puts it in its sidebar.
-    private var showsHomeButtonBar: Bool {
-        guard case .settings = screen else {
-            return true
-        }
-        return !SettingsSplitView.placesHomeButtonInSidebar(horizontalSizeClass, edge: homeButtonEdge)
-    }
-
     private func sizeChanged(_ newSize: CGSize) {
         size = newSize
+    }
+}
+
+/// The Home Screen's wallpaper behind a presented screen: the
+/// same picture the desktop shows, filling the screen, dimmed
+/// in Dark Mode as the desktop dims it, with a light scrim over
+/// it so text and glass cards stay readable over bright parts.
+/// It follows the wallpaper as it changes, since it reads the
+/// same store the desktop does.
+private struct PresentedWallpaperBackground: View {
+    @Environment(WallpaperStore.self) private var wallpaper
+    @Environment(SystemAppearance.self) private var system
+
+    var body: some View {
+        let isDimmed = wallpaper.isCustom && wallpaper.dimsInDarkMode && system.isDark
+
+        Color.black
+            .overlay {
+                if let image = wallpaper.image {
+                    ZStack {
+                        Image(uiImage: image)
+                            .resizable()
+                            .scaledToFill()
+
+                        Color.black
+                            .opacity(isDimmed ? HomeDesign.wallpaperDimming : 0)
+
+                        // The scrim that keeps the screen's text
+                        // readable over the picture's bright parts.
+                        Color.black
+                            .opacity(system.isDark ? 0.30 : 0.10)
+                    }
+                    .transition(.opacity)
+                }
+            }
+            .clipped()
+            .animation(HomeDesign.modeChange, value: wallpaper.image)
+            .animation(HomeDesign.modeChange, value: isDimmed)
+            .ignoresSafeArea()
+            .accessibilityHidden(true)
     }
 }

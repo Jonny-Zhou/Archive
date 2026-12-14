@@ -35,6 +35,7 @@ struct ZeusSetupSection: View {
         } footer: {
             Text("zc.settings.setup.footer".loc)
         }
+        .listRowBackground(LCGlassRowBackground())
     }
 
     private func checkSetup() {

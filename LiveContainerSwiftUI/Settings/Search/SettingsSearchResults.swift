@@ -31,6 +31,7 @@ struct SettingsSearchResults: View {
                     }
                 }
             }
+            .listRowBackground(LCGlassRowBackground())
         }
     }
 }

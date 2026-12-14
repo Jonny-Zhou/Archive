@@ -31,6 +31,7 @@ struct AdvancedSettingsView: View {
                         Text("lc.tabView.tweaks".loc)
                     }
                 }
+                .listRowBackground(LCGlassRowBackground())
             }
 
             Section {
@@ -43,6 +44,7 @@ struct AdvancedSettingsView: View {
             } footer: {
                 Text("lc.settings.multitaskDesc".loc)
             }
+            .listRowBackground(LCGlassRowBackground())
 
             Section {
                 NavigationLink {
@@ -64,30 +66,35 @@ struct AdvancedSettingsView: View {
             } footer: {
                 Text("zc.settings.advanced.emulatorFooter".loc)
             }
+            .listRowBackground(LCGlassRowBackground())
 
             Section {
                 Toggle("lc.settings.dontSign".loc, isOn: $dontSignApp)
             } footer: {
                 Text("lc.settings.dontSignDesc".loc)
             }
+            .listRowBackground(LCGlassRowBackground())
 
             Section {
                 Toggle("lc.settings.silentSwitchApp".loc, isOn: $silentSwitchApp)
             } footer: {
                 Text("lc.settings.silentSwitchAppDesc".loc)
             }
+            .listRowBackground(LCGlassRowBackground())
 
             Section {
                 Toggle("lc.settings.silentOpenWebPage".loc, isOn: $silentOpenWebPage)
             } footer: {
                 Text("lc.settings.silentOpenWebPageDesc".loc)
             }
+            .listRowBackground(LCGlassRowBackground())
 
             Section {
                 Toggle("lc.settings.FrameIcon".loc, isOn: $frameShortcutIcons)
             } footer: {
                 Text("zc.settings.advanced.frameIconsFooter".deviceLoc)
             }
+            .listRowBackground(LCGlassRowBackground())
 
             Section {
                 NavigationLink {
@@ -108,7 +115,9 @@ struct AdvancedSettingsView: View {
             } footer: {
                 SettingsVersionFooter()
             }
+            .listRowBackground(LCGlassRowBackground())
         }
+        .lcGlassForm()
         .navigationTitle("zc.settings.advanced".loc)
         .navigationBarTitleDisplayMode(.inline)
     }

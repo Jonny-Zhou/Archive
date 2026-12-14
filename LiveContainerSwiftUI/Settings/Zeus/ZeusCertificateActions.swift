@@ -29,6 +29,7 @@ struct ZeusCertificateActions: View {
         } footer: {
             Text(footer)
         }
+        .listRowBackground(LCGlassRowBackground())
     }
 
     private var footer: String {

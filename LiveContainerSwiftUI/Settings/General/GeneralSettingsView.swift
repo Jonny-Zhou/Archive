@@ -29,6 +29,7 @@ struct GeneralSettingsView: View {
             } footer: {
                 Text("lc.settings.warning".loc)
             }
+            .listRowBackground(LCGlassRowBackground())
 
             Section {
                 // A second zContainer keeps no apps of its own to measure.
@@ -50,6 +51,7 @@ struct GeneralSettingsView: View {
                     SettingsRow(title: "lc.settings.dataManagement".loc, systemImage: "folder.fill", color: .cyan, graphicIcon: "com.apple.graphic-icon.file-sharing")
                 }
             }
+            .listRowBackground(LCGlassRowBackground())
 
             Section {
                 NavigationLink {
@@ -60,7 +62,9 @@ struct GeneralSettingsView: View {
                     SettingsRow(title: "lc.common.reset".loc, systemImage: "arrow.counterclockwise", color: .gray, graphicIcon: SharedModel.isPhone ? "com.apple.graphic-icon.transfer-or-reset-iphone" : "com.apple.graphic-icon.transfer-or-reset-ipad")
                 }
             }
+            .listRowBackground(LCGlassRowBackground())
         }
+        .lcGlassForm()
         .navigationTitle("zc.settings.general".loc)
         .navigationBarTitleDisplayMode(.inline)
     }

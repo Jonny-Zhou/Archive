@@ -27,6 +27,7 @@ struct AddToHomeScreenForm: View {
                 } footer: {
                     Text("zc.shortcut.nextSteps".loc)
                 }
+                .listRowBackground(LCGlassRowBackground())
 
                 AddToHomeScreenJITSection(app: app, opensWithJIT: $options.opensWithJIT)
 
@@ -39,6 +40,7 @@ struct AddToHomeScreenForm: View {
                             }
                         }
                     }
+                    .listRowBackground(LCGlassRowBackground())
                 }
             }
             .navigationTitle("lc.appBanner.addToHomeScreen".loc)

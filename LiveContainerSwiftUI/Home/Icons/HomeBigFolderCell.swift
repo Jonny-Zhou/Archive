@@ -70,8 +70,10 @@ struct HomeBigFolderCell: View, Animatable {
 
             // The icons in the tile, opening their apps with a tap. In
             // edit mode they open nothing: the whole tile is the folder's
-            // icon then, and a tap opens the folder.
-            if !model.isEditing {
+            // icon then, and a tap opens the folder. A folder of one
+            // place has no tappable icons either — its small icons are
+            // part of its face, and a tap anywhere opens it.
+            if !model.isEditing, folder?.isBig == true {
                 let span = folder?.size.span ?? (columns: 1, rows: 1)
                 let layout = HomeFolderTile.iconLayout(tileSize: size, span: span, count: folder?.items.count ?? 0, metrics: metrics)
                 let items = Array((folder?.items ?? []).prefix(layout.centers.count))
@@ -139,9 +141,15 @@ struct HomeBigFolderCell: View, Animatable {
         .accessibilityHidden(isLifted)
         .onChange(of: span.columns * 10 + span.rows) { old, _ in
             let oldSpan = (columns: old / 10, rows: old % 10)
+            // The size the tile is coming from is the old span's
+            // own frame, not `size`, which already reads as the
+            // new span's by the time this runs — capturing that
+            // made the blend's progress 1 from the first frame
+            // and jumped the icons to the new layout while the
+            // tile was still growing.
             resizeFrom = (
                 span: oldSpan,
-                size: size,
+                size: metrics.folderFrame(origin: 0, span: oldSpan).size,
                 target: metrics.folderFrame(origin: 0, span: span).size
             )
             resizeSettle?.cancel()

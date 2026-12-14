@@ -342,6 +342,14 @@ class AppInfoProvider {
             name: UserDefaults.didChangeNotification,
             object: LCUtils.appGroupUserDefault
         )
+        // The floating home button's setting lives in the
+        // standard defaults, where its toggle writes it.
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(userDefaultsDidChange),
+            name: UserDefaults.didChangeNotification,
+            object: UserDefaults.standard
+        )
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(deviceOrientationDidChange),
@@ -392,9 +400,10 @@ class AppInfoProvider {
             if self.isVisible {
                 self.updateDockFrame()
             }
+            self.positionFloatingHomeButton(animated: false)
         }
     }
-    
+
     @objc private func userDefaultsDidChange() {
         DispatchQueue.main.async {
             self.settingsChanged.toggle()
@@ -402,6 +411,7 @@ class AppInfoProvider {
             if self.isVisible {
                 self.updateDockFrame()
             }
+            self.refreshFloatingHomeButton()
         }
     }
 
@@ -579,11 +589,151 @@ class AppInfoProvider {
         DispatchQueue.main.async {
             let dockView = AnyView(MultitaskDockSwiftView()
                 .environmentObject(self))
-            
+
             self.hostingController = UIHostingController(rootView: dockView)
             self.hostingController?.view.autoresizingMask = [.flexibleTopMargin, .flexibleLeftMargin, .flexibleRightMargin, .flexibleBottomMargin]
             self.hostingController?.view.backgroundColor = .clear
         }
+    }
+
+    // MARK: - Floating Home Button
+
+    /// The floating button's hosting view, the circle's frame
+    /// with a little room around it for its shadow. Only the
+    /// circle takes touches — the view is no bigger than the
+    /// button, so the app under it keeps everything else.
+    static let floatingHomeButtonFrameSize: CGFloat = 68
+
+    /// The floating button over the multitask windows, while
+    /// 「App 内主屏幕按钮」 is on. TweakLoader's button covers
+    /// single-task guests from inside their process; a
+    /// multitask guest's windows are hosted here, so its
+    /// button is hosted here too.
+    private var floatingHomeButtonController: UIHostingController<AnyView>?
+    /// Where the button's frame stood when its drag began.
+    private var floatingHomeButtonDragStart: CGPoint?
+
+    /// Whether the floating button shows: the appearance
+    /// setting is on, a multitask window is on stage, and
+    /// the app in front hasn't turned its home button off.
+    /// Native-window mode keeps each app in its own scene,
+    /// which a button in this window can't cover, so it
+    /// stays out there.
+    var floatingHomeButtonShouldShow: Bool {
+        guard UserDefaults.standard.bool(forKey: "LCShowHomeButtonInApps") else {
+            return false
+        }
+        guard isDockEnabled() else {
+            return false
+        }
+        guard UserDefaults.lcShared().integer(forKey: "LCMultitaskMode") != 1 else {
+            return false
+        }
+        guard let front = frontmostVisibleApp else {
+            return false
+        }
+        return !(front.appInfo?.hideHomeButton ?? false)
+    }
+
+    /// The app whose window is in front on stage, or nil when
+    /// every window is minimized or away.
+    private var frontmostVisibleApp: DockAppModel? {
+        for view in hostView.subviews.reversed() {
+            guard !view.isHidden, view.alpha >= 0.1 else {
+                continue
+            }
+            if let app = apps.first(where: { $0.view === view }) {
+                return app
+            }
+        }
+        return nil
+    }
+
+    /// Brings the floating button's hosting view up to date:
+    /// attached above the windows (and the dock) while it
+    /// shows, hidden while it doesn't.
+    func refreshFloatingHomeButton() {
+        DispatchQueue.main.async {
+            guard let window = self.keyWindow else {
+                return
+            }
+            if self.floatingHomeButtonController == nil {
+                let controller = UIHostingController(rootView: AnyView(FloatingHomeButtonView().environmentObject(self)))
+                controller.view.backgroundColor = .clear
+                self.floatingHomeButtonController = controller
+            }
+            guard let controller = self.floatingHomeButtonController else {
+                return
+            }
+            if controller.view.superview !== window {
+                controller.view.removeFromSuperview()
+                window.addSubview(controller.view)
+                self.positionFloatingHomeButton(animated: false)
+            }
+            window.bringSubviewToFront(controller.view)
+            controller.view.isHidden = !self.floatingHomeButtonShouldShow
+        }
+    }
+
+    /// The button's resting frame: against the side it was
+    /// left on, at the height it was left at, inside the safe
+    /// area. It starts on the right, two thirds down.
+    private func floatingHomeButtonRestingFrame(in bounds: CGRect) -> CGRect {
+        let defaults = LCUtils.appGroupUserDefault
+        let onRight = defaults.object(forKey: "ZCFloatingHomeButtonOnRight") as? Bool ?? true
+        let yFraction = defaults.object(forKey: "ZCFloatingHomeButtonY") as? Double ?? 0.66
+        let size = Self.floatingHomeButtonFrameSize
+        let insets = safeAreaInsets
+        let x = onRight ? bounds.width - insets.right - size : insets.left
+        let minY = insets.top
+        let maxY = max(minY, bounds.height - insets.bottom - size)
+        let y = min(max(bounds.height * CGFloat(yFraction) - size / 2, minY), maxY)
+        return CGRect(x: x, y: y, width: size, height: size)
+    }
+
+    private func positionFloatingHomeButton(animated: Bool) {
+        guard let view = floatingHomeButtonController?.view, let bounds = keyWindow?.bounds else {
+            return
+        }
+        let frame = floatingHomeButtonRestingFrame(in: bounds)
+        if animated {
+            UIView.animate(withDuration: 0.3, delay: 0, usingSpringWithDamping: 0.8, initialSpringVelocity: 0.3) {
+                view.frame = frame
+            }
+        } else {
+            view.frame = frame
+        }
+    }
+
+    /// The button's drag begins: remember where it stood.
+    func beginFloatingHomeButtonDrag() {
+        floatingHomeButtonDragStart = floatingHomeButtonController?.view.frame.origin
+    }
+
+    /// The button follows the finger, kept on screen.
+    func moveFloatingHomeButton(by translation: CGSize) {
+        guard let view = floatingHomeButtonController?.view,
+              let start = floatingHomeButtonDragStart,
+              let bounds = keyWindow?.bounds else {
+            return
+        }
+        let size = Self.floatingHomeButtonFrameSize
+        let x = min(max(start.x + translation.width, 0), bounds.width - size)
+        let y = min(max(start.y + translation.height, 0), bounds.height - size)
+        view.frame.origin = CGPoint(x: x, y: y)
+    }
+
+    /// The drag ends: the button settles against the nearer
+    /// side at the height it was dropped, and remembers both.
+    func endFloatingHomeButtonDrag() {
+        guard let view = floatingHomeButtonController?.view, let bounds = keyWindow?.bounds else {
+            return
+        }
+        floatingHomeButtonDragStart = nil
+        let defaults = LCUtils.appGroupUserDefault
+        defaults.set(view.frame.midX > bounds.width / 2, forKey: "ZCFloatingHomeButtonOnRight")
+        defaults.set(Double(view.frame.midY / max(bounds.height, 1)), forKey: "ZCFloatingHomeButtonY")
+        positionFloatingHomeButton(animated: true)
     }
 
     private func updateDockFrame(animated: Bool = true) {
@@ -728,7 +878,8 @@ class AppInfoProvider {
             withAnimation(Constants.appsAnimation) {
                 self.apps.removeAll { $0.appUUID == appUUID }
             }
-            
+            self.refreshFloatingHomeButton()
+
             if self.apps.isEmpty {
                 self.hideDock()
             }
@@ -768,8 +919,10 @@ class AppInfoProvider {
                 )
             }
             
-            self.updateDockFrame(animated: false) 
-            
+            self.updateDockFrame(animated: false)
+
+            self.refreshFloatingHomeButton()
+
             self.setupEdgeGestureRecognizers()
             
             hostingController.view.alpha = 0
@@ -851,6 +1004,7 @@ class AppInfoProvider {
         passURLSchemeToView(targetView)
         lastUsedAt[uuid] = Date().timeIntervalSince1970
         scheduleAutoTuck()
+        refreshFloatingHomeButton()
         // On iPhone it may be coming forward into a half of the split screen.
         if let decoratedVC = targetView._viewDelegate() as? DecoratedAppSceneViewController,
            LCWindowSnapManager.shared.claimPhoneSplitRequest(forWindow: decoratedVC) {
@@ -997,6 +1151,7 @@ class AppInfoProvider {
             if hidden != self.hiddenAppUUIDs {
                 self.hiddenAppUUIDs = hidden
             }
+            self.refreshFloatingHomeButton()
         }
     }
 

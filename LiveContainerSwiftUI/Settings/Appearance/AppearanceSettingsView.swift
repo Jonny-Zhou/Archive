@@ -33,12 +33,14 @@ struct AppearanceSettingsView: View {
                 Text("zc.settings.appearance.theme".loc)
                     .settingsSectionHeader()
             }
+            .listRowBackground(LCGlassRowBackground())
 
             Section {
                 Toggle("zc.settings.appearance.homeButtonInApps".loc, isOn: $showsHomeButtonInApps)
             } footer: {
                 Text("zc.settings.appearance.homeButtonInAppsFooter".loc)
             }
+            .listRowBackground(LCGlassRowBackground())
 
             if !SharedModel.isPhone {
                 Section {
@@ -46,6 +48,7 @@ struct AppearanceSettingsView: View {
                 } footer: {
                     Text("zc.settings.appearance.dockRecentsFooter".loc)
                 }
+                .listRowBackground(LCGlassRowBackground())
             }
 
             if UIApplication.shared.supportsAlternateIcons && DataManager.shared.model.multiLCStatus != 2 {
@@ -55,8 +58,10 @@ struct AppearanceSettingsView: View {
                     Text("zc.settings.appIcon".loc)
                         .settingsSectionHeader()
                 }
+                .listRowBackground(LCGlassRowBackground())
             }
         }
+        .lcGlassForm()
         .navigationTitle("zc.settings.appearance".loc)
         .navigationBarTitleDisplayMode(.inline)
     }

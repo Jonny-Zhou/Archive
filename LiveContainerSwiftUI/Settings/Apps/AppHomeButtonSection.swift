@@ -27,6 +27,7 @@ struct AppHomeButtonSection: View {
         } footer: {
             Text(footer(isTweakLoaderOff: isTweakLoaderOff))
         }
+        .listRowBackground(LCGlassRowBackground())
     }
 
     /// Why the switch can't be used, when it can't, or else what it does.

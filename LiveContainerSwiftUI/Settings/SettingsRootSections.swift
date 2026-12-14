@@ -22,6 +22,7 @@ struct SettingsRootSections: View {
                 ZeusCard()
             }
         }
+        .listRowBackground(LCGlassRowBackground())
 
         if let attention = connection.attention {
             Section {
@@ -35,6 +36,7 @@ struct SettingsRootSections: View {
                     }
                 }
             }
+            .listRowBackground(LCGlassRowBackground())
         }
 
         Section {
@@ -54,6 +56,7 @@ struct SettingsRootSections: View {
                 SettingsRow(page: .animation)
             }
         }
+        .listRowBackground(LCGlassRowBackground())
 
         Section {
             SettingsPageLink(page: .apps) {
@@ -62,11 +65,13 @@ struct SettingsRootSections: View {
 
             SettingsAddAppRow()
         }
+        .listRowBackground(LCGlassRowBackground())
 
         Section {
             SettingsPageLink(page: .advanced) {
                 SettingsRow(page: .advanced)
             }
         }
+        .listRowBackground(LCGlassRowBackground())
     }
 }

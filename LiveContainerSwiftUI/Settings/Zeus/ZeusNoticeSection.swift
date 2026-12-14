@@ -25,6 +25,7 @@ struct ZeusNoticeSection: View {
 
             ZeusOpenButton()
         }
+        .listRowBackground(LCGlassRowBackground())
     }
 
     /// The problem LCZeusCertificate or the launch check recorded, when there

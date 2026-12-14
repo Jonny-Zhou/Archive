@@ -42,6 +42,7 @@ struct AppsSettingsView: View {
                         }
                     }
                 }
+                .listRowBackground(LCGlassRowBackground())
                 .modifier(AppsSectionIndexLabel(label: section.title))
             }
 
@@ -51,8 +52,10 @@ struct AppsSettingsView: View {
                         SettingsDisclosureLabel(title: "lc.appList.hiddenApps".loc)
                     }
                 }
+                .listRowBackground(LCGlassRowBackground())
             }
         }
+        .lcGlassForm()
         .modifier(AppsSectionIndexVisibility())
         .overlay {
             if !searchText.isEmpty && sections.isEmpty {

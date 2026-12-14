@@ -27,10 +27,12 @@ struct SettingsRootList: View {
                 List(selection: selection) {
                     content
                 }
+                .lcGlassForm()
             } else {
                 List {
                     content
                 }
+                .lcGlassForm()
             }
         }
         // At the bottom on iPhone, as in the Settings app, and always at the
@@ -55,42 +57,15 @@ struct SettingsRootList: View {
 extension View {
     /// Puts the search field of a page of Settings along the bottom on
     /// iPhone, as the Settings app has its search and Apps' on iOS 26 and
-    /// later, with zContainer's Home button beside it, in place of the bar
-    /// under the screen, which would push the field up. iPad keeps search at
-    /// the top.
+    /// later. iPad keeps search at the top.
     func settingsBottomSearch() -> some View {
-        modifier(SettingsBottomSearch())
+        modifier(SettingsBottomSearchField())
     }
 }
 
-/// Puts a page's search field and the Home button in its bottom bar, and
-/// tells the screen to leave out its own Home button bar while the page is
-/// the one showing.
-private struct SettingsBottomSearch: ViewModifier {
-    @Environment(HomeScreenModel.self) private var model
-    /// Whether the page is the one showing, rather than one pushed over it.
-    @State private var isShowing = false
-
-    func body(content: Content) -> some View {
-        content
-            .modifier(SettingsBottomSearchField(goHome: model.goHome))
-            .onAppear {
-                isShowing = true
-            }
-            .onDisappear {
-                isShowing = false
-            }
-            .preference(key: SettingsBottomBarHomeButton.self, value: isShowing && SettingsBottomSearchField.isUsed)
-    }
-}
-
-/// Puts a page's search field along the bottom on iPhone, with zContainer's
-/// Home button beside it.
+/// Puts a page's search field along the bottom on iPhone.
 private struct SettingsBottomSearchField: ViewModifier {
-    /// What the Home button does.
-    let goHome: () -> Void
-
-    /// Whether the search field and the Home button share the bottom bar.
+    /// Whether the search field sits in the bottom bar.
     static var isUsed: Bool {
         if #available(iOS 26.0, *) {
             SharedModel.isPhone
@@ -103,29 +78,9 @@ private struct SettingsBottomSearchField: ViewModifier {
         if #available(iOS 26.0, *), Self.isUsed {
             content.toolbar {
                 DefaultToolbarItem(kind: .search, placement: .bottomBar)
-                ToolbarSpacer(.fixed, placement: .bottomBar)
-                ToolbarItem(placement: .bottomBar) {
-                    Button(action: goHome) {
-                        HomeButtonGlyph(color: .primary)
-                            .scaleEffect(SettingsDesign.toolbarHomeGlyphScale)
-                            .frame(width: SettingsDesign.toolbarHomeGlyphSize, height: SettingsDesign.toolbarHomeGlyphSize)
-                    }
-                    .accessibilityLabel("zc.home.homeButton".loc)
-                    .accessibilityHint("zc.home.homeButtonHint".loc)
-                }
             }
         } else {
             content
         }
-    }
-}
-
-/// Whether a page of Settings is showing with the Home button in its bottom
-/// bar, where the screen leaves out its own Home button bar.
-struct SettingsBottomBarHomeButton: PreferenceKey {
-    static let defaultValue = false
-
-    static func reduce(value: inout Bool, nextValue: () -> Bool) {
-        value = value || nextValue()
     }
 }

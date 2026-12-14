@@ -32,5 +32,6 @@ struct ZeusCertificateSection: View {
         } footer: {
             ZeusCertificateFooter()
         }
+        .listRowBackground(LCGlassRowBackground())
     }
 }

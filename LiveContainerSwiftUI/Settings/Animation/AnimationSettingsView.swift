@@ -22,12 +22,14 @@ struct AnimationSettingsView: View {
                     .frame(maxWidth: .infinity)
                     .listRowBackground(Color.clear)
             }
+            .listRowBackground(LCGlassRowBackground())
 
             Section {
                 Toggle("zc.settings.animation.enabled".loc, isOn: $animation.isEnabled)
             } footer: {
                 Text("zc.settings.animation.footer".loc)
             }
+            .listRowBackground(LCGlassRowBackground())
 
             Section {
                 // Two columns, so all eight effects are on screen at once
@@ -69,7 +71,9 @@ struct AnimationSettingsView: View {
                 }
                 .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
             }
+            .listRowBackground(LCGlassRowBackground())
         }
+        .lcGlassForm()
         .navigationTitle("zc.settings.animation".loc)
         .navigationBarTitleDisplayMode(.inline)
     }

@@ -36,16 +36,19 @@ struct ZeusSettingsView: View {
             Section {
                 ZeusDiscordRow()
             }
+            .listRowBackground(LCGlassRowBackground())
 
             if connection.isSecondary {
                 Section {
                     Text("lc.settings.multiLCIsSecond".loc)
                         .foregroundStyle(.secondary)
                 }
+                .listRowBackground(LCGlassRowBackground())
             } else {
                 ZeusCertificateActions()
             }
         }
+        .lcGlassForm()
         .listSectionSpacing(.compact)
         .navigationTitle("zc.settings.zeus".loc)
         .navigationBarTitleDisplayMode(.inline)

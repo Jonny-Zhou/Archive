@@ -31,13 +31,16 @@ struct HiddenAppsSettingsView: View {
             } footer: {
                 Text("zc.settings.apps.hiddenFooter".loc)
             }
+            .listRowBackground(LCGlassRowBackground())
 
             Section {
                 Toggle("lc.settings.strictHiding".loc, isOn: $strictHiding)
             } footer: {
                 Text("zc.settings.apps.strictHidingFooter".loc)
             }
+            .listRowBackground(LCGlassRowBackground())
         }
+        .lcGlassForm()
         .navigationTitle("lc.appList.hiddenApps".loc)
         .navigationBarTitleDisplayMode(.inline)
     }
