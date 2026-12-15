@@ -26,7 +26,7 @@ extension HomeScreenModel {
         let order = switch slot {
         case .dock:
             layout.dock
-        case .page, .pageCell:
+        case .page:
             layout.pages.flatMap { $0 }
         case .folder(let id, _):
             layout.folders[id]?.items ?? []
@@ -90,8 +90,6 @@ extension HomeScreenModel {
             .dock(index + step)
         case .folder(let id, let index):
             .folder(id, index: index + step)
-        case .pageCell:
-            neighborSlot
         }
         commitAccessibilityMove(of: item, to: target)
     }

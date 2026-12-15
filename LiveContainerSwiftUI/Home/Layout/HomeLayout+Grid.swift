@@ -19,7 +19,7 @@ extension HomeLayout {
     func grid(forPage page: Int, on metrics: HomeMetrics) -> HomePageGrid {
         let pageMetrics = self.metrics(forPage: page, on: metrics)
         let items = page >= 0 && page < pages.count ? pages[page] : []
-        return HomePageGrid(items: items, widgets: widgets, folders: folders, columns: pageMetrics.columns, rows: pageMetrics.rows, cells: cells)
+        return HomePageGrid(items: items, widgets: widgets, folders: folders, columns: pageMetrics.columns, rows: pageMetrics.rows)
     }
 
     /// The place on its page of the item at `index`: its top left place for a
@@ -33,7 +33,7 @@ extension HomeLayout {
         // Where an app after the page's items would go.
         let items = page >= 0 && page < pages.count ? pages[page] : []
         let pageMetrics = self.metrics(forPage: page, on: metrics)
-        let extended = HomePageGrid(items: items + [.app("")], widgets: widgets, folders: folders, columns: pageMetrics.columns, rows: pageMetrics.rows, cells: cells)
+        let extended = HomePageGrid(items: items + [.app("")], widgets: widgets, folders: folders, columns: pageMetrics.columns, rows: pageMetrics.rows)
         return extended.origins.last.flatMap { $0 } ?? min(index, pageMetrics.iconsPerPage - 1)
     }
 

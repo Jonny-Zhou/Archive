@@ -193,21 +193,16 @@ extension HomeScreenModel {
         let name = newFolderName.trimmingCharacters(in: .whitespacesAndNewlines)
         let id = UUID().uuidString
         var updated = layout
-        updated.materializeCells()
-        let cell = updated.cells[item.id]
         let slot = updated.slot(of: item)
         updated.remove(item)
         updated.folders[id] = HomeFolder(name: name.isEmpty ? HomeFolder.defaultName : name, items: [item])
         switch slot {
         case .dock(let index)?:
             updated.insert(.folder(id), at: .dock(index))
-        case .page(let page, _)?:
-            if let cell {
-                updated.insert(.folder(id), at: .pageCell(page, column: cell.column, row: cell.row))
-            } else {
-                updated.append(.folder(id))
-            }
-        case .folder?, .pageCell?, nil:
+        case .page(let page, let index)?:
+            // The folder takes the app's place in the page's order.
+            updated.insert(.folder(id), at: .page(page, index: index))
+        case .folder?, nil:
             updated.append(.folder(id))
         }
         updated.removeEmptyFolders()

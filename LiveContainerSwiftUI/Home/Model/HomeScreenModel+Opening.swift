@@ -128,10 +128,6 @@ extension HomeScreenModel {
                 return nil
             }
             return metrics.iconFrame(around: folderIconCenter(at: index, metrics: metrics))
-        case .pageCell?:
-            // An icon's own slot is never a cell; cells name where a
-            // dragged icon drops.
-            return nil
         case nil:
             return nil
         }

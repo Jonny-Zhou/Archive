@@ -8,14 +8,11 @@ import Foundation
 /// A place for an icon: a position on one of the pages, in the dock, or in a
 /// folder. Positions count from 0, left to right and then top to bottom, the
 /// way iOS fills a page; a folder's run on from one of its pages to the next.
+/// A page slot names a position in the page's order, never a grid
+/// coordinate: where an item renders follows from that order alone.
 enum HomeSlot: Hashable, Sendable {
     /// The position `index` on the page `page`.
     case page(Int, index: Int)
-
-    /// The cell at `column`, `row` on the page `page`, where a dragged
-    /// icon drops: the place itself, gaps and all, rather than a
-    /// position among the page's icons.
-    case pageCell(Int, column: Int, row: Int)
 
     /// The position `index` in the dock.
     case dock(Int)
@@ -26,7 +23,7 @@ enum HomeSlot: Hashable, Sendable {
     /// The page this slot is on, or nil for the dock.
     var page: Int? {
         switch self {
-        case .page(let page, _), .pageCell(let page, _, _):
+        case .page(let page, _):
             page
         case .dock, .folder:
             nil
@@ -57,8 +54,6 @@ enum HomeSlot: Hashable, Sendable {
         switch self {
         case .page(let page, let index):
             .page(page, index: index + 1)
-        case .pageCell(let page, let column, let row):
-            .pageCell(page, column: column + 1, row: row)
         case .dock(let index):
             .dock(index + 1)
         case .folder(let id, let index):

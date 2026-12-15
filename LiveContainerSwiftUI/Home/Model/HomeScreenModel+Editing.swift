@@ -507,10 +507,11 @@ extension HomeScreenModel {
     }
 
     /// Where an icon held at `center` drops: in the dock when it's over it and
-    /// the dock has room, or else in the cell of the page showing that
-    /// it's over — an empty cell takes it as it is, gaps and all, and a
-    /// full one takes it beside its icon, before it over its left half
-    /// and after it over its right, the icons there making room.
+    /// the dock has room, or else beside the icon on the page showing that
+    /// it's over, before it over its left half and after it over its right;
+    /// over free space, at the page's end. The slot names a position in the
+    /// page's order — packing derives where everything renders, so a drop
+    /// can never leave a gap or an overlap.
     private func dropSlot(at center: CGPoint, metrics: HomeMetrics) -> HomeSlot {
         guard let drag else {
             return .page(page ?? 0, index: 0)
@@ -532,41 +533,13 @@ extension HomeScreenModel {
             return slot(beside: spot, isBefore: isBefore, among: others.dock, at: center, metrics: metrics) { .dock($0) }
         }
         let page = page ?? 0
-        let pageMetrics = others.metrics(forPage: page, on: metrics)
-        // Widgets and big folders land by the same rule as
-        // icons (2.0.0.45, upstream's): the occupant nearest
-        // the dragged item's placing point (a block's top
-        // left place), before it over its left half and after
-        // it over its right, keeping the current target over
-        // its middle. The layout's placement then snaps the
-        // block to a legal origin — in bounds, on an even
-        // column — and displaces whatever stands there, so
-        // the preview can never overlap.
-        let place = pageMetrics.gridIndex(nearest: gridPoint(for: center, metrics: pageMetrics))
-        let grid = others.grid(forPage: page, on: metrics)
-        guard let occupantIndex = grid.item(covering: place),
-              let occupantOrigin = grid.origins[occupantIndex],
-              page < others.pages.count else {
-            return .pageCell(page, column: place % pageMetrics.columns, row: place / pageMetrics.columns)
+        let othersOnPage = page < others.pages.count ? others.pages[page] : []
+        guard let spot = pageIcon(near: center, in: drag.preview, metrics: metrics) else {
+            return .page(page, index: othersOnPage.count)
         }
-        let occupant = others.pages[page][occupantIndex]
-        let occupantSpan = HomePageGrid.span(of: occupant, widgets: others.widgets, folders: others.folders)
-        let occupantCenter = others.center(ofPage: page, index: occupantIndex, on: metrics)
-        let beforePlace = occupantOrigin
-        let afterPlace = occupantOrigin + occupantSpan.columns
-        // Over the middle of the icon it's already beside, the dragged
-        // icon stays where it is rather than swap sides as the finger
-        // wavers.
-        if let spot = pageIcon(near: center, in: drag.preview, metrics: metrics),
-           isOverIcon(spot, center, metrics: metrics),
-           case .pageCell(let targetPage, let column, let row) = drag.target, targetPage == page {
-            let targetPlace = row * pageMetrics.columns + column
-            if targetPlace == beforePlace || targetPlace == afterPlace {
-                return drag.target
-            }
+        return slot(beside: spot, isBefore: center.x < spot.center.x, among: othersOnPage, at: center, metrics: metrics) {
+            .page(page, index: $0)
         }
-        let targetPlace = center.x < occupantCenter.x ? beforePlace : afterPlace
-        return .pageCell(page, column: targetPlace % pageMetrics.columns, row: targetPlace / pageMetrics.columns)
     }
 
     /// Where the dragged icon goes when held near another, which `others`
@@ -748,15 +721,6 @@ extension HomeScreenModel {
         switch slot {
         case .page(_, let index):
             layout.center(ofPage: page ?? 0, index: index, on: metrics)
-        case .pageCell(let slotPage, let column, let row):
-            // The center of the icon standing in the cell, or of the
-            // cell itself when the preview leaves it empty.
-            if let index = layout.grid(forPage: slotPage, on: metrics)
-                .item(covering: row * layout.metrics(forPage: slotPage, on: metrics).columns + column) {
-                layout.center(ofPage: slotPage, index: index, on: metrics)
-            } else {
-                layout.metrics(forPage: slotPage, on: metrics).iconCenter(at: row * layout.metrics(forPage: slotPage, on: metrics).columns + column)
-            }
         case .dock(let index):
             metrics.dockIconCenter(at: index, in: dockContents(of: layout))
         case .folder(_, let index):
@@ -973,7 +937,8 @@ extension HomeScreenModel {
         others.remove(drag.item)
         let nextMetrics = others.metrics(forPage: next, on: metrics)
         let place = nextMetrics.gridIndex(nearest: gridPoint(for: liftedIconCenter, metrics: nextMetrics))
-        let target = HomeSlot.pageCell(next, column: place % nextMetrics.columns, row: place / nextMetrics.columns)
+        let count = next < others.pages.count ? others.pages[next].count : 0
+        let target = HomeSlot.page(next, index: others.grid(forPage: next, on: metrics).item(covering: place) ?? count)
         reflowTask?.cancel()
         pendingTarget = target
         cancelMerge()

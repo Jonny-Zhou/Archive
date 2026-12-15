@@ -9,11 +9,10 @@ import Foundation
 /// an iPhone and 30 on an iPad, or fewer around its widgets, the dock, holding
 /// up to 4 on an iPhone and on an iPad as many as iPadOS's holds, the
 /// folders, whose icons sit on the pages or in the dock as an app's do, and
-/// the widgets, which sit on the pages only. A page's icons sit in cells of
-/// their own where they have them (see `cells`), gaps and all, as iOS 27
-/// lets a person leave them; one without a cell fills in from the top left
-/// around the widgets, as HomePageGrid places it. HomeLayoutStorage saves
-/// it as JSON.
+/// the widgets, which sit on the pages only. Like iOS, a page has no
+/// gaps: its order alone places its icons, packed from the top left around
+/// its widgets and big folders, as HomePageGrid derives. HomeLayoutStorage
+/// saves it as JSON.
 struct HomeLayout: Codable, Equatable, Sendable {
     /// How many icons fit in the dock: 4 on an iPhone, as on iOS, and on an
     /// iPad as many as iPadOS's dock holds there, 20 on most, whose icons
@@ -31,21 +30,13 @@ struct HomeLayout: Codable, Equatable, Sendable {
     var folders: [String: HomeFolder]
     /// The widgets, by the id their item carries.
     var widgets: [String: HomeWidget]
-    /// The cell each page item sits in, by its id: where a person put
-    /// it, gaps and all. An item without one fills in order, as pages
-    /// did before cells came; `materializeCells()` gives every page
-    /// item the cell its filling order already puts it in, so a layout
-    /// saved before cells came opens exactly as it looked.
-    var cells: [String: HomeCell] = [:]
-
     /// A layout with one empty page and Settings in the dock, which is where a
     /// first launch starts before the apps are added.
-    init(pages: [[HomeItem]] = [[]], dock: [HomeItem] = [.settings], folders: [String: HomeFolder] = [:], widgets: [String: HomeWidget] = [:], cells: [String: HomeCell] = [:]) {
+    init(pages: [[HomeItem]] = [[]], dock: [HomeItem] = [.settings], folders: [String: HomeFolder] = [:], widgets: [String: HomeWidget] = [:]) {
         self.pages = pages.isEmpty ? [[]] : pages
         self.dock = dock
         self.folders = folders
         self.widgets = widgets
-        self.cells = cells
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -53,30 +44,160 @@ struct HomeLayout: Codable, Equatable, Sendable {
         case dock
         case folders
         case widgets
+        /// The pre-2.0.0.46 free-placement coordinates. Read once, to
+        /// order a saved page the way it looked, and never written again.
         case cells
     }
 
-    /// Reads a saved layout. One saved before folders, widgets or cells
-    /// came has none of them; its icons take the cells their filling
-    /// order puts them in, and a folder saved at a size no longer
-    /// offered (1×2, 2×1) comes back 2×2.
+    /// A pre-2.0.0.46 saved coordinate, decoded only to migrate.
+    private struct LegacyCell: Decodable {
+        var column: Int
+        var row: Int
+    }
+
+    /// Reads a saved layout. One saved before folders or widgets came has
+    /// none. One saved by the free-placement builds carries `cells`: each
+    /// page is re-ordered once by the origins those coordinates produced,
+    /// so its icons keep their reading order as the gaps close, and the
+    /// migration is logged to Documents/ZCLayoutMigrate.log. A folder saved
+    /// at a size no longer offered (1×2, 2×1) comes back 2×2.
     init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         pages = try container.decode([[HomeItem]].self, forKey: .pages)
         dock = try container.decode([HomeItem].self, forKey: .dock)
         folders = try container.decodeIfPresent([String: HomeFolder].self, forKey: .folders) ?? [:]
         widgets = try container.decodeIfPresent([String: HomeWidget].self, forKey: .widgets) ?? [:]
-        cells = try container.decodeIfPresent([String: HomeCell].self, forKey: .cells) ?? [:]
+        let legacyCells = try container.decodeIfPresent([String: LegacyCell].self, forKey: .cells)
         for id in Array(folders.keys) where folders[id]?.size == .oneByTwo || folders[id]?.size == .twoByOne {
             folders[id]?.size = .twoByTwo
         }
         // 4×4 was retired in 2.0.0.45 (too little used): a folder
-        // saved at that size comes back 4×2, keeping every app in
-        // it and its place — shrinking only frees cells.
+        // saved at that size comes back 4×2, keeping every app in it.
         for id in Array(folders.keys) where folders[id]?.size == .fourByFour {
             folders[id]?.size = .fourByTwo
         }
-        materializeCells()
+        if let legacyCells {
+            migrateFromLegacyCells(legacyCells)
+        }
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(pages, forKey: .pages)
+        try container.encode(dock, forKey: .dock)
+        try container.encode(folders, forKey: .folders)
+        try container.encode(widgets, forKey: .widgets)
+    }
+
+    /// One-time migration from the free-placement builds: each page's items
+    /// are sorted by the origin the old coordinate grid gave them (stable
+    /// for items the old grid could not place), then overflow spills
+    /// forward under the sequential model. The dock and folder contents
+    /// keep their order untouched.
+    private mutating func migrateFromLegacyCells(_ legacyCells: [String: LegacyCell]) {
+        let countsBefore = pages.map(\.count)
+        let totalBefore = countsBefore.reduce(0, +)
+        for page in pages.indices {
+            let origins = Self.legacyOrigins(items: pages[page], widgets: widgets, folders: folders, cells: legacyCells)
+            pages[page] = pages[page].enumerated()
+                .sorted { first, second in
+                    let firstOrigin = origins[first.offset] ?? .max
+                    let secondOrigin = origins[second.offset] ?? .max
+                    return firstOrigin != secondOrigin ? firstOrigin < secondOrigin : first.offset < second.offset
+                }
+                .map(\.element)
+        }
+        respill()
+        let countsAfter = pages.map(\.count)
+        Self.logMigration(countsBefore: countsBefore, countsAfter: countsAfter,
+                          totalBefore: totalBefore, dockCount: dock.count,
+                          folderCount: folders.count, widgetCount: widgets.count)
+    }
+
+    /// The origins the pre-2.0.0.46 grid derived from saved coordinates,
+    /// reproduced for migration only: items with a valid saved coordinate
+    /// took it first, in page order; the rest filled in order around them.
+    private static func legacyOrigins(items: [HomeItem], widgets: [String: HomeWidget], folders: [String: HomeFolder], cells: [String: LegacyCell]) -> [Int?] {
+        let shape = gridShapes(withWidgets: items.contains(where: \.isWidget))[0]
+        let columns = shape.columns
+        let rows = shape.rows
+        var occupants = [Int?](repeating: nil, count: columns * rows)
+        var origins: [Int?] = [Int?](repeating: nil, count: items.count)
+
+        func canPlace(span: (columns: Int, rows: Int), at place: Int) -> Bool {
+            let column = place % columns
+            let row = place / columns
+            guard place >= 0, column + span.columns <= columns, row + span.rows <= rows else {
+                return false
+            }
+            if span.columns > 1, column % 2 != 0 {
+                return false
+            }
+            return (0..<span.rows).allSatisfy { down in
+                (0..<span.columns).allSatisfy { across in
+                    occupants[(row + down) * columns + column + across] == nil
+                }
+            }
+        }
+
+        func occupy(index: Int, span: (columns: Int, rows: Int), at place: Int) {
+            origins[index] = place
+            for down in 0..<span.rows {
+                for across in 0..<span.columns {
+                    occupants[(place / columns + down) * columns + place % columns + across] = index
+                }
+            }
+        }
+
+        for (index, item) in items.enumerated() {
+            guard let cell = cells[item.id], cell.column >= 0, cell.column < columns,
+                  cell.row >= 0, cell.row < rows else {
+                continue
+            }
+            let span = HomePageGrid.span(of: item, widgets: widgets, folders: folders)
+            let place = cell.row * columns + cell.column
+            if canPlace(span: span, at: place) {
+                occupy(index: index, span: span, at: place)
+            }
+        }
+        var cursor = 0
+        for (index, item) in items.enumerated() where origins[index] == nil {
+            let span = HomePageGrid.span(of: item, widgets: widgets, folders: folders)
+            let start = span.columns == 1 && span.rows == 1 ? cursor : 0
+            var origin: Int?
+            for place in start..<(columns * rows) where canPlace(span: span, at: place) {
+                origin = place
+                break
+            }
+            guard let origin else {
+                continue
+            }
+            occupy(index: index, span: span, at: origin)
+            if span.columns == 1 && span.rows == 1 {
+                cursor = origin + 1
+            }
+        }
+        return origins
+    }
+
+    /// Leaves the migration's before/after page counts in
+    /// Documents/ZCLayoutMigrate.log. Best-effort only.
+    private static func logMigration(countsBefore: [Int], countsAfter: [Int], totalBefore: Int, dockCount: Int, folderCount: Int, widgetCount: Int) {
+        let totalAfter = countsAfter.reduce(0, +)
+        let stamp = ISO8601DateFormatter().string(from: Date())
+        let line = "\(stamp) migrate legacyCells pagesBefore=\(countsBefore) pagesAfter=\(countsAfter) totalBefore=\(totalBefore) totalAfter=\(totalAfter) dock=\(dockCount) folders=\(folderCount) widgets=\(widgetCount)\n"
+        guard let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("ZCLayoutMigrate.log"),
+              let data = line.data(using: .utf8) else {
+            return
+        }
+        if let handle = try? FileHandle(forWritingTo: url) {
+            defer { try? handle.close() }
+            _ = try? handle.seekToEnd()
+            try? handle.write(contentsOf: data)
+        } else {
+            try? data.write(to: url)
+        }
     }
 
     /// The apps in Home Screen order: page by page, then the dock, each
@@ -124,30 +245,15 @@ struct HomeLayout: Codable, Equatable, Sendable {
         return nil
     }
 
-    /// The slot a new app takes: the first free cell on the first page
-    /// that has one, or the first cell of a new page when every page is
-    /// full. The slot names a position among the page's items — where
-    /// the new app goes in reading order — for the icon that holds its
-    /// place while it installs.
+    /// The slot a new app takes: the first free one on the last page, or the
+    /// first on a new page when the last page is full.
     var nextFreeSlot: HomeSlot {
-        for page in pages.indices {
-            let shape = Self.primaryShape(withWidgets: pages[page].contains(where: \.isWidget))
-            let grid = HomePageGrid(items: pages[page], widgets: widgets, folders: folders,
-                                    columns: shape.columns, rows: shape.rows, cells: cells)
-            if let free = grid.firstFreePlace(span: (1, 1)) {
-                let index = grid.origins.count(where: { ($0 ?? .max) < free })
-                return .page(page, index: index)
-            }
+        let lastPage = max(pages.count - 1, 0)
+        let items = pages.last ?? []
+        if fits(items + [.app("")]) {
+            return .page(lastPage, index: items.count)
         }
-        return .page(pages.count, index: 0)
-    }
-
-    /// The grid a page's cells are counted in: the first of the shapes
-    /// it lays out in, portrait's, so a cell means the same place
-    /// whichever way the device turns — one that falls outside a
-    /// turned grid fills in order there instead.
-    static func primaryShape(withWidgets: Bool) -> (columns: Int, rows: Int) {
-        gridShapes(withWidgets: withWidgets)[0]
+        return .page(lastPage + 1, index: 0)
     }
 
     /// The grids a page has to fit, which iOS lays its icons and widgets out
@@ -168,7 +274,7 @@ struct HomeLayout: Codable, Equatable, Sendable {
     func fits(_ items: [HomeItem]) -> Bool {
         let withWidgets = items.contains(where: \.isWidget)
         return Self.gridShapes(withWidgets: withWidgets).allSatisfy { shape in
-            HomePageGrid(items: items, widgets: widgets, folders: folders, columns: shape.columns, rows: shape.rows, cells: cells).fitsAll
+            HomePageGrid(items: items, widgets: widgets, folders: folders, columns: shape.columns, rows: shape.rows).fitsAll
         }
     }
 
@@ -199,22 +305,10 @@ struct HomeLayout: Codable, Equatable, Sendable {
         respill(keeping: .folder(id))
     }
 
-    /// Adds an item in the first free cell, as a new app takes its
-    /// place: the first page with room, its first gap.
+    /// Adds an item where iOS puts a new app: `nextFreeSlot`.
     mutating func append(_ item: HomeItem) {
         remove(item)
-        let span = HomePageGrid.span(of: item, widgets: widgets, folders: folders)
-        for page in pages.indices {
-            let shape = Self.primaryShape(withWidgets: pages[page].contains(where: \.isWidget) || item.isWidget)
-            let grid = HomePageGrid(items: pages[page], widgets: widgets, folders: folders,
-                                    columns: shape.columns, rows: shape.rows, cells: cells)
-            if let free = grid.firstFreePlace(span: span) {
-                place(item, onPage: page, atPlace: free)
-                return
-            }
-        }
-        pages.append([])
-        place(item, onPage: pages.count - 1, atPlace: 0)
+        insert(item, at: nextFreeSlot)
     }
 
     /// Takes an item out, wherever it is, a folder included. The page or
@@ -222,7 +316,6 @@ struct HomeLayout: Codable, Equatable, Sendable {
     /// `removeEmptyFolders()` tidy that up. A widget's settings stay, for
     /// it to go back in elsewhere; `removeWidget(_:)` takes it away for good.
     mutating func remove(_ item: HomeItem) {
-        cells[item.id] = nil
         dock.removeAll { $0 == item }
         for page in pages.indices {
             pages[page].removeAll { $0 == item }
@@ -232,19 +325,17 @@ struct HomeLayout: Codable, Equatable, Sendable {
         }
     }
 
-    /// Puts an item at a slot. On a page, the item takes the place the
-    /// slot names — a cell, or the place of the icon at the slot's
-    /// position — and the icons in its way move on to the next places
-    /// that fit them, as icons made room before cells came; one that
-    /// fits nowhere on the page goes to the next page's first free
-    /// cell. Returns false, leaving the layout as it was, when the dock
-    /// is full or a folder would go into a folder. An item for a folder
-    /// that's gone takes the first free cell instead.
+    /// Puts an item at a slot, moving the icons after it along. A page that
+    /// overflows pushes its last icon onto the start of the next page, adding
+    /// one when needed. A position past the end of a page, the dock or a
+    /// folder means its end. Returns false, leaving the layout as it was, when
+    /// the dock is full or a folder would go into a folder. An item for a
+    /// folder that's gone takes the next free slot instead.
     @discardableResult
     mutating func insert(_ item: HomeItem, at slot: HomeSlot) -> Bool {
         switch slot {
         case .dock(let index):
-            guard dock.count < Self.dockCapacity, !item.isWidget else {
+            guard dock.count < Self.dockCapacity || dock.contains(item), !item.isWidget else {
                 return false
             }
             remove(item)
@@ -255,30 +346,8 @@ struct HomeLayout: Codable, Equatable, Sendable {
                 pages.append([])
             }
             remove(item)
-            let shape = Self.primaryShape(withWidgets: pages[page].contains(where: \.isWidget) || item.isWidget)
-            let grid = HomePageGrid(items: pages[page], widgets: widgets, folders: folders,
-                                    columns: shape.columns, rows: shape.rows, cells: cells)
-            let span = HomePageGrid.span(of: item, widgets: widgets, folders: folders)
-            let place: Int
-            if index >= 0, index < grid.origins.count, let origin = grid.origins[index] {
-                place = origin
-            } else {
-                let lastOrigin = grid.origins.compactMap { $0 }.max() ?? -1
-                place = grid.firstFreePlace(span: span, from: lastOrigin + 1)
-                    ?? grid.firstFreePlace(span: span)
-                    ?? shape.columns * shape.rows
-            }
-            self.place(item, onPage: page, atPlace: place)
-        case .pageCell(let page, let column, let row):
-            let page = max(page, 0)
-            while pages.count <= page {
-                pages.append([])
-            }
-            remove(item)
-            let shape = Self.primaryShape(withWidgets: pages[page].contains(where: \.isWidget) || item.isWidget)
-            // Cells are counted in the primary shape; a drop measured in
-            // a turned grid keeps its row and clamps its column in.
-            self.place(item, onPage: page, atPlace: row * shape.columns + min(column, shape.columns - 1))
+            pages[page].insert(item, at: min(max(index, 0), pages[page].count))
+            spill(from: page)
         case .folder(let id, let index):
             guard !item.isFolder, !item.isWidget else {
                 return false
@@ -298,144 +367,6 @@ struct HomeLayout: Codable, Equatable, Sendable {
         return true
     }
 
-    /// Puts an item on a page at a place, moving the icons in its way
-    /// on: each takes the first place at or after its own that fits it
-    /// once the item and the icons before it stand, and one that fits
-    /// nowhere on the page goes to the next page's first free cell, on
-    /// from there while pages overflow in turn. The item must not be
-    /// in the layout already.
-    private mutating func place(_ item: HomeItem, onPage page: Int, atPlace desired: Int) {
-        materializeCells()
-        let shape = Self.primaryShape(withWidgets: pages[page].contains(where: \.isWidget) || item.isWidget)
-        let span = HomePageGrid.span(of: item, widgets: widgets, folders: folders)
-        // The item takes the place it was dropped at — the first place
-        // at or after it that its span can start at — occupied or not:
-        // the icons there make room below. Only a span no place on the
-        // page can start sends it on to the next page.
-        func validPlace(from start: Int) -> Int? {
-            for candidate in max(start, 0)..<(shape.columns * shape.rows) {
-                let column = candidate % shape.columns
-                let row = candidate / shape.columns
-                if column + span.columns <= shape.columns, row + span.rows <= shape.rows,
-                   span.columns == 1 || column % 2 == 0 {
-                    return candidate
-                }
-            }
-            return nil
-        }
-        guard let origin = validPlace(from: desired) ?? validPlace(from: 0) else {
-            // No room on this page: the next page's first free cell.
-            if page + 1 == pages.count {
-                pages.append([])
-            }
-            place(item, onPage: page + 1, atPlace: 0)
-            return
-        }
-        // The icons standing at or after the item's place, in reading
-        // order, make room: each re-takes the first place at or after
-        // its own that still fits it. Those before it stand untouched,
-        // gaps and all.
-        var assigned: [String: Int] = [item.id: origin]
-        var occupants = [String?](repeating: nil, count: shape.columns * shape.rows)
-        func mark(_ placed: HomeItem, at place: Int) {
-            let span = HomePageGrid.span(of: placed, widgets: widgets, folders: folders)
-            for down in 0..<span.rows {
-                for across in 0..<span.columns {
-                    occupants[(place / shape.columns + down) * shape.columns + place % shape.columns + across] = placed.id
-                }
-            }
-        }
-        func fitsAt(_ placed: HomeItem, _ place: Int) -> Bool {
-            let span = HomePageGrid.span(of: placed, widgets: widgets, folders: folders)
-            let column = place % shape.columns
-            let row = place / shape.columns
-            guard place >= 0, column + span.columns <= shape.columns, row + span.rows <= shape.rows else {
-                return false
-            }
-            if span.columns > 1, column % 2 != 0 {
-                return false
-            }
-            return (0..<span.rows).allSatisfy { down in
-                (0..<span.columns).allSatisfy { across in
-                    occupants[(row + down) * shape.columns + column + across] == nil
-                }
-            }
-        }
-        mark(item, at: origin)
-        var spilled: [HomeItem] = []
-        let grid = HomePageGrid(items: pages[page], widgets: widgets, folders: folders,
-                                columns: shape.columns, rows: shape.rows, cells: cells)
-        let standing = pages[page].enumerated().compactMap { index, standing -> (item: HomeItem, origin: Int)? in
-            grid.origins[index].map { (standing, $0) }
-        }
-        // An icon standing before the item's place still makes room when
-        // its block reaches into the item's: only the icons clear of it
-        // stand untouched.
-        func overlapsItem(_ entry: (item: HomeItem, origin: Int)) -> Bool {
-            let other = HomePageGrid.span(of: entry.item, widgets: widgets, folders: folders)
-            let column = entry.origin % shape.columns
-            let row = entry.origin / shape.columns
-            let itemColumn = origin % shape.columns
-            let itemRow = origin / shape.columns
-            return column < itemColumn + span.columns && itemColumn < column + other.columns
-                && row < itemRow + span.rows && itemRow < row + other.rows
-        }
-        for entry in standing where entry.origin < origin && !overlapsItem(entry) {
-            assigned[entry.item.id] = entry.origin
-            mark(entry.item, at: entry.origin)
-        }
-        for entry in standing where entry.origin >= origin || overlapsItem(entry) {
-            var placed: Int?
-            for candidate in entry.origin..<(shape.columns * shape.rows) where fitsAt(entry.item, candidate) {
-                placed = candidate
-                break
-            }
-            if let placed {
-                assigned[entry.item.id] = placed
-                mark(entry.item, at: placed)
-            } else {
-                spilled.append(entry.item)
-            }
-        }
-        for (id, place) in assigned {
-            cells[id] = HomeCell(column: place % shape.columns, row: place / shape.columns)
-        }
-        pages[page] = (pages[page] + [item])
-            .filter { !spilled.contains($0) }
-            .sorted { (assigned[$0.id] ?? .max) < (assigned[$1.id] ?? .max) }
-        for overflow in spilled {
-            cells[overflow.id] = nil
-            if page + 1 == pages.count {
-                pages.append([])
-            }
-            let nextShape = Self.primaryShape(withWidgets: pages[page + 1].contains(where: \.isWidget) || overflow.isWidget)
-            let nextGrid = HomePageGrid(items: pages[page + 1], widgets: widgets, folders: folders,
-                                        columns: nextShape.columns, rows: nextShape.rows, cells: cells)
-            let overflowSpan = HomePageGrid.span(of: overflow, widgets: widgets, folders: folders)
-            place(overflow, onPage: page + 1, atPlace: nextGrid.firstFreePlace(span: overflowSpan) ?? 0)
-        }
-    }
-
-    /// Gives every page item the cell its place already is, for the
-    /// ones without one, and forgets the cells of items no longer on a
-    /// page. A layout saved before cells came opens exactly as it
-    /// looked, and from then on its icons can be left with gaps.
-    mutating func materializeCells() {
-        var onPages = Set<String>()
-        for page in pages.indices {
-            let shape = Self.primaryShape(withWidgets: pages[page].contains(where: \.isWidget))
-            let grid = HomePageGrid(items: pages[page], widgets: widgets, folders: folders,
-                                    columns: shape.columns, rows: shape.rows, cells: cells)
-            for (index, item) in pages[page].enumerated() {
-                onPages.insert(item.id)
-                if cells[item.id] == nil, let origin = grid.origins[index] {
-                    cells[item.id] = HomeCell(column: origin % shape.columns, row: origin / shape.columns)
-                }
-            }
-        }
-        cells = cells.filter { onPages.contains($0.key) }
-    }
-
     /// Makes a folder where `target` is, on a page or in the dock, holding
     /// `target` and then `item`, which leaves wherever it was. Returns the
     /// folder's icon, or nil, leaving the layout as it was, when `target` isn't
@@ -445,7 +376,6 @@ struct HomeLayout: Codable, Equatable, Sendable {
             return nil
         }
         var updated = self
-        let targetCell = updated.cells[target.id]
         updated.remove(item)
         let id = UUID().uuidString
         let folder = HomeItem.folder(id)
@@ -453,11 +383,9 @@ struct HomeLayout: Codable, Equatable, Sendable {
         case .dock(let index)?:
             updated.dock[index] = folder
         case .page(let page, let index)?:
-            updated.pages[page][index] = folder
             // The folder stands where its first icon stood.
-            updated.cells[folder.id] = targetCell
-            updated.cells[target.id] = nil
-        case .folder?, .pageCell?, nil:
+            updated.pages[page][index] = folder
+        case .folder?, nil:
             return nil
         }
         updated.folders[id] = HomeFolder(name: name, items: [target, item])
@@ -483,9 +411,6 @@ struct HomeLayout: Codable, Equatable, Sendable {
         for page in pages.indices {
             pages[page].removeAll(where: isEmptyFolder)
         }
-        for id in empty {
-            cells[HomeItem.folder(id).id] = nil
-        }
     }
 
     /// The layout with an item moved to a slot, as it would look if dropped
@@ -502,10 +427,9 @@ struct HomeLayout: Codable, Equatable, Sendable {
     }
 
     /// The layout with an item moved to a slot and the items that joined it
-    /// right after it, in order, as iOS puts down a stack of icons: on a
-    /// page, each takes the next free cell after the one before it. One
+    /// right after it, in order, as iOS puts down a stack of icons. One
     /// that doesn't fit there, past a full dock or a folder in a folder,
-    /// goes to the first free cell instead.
+    /// goes to the next free place instead.
     func moving(_ item: HomeItem, with extras: [HomeItem], to slot: HomeSlot) -> HomeLayout {
         guard !extras.isEmpty else {
             return moving(item, to: slot)
@@ -518,28 +442,8 @@ struct HomeLayout: Codable, Equatable, Sendable {
         guard var last = moved.slot(of: item) else {
             return moved
         }
-        var previous = item
         for extra in extras {
-            if case .page(let page, _)? = moved.slot(of: previous) {
-                // The next free cell after the icon before it on the page.
-                let shape = Self.primaryShape(withWidgets: moved.pages[page].contains(where: \.isWidget) || extra.isWidget)
-                let grid = HomePageGrid(items: moved.pages[page], widgets: moved.widgets, folders: moved.folders,
-                                        columns: shape.columns, rows: shape.rows, cells: moved.cells)
-                let span = HomePageGrid.span(of: extra, widgets: moved.widgets, folders: moved.folders)
-                let after = moved.slot(of: previous).flatMap { slot -> Int? in
-                    guard case .page(_, let index) = slot, index < grid.origins.count else {
-                        return nil
-                    }
-                    return grid.origins[index]
-                } ?? 0
-                if let free = grid.firstFreePlace(span: span, from: after + 1) ?? grid.firstFreePlace(span: span) {
-                    moved.insert(extra, at: .pageCell(page, column: free % shape.columns, row: free / shape.columns))
-                } else {
-                    moved.append(extra)
-                }
-                previous = extra
-                last = moved.slot(of: extra) ?? last.following
-            } else if moved.insert(extra, at: last.following) {
+            if moved.insert(extra, at: last.following) {
                 last = moved.slot(of: extra) ?? last.following
             } else {
                 moved.append(extra)
@@ -560,105 +464,21 @@ struct HomeLayout: Codable, Equatable, Sendable {
     }
 
     /// Moves each page's overflow on to the next pages, as after a widget
-    /// grew, except that `kept`, the widget that grew, stays in its cell,
-    /// as iOS keeps a widget being resized where it is: the icons its
-    /// new block covers move to the next places that fit them, and the
-    /// ones that fit nowhere go to the next page.
+    /// grew, except that `kept`, the widget that grew, stays on its page, as
+    /// iOS keeps a widget being resized where it is: the items after it go
+    /// to the next page first, then those before it, last first, until it
+    /// fits. Packing then re-derives every origin from the order.
     mutating func respill(keeping kept: HomeItem) {
         if case .page(let page, _)? = slot(of: kept) {
-            normalizePage(page, keeping: kept)
+            while !fits(pages[page]), let index = pages[page].lastIndex(where: { $0 != kept }) {
+                let overflow = pages[page].remove(at: index)
+                if page + 1 == pages.count {
+                    pages.append([])
+                }
+                pages[page + 1].insert(overflow, at: 0)
+            }
         }
         respill()
-    }
-
-    /// Puts a page's icons back in order after something on it changed
-    /// size: the kept item first, in its cell, then the rest in reading
-    /// order, each keeping its cell where it still fits and taking the
-    /// first place at or after it that does where it doesn't. One that
-    /// fits nowhere goes to the next page's first free cell.
-    private mutating func normalizePage(_ page: Int, keeping kept: HomeItem? = nil) {
-        materializeCells()
-        let shape = Self.primaryShape(withWidgets: pages[page].contains(where: \.isWidget))
-        let grid = HomePageGrid(items: pages[page], widgets: widgets, folders: folders,
-                                columns: shape.columns, rows: shape.rows, cells: cells)
-        var occupants = [String?](repeating: nil, count: shape.columns * shape.rows)
-        func fitsAt(_ placed: HomeItem, _ place: Int) -> Bool {
-            let span = HomePageGrid.span(of: placed, widgets: widgets, folders: folders)
-            let column = place % shape.columns
-            let row = place / shape.columns
-            guard place >= 0, column + span.columns <= shape.columns, row + span.rows <= shape.rows else {
-                return false
-            }
-            if span.columns > 1, column % 2 != 0 {
-                return false
-            }
-            return (0..<span.rows).allSatisfy { down in
-                (0..<span.columns).allSatisfy { across in
-                    occupants[(row + down) * shape.columns + column + across] == nil
-                }
-            }
-        }
-        func mark(_ placed: HomeItem, at place: Int) {
-            let span = HomePageGrid.span(of: placed, widgets: widgets, folders: folders)
-            for down in 0..<span.rows {
-                for across in 0..<span.columns {
-                    occupants[(place / shape.columns + down) * shape.columns + place % shape.columns + across] = placed.id
-                }
-            }
-        }
-        var assigned: [String: Int] = [:]
-        var spilled: [HomeItem] = []
-        let standing = pages[page].enumerated().compactMap { index, item -> (item: HomeItem, origin: Int)? in
-            grid.origins[index].map { (item, $0) }
-        }
-        // The kept item stands first, in its cell where its new span
-        // still starts there, else at the first place that fits it.
-        var order = standing
-        if let kept, let keptIndex = order.firstIndex(where: { $0.item == kept }) {
-            order.insert(order.remove(at: keptIndex), at: 0)
-        }
-        for entry in order {
-            let span = HomePageGrid.span(of: entry.item, widgets: widgets, folders: folders)
-            var placed: Int?
-            if fitsAt(entry.item, entry.origin) {
-                placed = entry.origin
-            } else {
-                for candidate in entry.origin..<(shape.columns * shape.rows) where fitsAt(entry.item, candidate) {
-                    placed = candidate
-                    break
-                }
-                if placed == nil {
-                    for candidate in 0..<(shape.columns * shape.rows) where fitsAt(entry.item, candidate) {
-                        placed = candidate
-                        break
-                    }
-                }
-            }
-            _ = span
-            if let placed {
-                assigned[entry.item.id] = placed
-                mark(entry.item, at: placed)
-            } else {
-                spilled.append(entry.item)
-            }
-        }
-        for (id, place) in assigned {
-            cells[id] = HomeCell(column: place % shape.columns, row: place / shape.columns)
-        }
-        pages[page] = pages[page]
-            .filter { !spilled.contains($0) }
-            .sorted { (assigned[$0.id] ?? .max) < (assigned[$1.id] ?? .max) }
-        for overflow in spilled {
-            cells[overflow.id] = nil
-            if page + 1 == pages.count {
-                pages.append([])
-            }
-            let nextShape = Self.primaryShape(withWidgets: pages[page + 1].contains(where: \.isWidget) || overflow.isWidget)
-            let nextGrid = HomePageGrid(items: pages[page + 1], widgets: widgets, folders: folders,
-                                        columns: nextShape.columns, rows: nextShape.rows, cells: cells)
-            let overflowSpan = HomePageGrid.span(of: overflow, widgets: widgets, folders: folders)
-            place(overflow, onPage: page + 1, atPlace: nextGrid.firstFreePlace(span: overflowSpan) ?? 0)
-        }
     }
 
     /// Takes a widget off the Home Screen for good, its settings too.
@@ -735,16 +555,13 @@ struct HomeLayout: Codable, Equatable, Sendable {
         folders = keptFolders
         widgets = widgets.filter { placed.contains(.widget($0.key)) }
         // Folders saved at a size no longer offered come back 2×2
-        // (4×4, retired in 2.0.0.45, comes back 4×2), and every
-        // icon takes the cell its place already is.
+        // (4×4, retired in 2.0.0.45, comes back 4×2).
         for id in Array(folders.keys) where folders[id]?.size == .oneByTwo || folders[id]?.size == .twoByOne {
             folders[id]?.size = .twoByTwo
         }
         for id in Array(folders.keys) where folders[id]?.size == .fourByFour {
             folders[id]?.size = .fourByTwo
         }
-        materializeCells()
-
         // A layout saved by a different build could hold more than fits.
         while dock.count > Self.dockCapacity {
             let extra = dock.removeLast()
@@ -776,27 +593,19 @@ struct HomeLayout: Codable, Equatable, Sendable {
         }
     }
 
-    /// Moves a page's overflow onto the following pages: the icons that
-    /// no longer fit take the next pages' first free cells, and on from
-    /// there while the next page overflows in turn.
+    /// Moves a page's overflow onto the following pages: as many of its last
+    /// items as it takes for it to fit, a widget's growth pushing out several,
+    /// and on from there while the next page overflows in turn.
     private mutating func spill(from page: Int) {
         var page = page
         while page < pages.count, !fits(pages[page]) {
-            let countBefore = pages[page].count
-            normalizePage(page)
-            if pages[page].count == countBefore, !fits(pages[page]), pages[page].count > 1 {
-                // The page fits its own grid but not a turned one, and
-                // normalizing changed nothing: its last icon goes on.
+            // A page keeps its first item, which always fits on its own.
+            while !fits(pages[page]), pages[page].count > 1 {
                 let overflow = pages[page].removeLast()
-                cells[overflow.id] = nil
                 if page + 1 == pages.count {
                     pages.append([])
                 }
-                let nextShape = Self.primaryShape(withWidgets: pages[page + 1].contains(where: \.isWidget) || overflow.isWidget)
-                let nextGrid = HomePageGrid(items: pages[page + 1], widgets: widgets, folders: folders,
-                                            columns: nextShape.columns, rows: nextShape.rows, cells: cells)
-                let span = HomePageGrid.span(of: overflow, widgets: widgets, folders: folders)
-                place(overflow, onPage: page + 1, atPlace: nextGrid.firstFreePlace(span: span) ?? 0)
+                pages[page + 1].insert(overflow, at: 0)
             }
             page += 1
         }
