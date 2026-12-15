@@ -26,7 +26,7 @@ Crowdin 项目：[![Crowdin](https://badges.crowdin.net/livecontainer/localized.
 
 
 # 安装
-**LiveContainer 提供独立版和内置 SideStore 版。[请在此阅读安装指南](https://livecontainer.github.io/docs/installation)**
+**zContainer 通过 AltStore / SideStore 源安装，也可直接下载 IPA。[请在此阅读安装指南](https://livecontainer.github.io/docs/installation)**
 
 如遇任何问题，请[在此阅读常见问题](https://livecontainer.github.io/docs/faq)
 
@@ -37,12 +37,12 @@ Crowdin 项目：[![Crowdin](https://badges.crowdin.net/livecontainer/localized.
 稳定版
 </td>
 <td>
-<a href="https://stikstore.app/altdirect/?url=https://github.com/LiveContainer/LiveContainer/releases/download/1.0/apps.json&exclude=livecontainer" target="_blank">
+<a href="https://stikstore.app/altdirect/?url=https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/apps.json&exclude=livecontainer" target="_blank">
    <img src="https://raw.githubusercontent.com/StikStore/altdirect/refs/heads/main/assets/png/AltSource_Blue.png" alt="Add AltSource" width="200"/>
 </a>
 </td>
 <td>
-<a href="https://github.com/LiveContainer/LiveContainer/releases/latest/download/LiveContainer.ipa" target="_blank">
+<a href="https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa" target="_blank">
    <img src="https://raw.githubusercontent.com/StikStore/altdirect/refs/heads/main/assets/png/Download_Blue.png" alt="Download .ipa" width="200"/>
 </a>
 </td>
@@ -52,22 +52,18 @@ Crowdin 项目：[![Crowdin](https://badges.crowdin.net/livecontainer/localized.
 每夜版
 </td>
 <td>
-<a href="https://stikstore.app/altdirect/?url=https://github.com/LiveContainer/LiveContainer/releases/download/nightly/apps_nightly.json&exclude=livecontainer" target="_blank">
+<a href="https://stikstore.app/altdirect/?url=https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/apps.json&exclude=livecontainer" target="_blank">
    <img src="https://raw.githubusercontent.com/StikStore/altdirect/refs/heads/main/assets/png/AltSource_Blue.png" alt="Add AltSource" width="200"/>
 </a>
 </td>
 <td>
-<a href="https://github.com/LiveContainer/LiveContainer/releases/download/nightly/LiveContainer.ipa" target="_blank">
+<a href="https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa" target="_blank">
    <img src="https://raw.githubusercontent.com/StikStore/altdirect/refs/heads/main/assets/png/Download_Blue.png" alt="Download .ipa" width="200"/>
 </a>
 </td>
 </tr>
 </table>
 
-### LiveContainer+SideStore
-|稳定版|每夜版|
-|:-:|:-:|
-|<a href="https://github.com/LiveContainer/LiveContainer/releases/latest/download/LiveContainer+SideStore.ipa" target="_blank"><img src="https://raw.githubusercontent.com/StikStore/altdirect/refs/heads/main/assets/png/Download_Blue.png" alt="Download .ipa" width="200" /></a>|<a href="https://github.com/LiveContainer/LiveContainer/releases/download/nightly/LiveContainer+SideStore.ipa" target="_blank"><img src="https://raw.githubusercontent.com/StikStore/altdirect/refs/heads/main/assets/png/Download_Blue.png" alt="Download .ipa" width="200" /></a>|
 
 
 ## 系统要求
