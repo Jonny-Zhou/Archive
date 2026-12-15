@@ -1,5 +1,4 @@
 @import UIKit;
-@import ImageIO;
 #import "LCSharedUtils.h"
 #import "UIKitPrivate.h"
 #import "../LiveContainer/utils.h"
@@ -36,130 +35,9 @@ static void LCPostWindowTouched(void) {
     }
 }
 
-/// Keeps a picture of this app's screen for its next launch
-/// cover (2.0.0.49), the way iOS keeps an app's last screen
-/// to zoom from. A single-task guest is the only one who can
-/// take it — zContainer's own process is gone by then — so
-/// the guest takes it itself as it leaves the foreground,
-/// half-size and HEIC-compressed into the app group's
-/// caches under the name zContainer's cover reads. The
-/// twenty most recently used guests keep theirs.
-static void ZCCaptureLaunchSnapshot(void) {
-    static NSTimeInterval lastCapture = 0;
-    NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
-    if(now - lastCapture < 3) {
-        return;
-    }
-    UIWindow *window = nil;
-    for(UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
-        if(![scene isKindOfClass:UIWindowScene.class]) {
-            continue;
-        }
-        for(UIWindow *candidate in ((UIWindowScene *)scene).windows) {
-            if(candidate.isKeyWindow) {
-                window = candidate;
-                break;
-            }
-        }
-        if(window) {
-            break;
-        }
-    }
-    if(!window || CGRectIsEmpty(window.bounds)) {
-        return;
-    }
-    UIView *still = [window snapshotViewAfterScreenUpdates:NO];
-    if(!still) {
-        return;
-    }
-    lastCapture = now;
-    CGSize size = CGSizeMake(MAX(window.bounds.size.width / 2, 1), MAX(window.bounds.size.height / 2, 1));
-    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
-    format.scale = 1;
-    format.opaque = YES;
-    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size format:format];
-    UIImage *image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
-        [still drawViewHierarchyInRect:CGRectMake(0, 0, size.width, size.height) afterScreenUpdates:NO];
-    }];
-    CGImageRef picture = image.CGImage;
-    if(!picture) {
-        return;
-    }
-    NSMutableData *data = [NSMutableData data];
-    CGImageDestinationRef destination = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)data, CFSTR("public.heic"), 1, NULL);
-    if(!destination) {
-        destination = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)data, CFSTR("public.jpeg"), 1, NULL);
-    }
-    if(!destination) {
-        return;
-    }
-    CGImageDestinationAddImage(destination, picture, (__bridge CFDictionaryRef)@{(__bridge NSString *)kCGImageDestinationLossyCompressionQuality: @0.7});
-    BOOL encoded = CGImageDestinationFinalize(destination);
-    CFRelease(destination);
-    if(!encoded || data.length == 0) {
-        return;
-    }
-    // The class lives in the host binary this dylib is
-    // injected into; TweakLoader doesn't link it, so it is
-    // found by name at runtime.
-    Class sharedUtils = NSClassFromString(@"LCSharedUtils");
-    NSURL *group = sharedUtils ? [sharedUtils performSelector:@selector(appGroupPath)] : nil;
-    if(!group) {
-        return;
-    }
-    NSURL *dir = [group URLByAppendingPathComponent:@"LiveContainer/Library/Caches/ZCLaunchSnapshots"];
-    [[NSFileManager defaultManager] createDirectoryAtURL:dir withIntermediateDirectories:YES attributes:nil error:nil];
-    NSString *bundle = NSBundle.mainBundle.bundlePath.lastPathComponent;
-    const char *home = getenv("HOME");
-    NSString *container = home ? @(home).lastPathComponent : @"";
-    if(bundle.length == 0 || container.length == 0) {
-        return;
-    }
-    NSString *name = [NSString stringWithFormat:@"%@__%@.heic",
-        [bundle stringByReplacingOccurrencesOfString:@"/" withString:@"_"],
-        [container stringByReplacingOccurrencesOfString:@"/" withString:@"_"]];
-    NSURL *file = [dir URLByAppendingPathComponent:name];
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-        if(![data writeToURL:file atomically:YES]) {
-            return;
-        }
-        // Past twenty guests, the least recent pictures go.
-        NSArray<NSURL *> *files = [[NSFileManager defaultManager] contentsOfDirectoryAtURL:dir
-                                                                includingPropertiesForKeys:@[NSURLContentModificationDateKey]
-                                                                                   options:0
-                                                                                     error:nil];
-        NSMutableArray<NSURL *> *pictures = [NSMutableArray array];
-        for(NSURL *candidate in files) {
-            if([candidate.pathExtension isEqualToString:@"heic"]) {
-                [pictures addObject:candidate];
-            }
-        }
-        if(pictures.count <= 20) {
-            return;
-        }
-        [pictures sortUsingComparator:^NSComparisonResult(NSURL *a, NSURL *b) {
-            NSDate *da = nil, *db = nil;
-            [a getResourceValue:&da forKey:NSURLContentModificationDateKey error:nil];
-            [b getResourceValue:&db forKey:NSURLContentModificationDateKey error:nil];
-            return [da compare:db];
-        }];
-        for(NSURL *stale in [pictures subarrayWithRange:NSMakeRange(0, pictures.count - 20)]) {
-            [[NSFileManager defaultManager] removeItemAtURL:stale error:nil];
-        }
-    });
-}
-
 __attribute__((constructor))
 static void UIKitGuestHooksInit() {
     if(!NSUserDefaults.lcGuestAppId) return;
-    // The launch-cover picture (2.0.0.49): taken as the app
-    // leaves the foreground, when its last screen is whole.
-    [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationWillResignActiveNotification
-                                                      object:nil
-                                                       queue:[NSOperationQueue mainQueue]
-                                                  usingBlock:^(NSNotification *note) {
-        ZCCaptureLaunchSnapshot();
-    }];
     swizzle(UIApplication.class, @selector(_applicationOpenURLAction:payload:origin:), @selector(hook__applicationOpenURLAction:payload:origin:));
     swizzle(UIApplication.class, @selector(_connectUISceneFromFBSScene:transitionContext:), @selector(hook__connectUISceneFromFBSScene:transitionContext:));
     swizzle(UIApplication.class, @selector(openURL:options:completionHandler:), @selector(hook_openURL:options:completionHandler:));

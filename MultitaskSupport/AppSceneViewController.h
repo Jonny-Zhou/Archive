@@ -44,9 +44,6 @@ API_AVAILABLE(ios(16.0))
 - (void)updateSettingsWithBlock:(void(^)(UIMutableApplicationSceneSettings *settings))block;
 - (void)appTerminationCleanUp;
 - (void)terminate;
-/// Keeps a picture of the guest's screen for its next launch
-/// cover (2.0.0.49), while the picture is still on screen.
-- (void)captureLaunchSnapshotWithReason:(NSString *)reason;
 - (void)openURLScheme:(NSString *)urlString;
 - (void)handleStatusBarTapAction:(UIAction *)action;
 - (BOOL)usesHostingControllerAPI;

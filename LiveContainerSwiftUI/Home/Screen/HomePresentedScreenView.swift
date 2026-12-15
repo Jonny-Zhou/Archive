@@ -237,38 +237,13 @@ private final class PresentedNavigationTransparencyView: UIView {
         }
         transitionSeenAt = nil
         for controller in controllers {
-            if let navigation = controller as? UINavigationController {
+            if controller is UINavigationController {
                 clear(controller.view)
                 for page in controller.children {
                     clear(page.view)
                 }
-                clearBarBackground(navigation.navigationBar)
             }
         }
-    }
-
-    /// Takes the navigation bar's own frosted background
-    /// away (2.0.0.49): the solid slab it painted — tall,
-    /// hard-edged, half-covering the first card — is
-    /// replaced by each page's scroll-edge gradient
-    /// (ZCScrollEdgeTop), so the bar itself must paint
-    /// nothing. Set once per bar, and only here, where the
-    /// transition guard above has already said no
-    /// transition is running: appearance changes mid-push
-    /// are the freeze class the guard exists for.
-    private static var barClearedKey: UInt8 = 0
-
-    private func clearBarBackground(_ bar: UINavigationBar) {
-        guard objc_getAssociatedObject(bar, &Self.barClearedKey) == nil else {
-            return
-        }
-        objc_setAssociatedObject(bar, &Self.barClearedKey, true, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-        let appearance = UINavigationBarAppearance()
-        appearance.configureWithTransparentBackground()
-        appearance.shadowColor = .clear
-        bar.standardAppearance = appearance
-        bar.scrollEdgeAppearance = appearance
-        bar.compactAppearance = appearance
     }
 
     /// A transition outlived a second: write where every

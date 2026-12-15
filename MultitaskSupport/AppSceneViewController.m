@@ -33,7 +33,6 @@
 @property(nonatomic) NSDate *firstFrameWatchStart;
 @property(nonatomic) NSDate *sceneForegroundAt;
 @property(nonatomic) BOOL firstFrameFired;
-@property(nonatomic) id backgroundSnapshotObserver;
 @end
 
 @implementation AppSceneViewController
@@ -273,17 +272,6 @@
     [self.hostScene _registerSettingsDiffActionArray:@[self] forKey:self.settingsDiffKey];
 
     [self beginFirstFrameWatch];
-
-    // The guest's picture is kept as zContainer backgrounds
-    // (2.0.0.49): the last screen before the app switcher is
-    // the one its next launch cover should show.
-    __weak typeof(self) weakSelfForBackground = self;
-    self.backgroundSnapshotObserver = [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidEnterBackgroundNotification
-                                                      object:nil
-                                                       queue:[NSOperationQueue mainQueue]
-                                                  usingBlock:^(NSNotification *note) {
-        [weakSelfForBackground captureLaunchSnapshotWithReason:@"background"];
-    }];
 }
 
 /// Watches for the guest's first rendered frame (2.0.0.48), so
@@ -386,30 +374,9 @@
     if(handler) {
         dispatch_async(dispatch_get_main_queue(), handler);
     }
-    // A picture shortly after the first frame (2.0.0.49), so
-    // even a guest that is killed without closing cleanly
-    // leaves one for its next launch cover.
-    __weak typeof(self) weakSelf = self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        [weakSelf captureLaunchSnapshotWithReason:@"firstframe"];
-    });
-}
-
-/// Keeps the guest's current picture for its next launch
-/// cover (2.0.0.49). Only a guest that has rendered counts:
-/// before its first frame the scene is black, and a black
-/// picture would cover the next launch with nothing.
-- (void)captureLaunchSnapshotWithReason:(NSString *)reason {
-    if(!self.firstFrameFired || !self.isAppRunning) {
-        return;
-    }
-    [ZCSnapshotStore captureView:self.contentView bundleId:self.bundleId container:self.dataUUID reason:reason];
 }
 
 - (void)terminate {
-    // The picture goes first, while the guest still shows
-    // one (2.0.0.49).
-    [self captureLaunchSnapshotWithReason:@"close"];
     if(self.isAppRunning) {
         [self.extension _kill:SIGTERM];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
@@ -519,10 +486,6 @@
     }
     _isAppTerminationCleanUpCalled = true;
     [self stopFirstFrameWatch];
-    if(self.backgroundSnapshotObserver) {
-        [[NSNotificationCenter defaultCenter] removeObserver:self.backgroundSnapshotObserver];
-        self.backgroundSnapshotObserver = nil;
-    }
     dispatch_async(dispatch_get_main_queue(), ^{
         if(self.sceneID) {
             [[PrivClass(FBSceneManager) sharedInstance] destroyScene:self.sceneID withTransitionContext:nil];

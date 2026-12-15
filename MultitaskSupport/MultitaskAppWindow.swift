@@ -191,15 +191,7 @@ struct MultitaskAppWindow: View {
                             DataManager.shared.model.pidCallback = nil
                         }
                     }, onFirstFrame: {
-                        // A kept picture hands off quicker
-                        // (2.0.0.49): it already looks like the
-                        // guest, so a short crossfade hides the
-                        // swap; the icon cover fades as before.
-                        let source = ZCSnapshotStore.coverSource(
-                            bundleId: appInfo.bundleId, container: appInfo.dataUUID)
-                        let fade = source == "snapshot" ? 0.15 : 0.25
-                        ZCLaunchLog.record("cover handoff crossfade=\(fade) source=\(source) bundle=\(appInfo.bundleId)")
-                        withAnimation(.easeOut(duration: fade)) {
+                        withAnimation(.easeOut(duration: 0.25)) {
                             coverVisible = false
                         }
                     })
@@ -211,7 +203,7 @@ struct MultitaskAppWindow: View {
                         bundleId: appInfo.bundleId, isDark: colorScheme == .dark)))
                     .overlay {
                         if coverVisible {
-                            ZCLaunchCoverView(bundleId: appInfo.bundleId, container: appInfo.dataUUID, isDark: colorScheme == .dark)
+                            ZCLaunchCoverView(bundleId: appInfo.bundleId, isDark: colorScheme == .dark)
                                 .transition(.opacity)
                         }
                     }

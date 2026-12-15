@@ -69,39 +69,16 @@ struct HomeLaunchZoomView: View {
         let iconStartSize = SharedModel.isPhone ? source.width : metrics.iconSize
         let iconSize = HomeZoomAnimation.lerp(iconStartSize, HomeZoomAnimation.windowIconSize, q)
 
-        // The cover picture (2.0.0.49): the guest's last
-        // screen, or its launch picture, fills the card as it
-        // grows, so the interface itself seems to grow the
-        // way the built-in screens' does. The icon morphs
-        // into it and is gone by the time the card arrives;
-        // without a picture the icon stands on the cover as
-        // before.
-        let cover = ZCSnapshotStore.cover(
-            bundleId: zoom.app.appInfo.relativeBundlePath ?? "",
-            container: zoom.app.uiSelectedContainer?.folderName ?? "",
-            isDark: darkModeIcon)
-        let pictureOpacity = cover.image == nil ? 0 : Self.ramp(q, from: 0.2, to: 0.5)
-        let iconOpacity = cover.image == nil ? 1 : 1 - Self.ramp(q, from: 0.3, to: 0.6)
-
         ZStack {
-            Color(uiColor: cover.backgroundColor)
+            Color(uiColor: ZCLaunchCover.backgroundColor(
+                bundleId: zoom.app.appInfo.relativeBundlePath ?? "", isDark: darkModeIcon))
                 .frame(width: paintFrame.width, height: paintFrame.height)
                 .clipShape(RoundedRectangle(cornerRadius: settled ? metrics.displayCornerRadius : radius, style: .continuous))
                 .position(x: paintFrame.midX, y: paintFrame.midY)
-            if let picture = cover.image {
-                Image(uiImage: picture)
-                    .resizable()
-                    .scaledToFill()
-                    .frame(width: paintFrame.width, height: paintFrame.height)
-                    .clipShape(RoundedRectangle(cornerRadius: settled ? metrics.displayCornerRadius : radius, style: .continuous))
-                    .opacity(pictureOpacity)
-                    .position(x: paintFrame.midX, y: paintFrame.midY)
-            }
             // The icon content draws at the pages' icon size;
             // the morph scales it to the travelling size.
             HomeIconContent(item: zoom.item, app: zoom.app, metrics: metrics, showsLabel: false, darkModeIcon: darkModeIcon)
                 .scaleEffect(metrics.iconSize > 0 ? iconSize / metrics.iconSize : 1)
-                .opacity(iconOpacity)
                 .position(x: iconCenter.x, y: iconCenter.y)
         }
         .frame(width: target.width, height: target.height)
@@ -115,21 +92,8 @@ struct HomeLaunchZoomView: View {
         }
     }
 
-    /// A smooth 0→1 ramp of `q` between two progress marks,
-    /// for the cover picture arriving and the icon leaving.
-    private static func ramp(_ q: CGFloat, from: CGFloat, to: CGFloat) -> Double {
-        let t = min(max((q - from) / (to - from), 0), 1)
-        return Double(t * t * (3 - 2 * t))
-    }
-
     private func open() {
-        let bundle = zoom.app.appInfo.relativeBundlePath ?? ""
-        let cover = ZCSnapshotStore.cover(
-            bundleId: bundle,
-            container: zoom.app.uiSelectedContainer?.folderName ?? "",
-            isDark: darkModeIcon)
-        let age = cover.age.map { " age=\(Int($0))s" } ?? ""
-        ZCLaunchLog.record("zoom start bundle=\(bundle) cover=\(cover.source)\(age)")
+        ZCLaunchLog.record("zoom start bundle=\(zoom.app.appInfo.relativeBundlePath ?? "?")")
         if reduceMotion {
             withAnimation(.easeInOut(duration: 0.2), completionCriteria: .logicallyComplete) {
                 progress = 1

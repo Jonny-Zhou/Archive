@@ -720,12 +720,6 @@ final class AppLaunchCoordinator {
             return
         }
         removeApp(app: app)
-        // The app's kept launch pictures leave with it
-        // (2.0.0.49): a reinstall starts from its launch
-        // picture, not a stranger's screen.
-        if let bundleId = appInfo.relativeBundlePath {
-            ZCSnapshotStore.deleteSnapshots(bundleId: bundleId)
-        }
 
         guard deletingData else {
             return
