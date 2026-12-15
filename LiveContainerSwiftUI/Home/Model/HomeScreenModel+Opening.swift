@@ -87,6 +87,9 @@ extension HomeScreenModel {
             try? await Task.sleep(for: .seconds(3))
             if self?.launchZoom?.id == zoom.id {
                 self?.launchZoom = nil
+                // The launch zoom dimmed the Home Screen behind
+                // it; with no launch, the dimming goes too.
+                self?.presentedZoomProgress = 0
             }
         }
     }

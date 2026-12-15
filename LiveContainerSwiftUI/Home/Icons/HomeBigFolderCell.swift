@@ -5,27 +5,23 @@
 
 import SwiftUI
 
-/// A big folder on a page, and everything it does: a tap on its glass
-/// opens the folder, a tap on an icon in it opens that app, and a long
-/// press lifts it with its menu, whose size item picks how many places it
-/// takes. In edit mode it jiggles while on screen, its icons open nothing,
-/// a tap opens the folder, and it is moved by dragging it out of its menu,
-/// as a folder of one place is. Its name sits under it, as an icon's does.
+/// A folder on a page, as one self-contained component
+/// (2.0.0.45 rebuild): the cell owns a single displayed frame,
+/// animated by SwiftUI toward the target frame with the page's
+/// reflow spring, and every frame of that animation lays the
+/// tile out once — glass, icons, tap targets and name — from
+/// one HomeFolderTileLayout computed at the size it has
+/// reached, in the span it is heading to. The name is placed
+/// in the same layout under the tile, so it cannot detach;
+/// a frame with no area draws nothing at all, name included.
 ///
-/// The tile is one self-contained layout (2.0.0.44): the cell owns a
-/// single displayed frame, animated by SwiftUI toward the target frame
-/// with the page's reflow spring, and every frame of that animation
-/// lays the tile out once — glass, icons, tap targets and name — at
-/// the size it has reached, in the span it is heading to. Icons are
-/// placed by the tile's one layout function at the current size, so
-/// they move only as the size moves: nothing interpolates between
-/// two layouts, nothing extrapolates a frame, and the name is laid
-/// out in the same container as the tile, under it by construction,
-/// so it cannot detach and fly. (The rounds before interpolated
-/// icon placements between old and new layouts on a hand-sampled
-/// clock and extrapolated from-frames on retargets; the name ended
-/// up at the screen's corner, icons faded mid-blend, and tiles
-/// clipped at the page edge.)
+/// A tap on the glass opens the folder, a tap on an icon in a
+/// big tile opens that app, and a long press lifts it with its
+/// menu, whose size item picks how many places it takes
+/// (1×1, 2×2, 4×2). In edit mode it jiggles while on screen,
+/// its icons open nothing, a tap opens the folder, and it is
+/// moved by dragging it out of its menu, as a folder of one
+/// place is. Its name sits under it, as an icon's does.
 struct HomeBigFolderCell: View {
     /// The folder's item on the page.
     let item: HomeItem
@@ -99,12 +95,16 @@ struct HomeBigFolderCell: View {
     }
 
     /// The tile at the size it has reached: glass, icons,
-    /// tap targets and name in one layout.
+    /// tap targets and name from one layout.
     private var content: some View {
         let isMergeTarget = model.drag?.mergeTarget == item
         let frame = self.frame
         let size = frame.size
         let span = folder?.size.span ?? (columns: 1, rows: 1)
+        let items = folder?.items ?? []
+        // The one layout of this frame: the tile draws from
+        // it and the tap targets stand on it.
+        let layout = HomeFolderTileLayout(count: items.count, tileSize: size, span: span, metrics: metrics)
         let shape = RoundedRectangle(cornerRadius: metrics.folderTileCornerRadius(tileSize: size), style: .continuous)
 
         // A frame with no area draws nothing at all — the
@@ -119,7 +119,8 @@ struct HomeBigFolderCell: View {
                             folder: folder,
                             size: size,
                             metrics: metrics,
-                            darkModeIcon: darkModeIcon
+                            darkModeIcon: darkModeIcon,
+                            layout: layout
                         )
                         .contentShape(shape)
                         // The tile itself stays drawn for the dark Home Screen, as
@@ -132,20 +133,16 @@ struct HomeBigFolderCell: View {
                     // edit mode they open nothing: the whole tile is the folder's
                     // icon then, and a tap opens the folder. A folder of one
                     // place has no tappable icons either — its small icons are
-                    // part of its face, and a tap anywhere opens it. The tap
-                    // targets are placed by the same layout the tile draws,
-                    // at the size it has reached, so they track their icons.
+                    // part of its face, and a tap anywhere opens it.
                     if !model.isEditing, folder?.isBig == true {
-                        let items = folder?.items ?? []
-                        let placements = HomeFolderTile.placements(count: items.count, tileSize: size, span: span, metrics: metrics)
                         ForEach(Array(items.enumerated()), id: \.element.id) { index, inner in
-                            let placement = placements[index]
+                            let placement = layout.placements[index]
                             if placement.opacity > 0.5, placement.scale > 0.8 {
                                 Button {
                                     model.open(inner)
                                 } label: {
                                     Color.clear
-                                        .frame(width: placement.side, height: placement.side)
+                                        .frame(width: layout.side, height: layout.side)
                                         .contentShape(.rect)
                                 }
                                 .buttonStyle(HomeIconButtonStyle())
@@ -155,11 +152,10 @@ struct HomeBigFolderCell: View {
                         }
                         // The grid of the icons past the tile's slots opens
                         // the folder, as the glass around the icons does.
-                        if let overflowCenter = HomeFolderTile.overflowCenter(count: items.count, tileSize: size, span: span, metrics: metrics) {
-                            let side = placements.first?.side ?? CGFloat(metrics.iconSize)
+                        if let overflowCenter = layout.overflowCenter {
                             Button(action: open) {
                                 Color.clear
-                                    .frame(width: side, height: side)
+                                    .frame(width: layout.side, height: layout.side)
                                     .contentShape(.rect)
                             }
                             .buttonStyle(HomeIconButtonStyle())

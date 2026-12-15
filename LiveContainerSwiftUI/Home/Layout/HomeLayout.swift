@@ -70,6 +70,12 @@ struct HomeLayout: Codable, Equatable, Sendable {
         for id in Array(folders.keys) where folders[id]?.size == .oneByTwo || folders[id]?.size == .twoByOne {
             folders[id]?.size = .twoByTwo
         }
+        // 4×4 was retired in 2.0.0.45 (too little used): a folder
+        // saved at that size comes back 4×2, keeping every app in
+        // it and its place — shrinking only frees cells.
+        for id in Array(folders.keys) where folders[id]?.size == .fourByFour {
+            folders[id]?.size = .fourByTwo
+        }
         materializeCells()
     }
 
@@ -175,7 +181,8 @@ struct HomeLayout: Codable, Equatable, Sendable {
     static var offeredFolderSizes: [HomeFolderSize] {
         let shapes = gridShapes(withWidgets: true) + gridShapes(withWidgets: false)
         return HomeFolderSize.allCases.filter { size in
-            size != .oneByTwo && size != .twoByOne
+            // 4×4 retired in 2.0.0.45: too little used to keep.
+            size != .oneByTwo && size != .twoByOne && size != .fourByFour
                 && shapes.allSatisfy { size.fits(columns: $0.columns, rows: $0.rows) }
         }
     }
@@ -727,10 +734,14 @@ struct HomeLayout: Codable, Equatable, Sendable {
         }
         folders = keptFolders
         widgets = widgets.filter { placed.contains(.widget($0.key)) }
-        // Folders saved at a size no longer offered come back 2×2, and
-        // every icon takes the cell its place already is.
+        // Folders saved at a size no longer offered come back 2×2
+        // (4×4, retired in 2.0.0.45, comes back 4×2), and every
+        // icon takes the cell its place already is.
         for id in Array(folders.keys) where folders[id]?.size == .oneByTwo || folders[id]?.size == .twoByOne {
             folders[id]?.size = .twoByTwo
+        }
+        for id in Array(folders.keys) where folders[id]?.size == .fourByFour {
+            folders[id]?.size = .fourByTwo
         }
         materializeCells()
 

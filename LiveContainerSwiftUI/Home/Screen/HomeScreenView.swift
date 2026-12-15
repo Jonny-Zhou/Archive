@@ -72,10 +72,11 @@ struct HomeScreenView: View {
             // read as a shudder (2.0.0.44). Only the dimming
             // below plays.
 
-            // A screen zooming open over the Home Screen dims it a
-            // little, by the zoom's progress, over the whole screen.
+            // A screen or app zooming open over the Home Screen
+            // dims it a little, by the zoom's progress, over the
+            // whole screen (2.0.0.45: the shared zoom's dim).
             Color.black
-                .opacity(0.22 * Double(model.presentedZoomProgress))
+                .opacity(0.28 * Double(model.presentedZoomProgress))
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)

@@ -6,21 +6,83 @@
 import SwiftUI
 import UIKit
 
+/// The one open/close zoom every screen and app in zContainer
+/// shares (2.0.0.45), modeled on MimicStore's iOS-style zoom,
+/// which Jonny picked as the reference: the card's frame — not a
+/// scale — interpolates from the tapped icon's frame to the full
+/// screen, its corner radius interpolating from the icon's to the
+/// display's, the content laid out at its final size inside and
+/// revealed by the growing card as it fades in, the icon itself
+/// morphing toward the middle and fading out. Closing plays the
+/// same numbers backward, back into the icon it came from: from
+/// where it came, back to where it came. The frame leads the
+/// spring (an exponent curve), so the edges arrive early and
+/// never crawl the last points; a settle snap then pins the card
+/// exactly to the screen. The Home Screen behind only dims, by
+/// the same progress — it never scales (2.0.0.44). Guest apps
+/// open through HomeLaunchZoomView and multitask windows through
+/// their dock flyer, both on these same parameters.
+enum HomeZoomAnimation {
+    static let openSpring = Animation.spring(response: 0.42, dampingFraction: 0.86)
+    static let closeSpring = Animation.spring(response: 0.40, dampingFraction: 0.88)
+    /// When the settle snap pins the card to the screen; the
+    /// backstop snap follows this much later if the first missed.
+    static let settleDelay: TimeInterval = 0.30
+    static let settleBackstopDelay: TimeInterval = 0.45
+    /// How far the settled card's painting extends past the
+    /// screen's edges, so a missed snap's last points of
+    /// residual never show the dimmed desktop through; the
+    /// physical screen corners clip the excess away.
+    static let settlePaintExpansion: CGFloat = 3
+    /// The icon morphs to this size at the middle of the screen,
+    /// a little above center, as it fades out.
+    static let windowIconSize: CGFloat = 88
+    static let settingsIconSize: CGFloat = 120
+    static let iconCenterYOffset: CGFloat = -45
+    /// The content fades in over this stretch of the progress.
+    static let contentFadeStart: CGFloat = 0.35
+    static let contentFadeEnd: CGFloat = 0.70
+    /// The morphing icon fades out over this stretch.
+    static let iconFadeStart: CGFloat = 0.40
+    static let iconFadeEnd: CGFloat = 0.75
+    /// The frame's lead over the spring: q = 1-(1-p)^6, so at
+    /// p=0.5 the frame is within 0.6pt of full screen and the
+    /// edges never linger.
+    static let frameProgressExponent: CGFloat = 6.0
+
+    static func frameProgress(_ p: CGFloat) -> CGFloat {
+        let clamped = min(max(p, 0), 1)
+        if clamped >= 0.999 { return 1 }
+        return 1 - pow(1 - clamped, frameProgressExponent)
+    }
+
+    static func lerp(_ a: CGFloat, _ b: CGFloat, _ t: CGFloat) -> CGFloat {
+        a + (b - a) * t
+    }
+
+    static func lerpRect(_ a: CGRect, _ b: CGRect, _ t: CGFloat) -> CGRect {
+        CGRect(x: lerp(a.minX, b.minX, t), y: lerp(a.minY, b.minY, t),
+               width: lerp(a.width, b.width, t), height: lerp(a.height, b.height, t))
+    }
+
+    static func fade(_ p: CGFloat, from: CGFloat, to: CGFloat) -> Double {
+        Double(min(max((p - from) / (to - from), 0), 1))
+    }
+}
+
 /// A screen over the Home Screen, zooming out of its icon and back
-/// into it the way iOS opens an app: the screen grows from the icon's
-/// frame to fill the screen while its icon's artwork crossfades into
-/// it, the Home Screen receding a little behind it (HomeScreenView
-/// scales it by the same progress), and a swipe in from the left edge
-/// pulls it back toward the icon, letting go past a point to close
-/// it. The cover presenting this view doesn't animate and its
-/// background is clear, so the Home Screen shows around the growing
-/// screen the whole way — no frame of window background, white in
-/// Light Mode and black in Dark, ever shows, which the system's zoom
-/// transition left. With Reduce Motion the screen simply fades in
-/// place instead. (2.0.0.40 replaced the icon growth with a slight
-/// scale-and-fade; Jonny asked for the icon zoom back in 2.0.0.42,
-/// and for the close swipe to move to the left edge, where it can't
-/// be mistaken for scrolling a long page.)
+/// into it on the shared zoom above: the card grows from the
+/// icon's frame to fill the screen with the screen's content
+/// revealed inside it, and a swipe in from the left edge pulls
+/// it back toward the icon, letting go past a point to close it
+/// (the edge swipe is zContainer's own, where it can't be
+/// mistaken for scrolling a long page — 2.0.0.42). The cover
+/// presenting this view doesn't animate and its background is
+/// clear, so the Home Screen shows around the growing card the
+/// whole way — no frame of window background, white in Light
+/// Mode and black in Dark, ever shows, which the system's zoom
+/// transition left. With Reduce Motion the screen simply fades
+/// in place instead.
 struct HomeZoomPresentedView: View {
     /// Which screen to show.
     let screen: HomePresentedScreen
@@ -30,48 +92,68 @@ struct HomeZoomPresentedView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// How far the zoom has come, from 0 at the icon to 1 full screen.
     @State private var progress: CGFloat = 0
+    /// The settle snap has pinned the card to the screen.
+    @State private var settled = false
     /// The progress when an edge swipe began, or nil while none runs.
     @State private var dragStartProgress: CGFloat?
+    @State private var settleSnapWork: DispatchWorkItem?
+    @State private var settleBackstopWork: DispatchWorkItem?
 
     var body: some View {
         GeometryReader { geo in
-            let size = geo.size
-            let frame = sourceFrame(in: size)
-            let scale = zoomScale(frame: frame, size: size)
-            let offset = zoomOffset(frame: frame, size: size)
-            let radius = zoomRadius(frame: frame, scale: scale)
+            let target = CGRect(origin: .zero, size: geo.size)
+            let source = sourceFrame(in: geo.size)
+            let p = clampedProgress
+            let q = reduceMotion ? 1 : HomeZoomAnimation.frameProgress(p)
+            let frame = settled || reduceMotion ? target : HomeZoomAnimation.lerpRect(source, target, q)
+            let radius = settled || reduceMotion
+                ? displayRadius
+                : HomeZoomAnimation.lerp(iconRadius(source), displayRadius, q)
+            // Settled, the card paints a little past the screen's
+            // edges so no residual ever shows; the screen's own
+            // corners clip the excess.
+            let paintFrame = settled
+                ? frame.insetBy(dx: -HomeZoomAnimation.settlePaintExpansion,
+                                dy: -HomeZoomAnimation.settlePaintExpansion)
+                : frame
+            // The content stands at its final size and place; the
+            // card reveals it. Its offset keeps it aligned with
+            // the screen while the card is still growing.
+            let contentOffset = CGSize(width: target.midX - paintFrame.midX,
+                                       height: target.midY - paintFrame.midY)
 
             ZStack {
-                // The shape's opaque floor: the screen's own
-                // wallpaper background, at the same place and
-                // scale as the screen, never fading. The content
-                // fades in over it, so the growing shape is
-                // opaque in every frame and the Home Screen's
-                // icons never ghost through it (2.0.0.43; the
-                // content's own fade used to take the wallpaper
-                // with it, and the square artwork only covered
-                // the shape's middle band).
-                PresentedWallpaperBackground()
-                    .frame(width: size.width, height: size.height)
-                    .clipShape(RoundedRectangle(cornerRadius: radius / max(scale, 0.01), style: .continuous))
-                    .scaleEffect(scale, anchor: .center)
-                    .offset(offset)
-                    .allowsHitTesting(false)
+                ZStack {
+                    // The card's opaque floor: the screen's own
+                    // wallpaper background at its final size,
+                    // never fading, so the growing card is
+                    // opaque in every frame and the Home
+                    // Screen's icons never ghost through it
+                    // (2.0.0.43).
+                    PresentedWallpaperBackground()
+                        .frame(width: target.width, height: target.height)
+                        .offset(contentOffset)
+                        .allowsHitTesting(false)
 
-                HomePresentedScreenView(screen: screen)
-                    .opacity(contentOpacity)
-                    .clipShape(RoundedRectangle(cornerRadius: radius / max(scale, 0.01), style: .continuous))
-                    .scaleEffect(scale, anchor: .center)
-                    .offset(offset)
+                    HomePresentedScreenView(screen: screen)
+                        .frame(width: target.width, height: target.height)
+                        .offset(contentOffset)
+                        .opacity(contentOpacity)
+                        .allowsHitTesting(p > 0.85)
+                }
+                .frame(width: paintFrame.width, height: paintFrame.height)
+                .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+                .position(x: paintFrame.midX, y: paintFrame.midY)
 
-                if artworkOpacity > 0 {
-                    artwork(side: size.width * scale, radius: radius)
-                        .position(x: size.width / 2 + offset.width, y: size.height / 2 + offset.height)
-                        .opacity(artworkOpacity)
+                if !reduceMotion && iconOpacity > 0 {
+                    artwork(side: iconSize(source, q: q), radius: iconMorphRadius(source, q: q))
+                        .position(x: iconCenter(source, target: target, q: q).x,
+                                  y: iconCenter(source, target: target, q: q).y)
+                        .opacity(iconOpacity)
                         .allowsHitTesting(false)
                 }
             }
-            .frame(width: size.width, height: size.height)
+            .frame(width: geo.size.width, height: geo.size.height)
         }
         .ignoresSafeArea()
         .background {
@@ -100,6 +182,10 @@ struct HomeZoomPresentedView: View {
                 animateOut()
             }
         }
+        .onDisappear {
+            settleSnapWork?.cancel()
+            settleBackstopWork?.cancel()
+        }
     }
 
     // MARK: - The zoom's shape
@@ -118,71 +204,71 @@ struct HomeZoomPresentedView: View {
 
     /// The progress the geometry reads, held inside 0...1: a
     /// spring's overshoot past either end must not stretch the
-    /// shape past full screen or shrink it inside the icon.
+    /// card past full screen or shrink it inside the icon.
     private var clampedProgress: CGFloat {
         min(max(progress, 0), 1)
     }
 
-    /// The screen's scale at the zoom's progress: the icon's width
-    /// over the screen's at the start, full size at the end. With
-    /// Reduce Motion it stays full size and only the fade plays.
-    private func zoomScale(frame: CGRect, size: CGSize) -> CGFloat {
-        guard !reduceMotion else {
-            return 1
-        }
-        let start = frame.width / max(size.width, 1)
-        return start + (1 - start) * clampedProgress
+    private var displayRadius: CGFloat {
+        model.metrics?.displayCornerRadius ?? 0
     }
 
-    /// The screen's offset from the middle at the zoom's progress: at
-    /// the icon's center at the start, centered at the end.
-    private func zoomOffset(frame: CGRect, size: CGSize) -> CGSize {
-        guard !reduceMotion else {
-            return .zero
-        }
-        return CGSize(width: (frame.midX - size.width / 2) * (1 - clampedProgress),
-                      height: (frame.midY - size.height / 2) * (1 - clampedProgress))
+    private func iconRadius(_ source: CGRect) -> CGFloat {
+        model.metrics?.iconCornerRadius ?? source.width * HomeDesign.iconCornerFraction
     }
 
-    /// The screen's corner radius on screen: the icon's at the start,
-    /// the display's own once it fills the screen, so the card's
-    /// corners coincide with the screen's and never read as a
-    /// square cut across them (2.0.0.44; it used to run to 0).
-    private func zoomRadius(frame: CGRect, scale: CGFloat) -> CGFloat {
-        let screenRadius = model.metrics?.displayCornerRadius ?? 0
-        guard !reduceMotion else {
-            return screenRadius
-        }
-        let iconRadius = model.metrics?.iconCornerRadius ?? frame.width * HomeDesign.iconCornerFraction
-        return iconRadius + (screenRadius - iconRadius) * clampedProgress
-    }
-
-    /// The screen's own content fades in as it grows, over the
-    /// shape's opaque wallpaper floor: fully there a third of the
-    /// way in. With Reduce Motion the fade is the whole
-    /// transition, spread over all of it — over the same floor,
-    /// so the Home Screen never shows through the shape itself.
+    /// The screen's content fades in as the card arrives, over
+    /// the card's opaque floor. With Reduce Motion the fade is
+    /// the whole transition, spread over all of it — over the
+    /// same floor, so the Home Screen never shows through the
+    /// card itself.
     private var contentOpacity: Double {
         if reduceMotion {
             return Double(clampedProgress)
         }
-        return Double(min(max((clampedProgress - 0.05) / 0.25, 0), 1))
+        return HomeZoomAnimation.fade(clampedProgress,
+                                      from: HomeZoomAnimation.contentFadeStart,
+                                      to: HomeZoomAnimation.contentFadeEnd)
     }
 
-    /// The icon's artwork fades out early, while the shape is
-    /// still near the icon's size: gone by a third of the way.
-    /// Closing plays the same numbers backward, so the artwork
-    /// only returns once the shape has shrunk back near the
-    /// icon and slips into it — never as a large picture
-    /// hanging mid-screen (2.0.0.43).
-    private var artworkOpacity: Double {
-        guard !reduceMotion else {
-            return 0
-        }
-        return Double(1 - min(max((clampedProgress - 0.10) / 0.20, 0), 1))
+    /// The morphing icon fades out as the content arrives;
+    /// closing plays the same numbers backward, so the icon
+    /// returns only as the card shrinks back toward it.
+    private var iconOpacity: Double {
+        1 - HomeZoomAnimation.fade(clampedProgress,
+                                   from: HomeZoomAnimation.iconFadeStart,
+                                   to: HomeZoomAnimation.iconFadeEnd)
     }
 
-    /// The icon's artwork, growing with the screen until it fades.
+    private var isSettings: Bool {
+        if case .settings = screen { return true }
+        return false
+    }
+
+    /// Where the morphing icon ends: the middle of the screen, a
+    /// little above center (Settings' icon sits centered).
+    private func iconFinalCenter(_ target: CGRect) -> CGPoint {
+        CGPoint(x: target.midX,
+                y: isSettings ? target.midY : target.midY + HomeZoomAnimation.iconCenterYOffset)
+    }
+
+    private func iconCenter(_ source: CGRect, target: CGRect, q: CGFloat) -> CGPoint {
+        let end = iconFinalCenter(target)
+        return CGPoint(x: HomeZoomAnimation.lerp(source.midX, end.x, q),
+                       y: HomeZoomAnimation.lerp(source.midY, end.y, q))
+    }
+
+    private func iconSize(_ source: CGRect, q: CGFloat) -> CGFloat {
+        let end = isSettings ? HomeZoomAnimation.settingsIconSize : HomeZoomAnimation.windowIconSize
+        return HomeZoomAnimation.lerp(source.width, end, q)
+    }
+
+    private func iconMorphRadius(_ source: CGRect, q: CGFloat) -> CGFloat {
+        iconSize(source, q: q) * HomeDesign.iconCornerFraction
+    }
+
+    /// The icon's artwork, morphing toward the middle of the
+    /// screen as the card grows.
     @ViewBuilder
     private func artwork(side: CGFloat, radius: CGFloat) -> some View {
         switch screen {
@@ -205,15 +291,20 @@ struct HomeZoomPresentedView: View {
                 progress = 1
                 model.presentedZoomProgress = 1
             }
+            settled = true
         } else {
-            withAnimation(.spring(response: 0.42, dampingFraction: 0.92)) {
+            withAnimation(HomeZoomAnimation.openSpring) {
                 progress = 1
                 model.presentedZoomProgress = 1
             }
+            scheduleSettleSnap()
         }
     }
 
     private func animateOut() {
+        settleSnapWork?.cancel()
+        settleBackstopWork?.cancel()
+        settled = false
         let finish = { model.finishDismissingPresentedScreen() }
         if reduceMotion {
             withAnimation(.easeInOut(duration: 0.18), completionCriteria: .logicallyComplete) {
@@ -223,10 +314,7 @@ struct HomeZoomPresentedView: View {
                 finish()
             }
         } else {
-            // Critically damped going back: no overshoot past the
-            // icon, so the shape settles into it instead of
-            // bouncing around it.
-            withAnimation(.spring(response: 0.42, dampingFraction: 1.0), completionCriteria: .logicallyComplete) {
+            withAnimation(HomeZoomAnimation.closeSpring, completionCriteria: .logicallyComplete) {
                 progress = 0
                 model.presentedZoomProgress = 0
             } completion: {
@@ -235,10 +323,48 @@ struct HomeZoomPresentedView: View {
         }
     }
 
+    /// Pins the card exactly to the screen once the spring has
+    /// nearly arrived: the frame jumps the last fraction of a
+    /// point, invisibly, and the spring's long tail can never
+    /// leave an edge short. A backstop snap follows in case the
+    /// first was overtaken by an interruption.
+    private func scheduleSettleSnap() {
+        settleSnapWork?.cancel()
+        settleBackstopWork?.cancel()
+        let snap = DispatchWorkItem {
+            guard !model.isDismissingPresentedScreen, dragStartProgress == nil else { return }
+            withTransaction(.noAnimation) {
+                progress = 1
+                model.presentedZoomProgress = 1
+                settled = true
+            }
+        }
+        settleSnapWork = snap
+        DispatchQueue.main.asyncAfter(deadline: .now() + HomeZoomAnimation.settleDelay, execute: snap)
+        let backstop = DispatchWorkItem {
+            guard !model.isDismissingPresentedScreen, dragStartProgress == nil, progress > 0.9 else { return }
+            withTransaction(.noAnimation) {
+                progress = 1
+                model.presentedZoomProgress = 1
+                settled = true
+            }
+        }
+        settleBackstopWork = backstop
+        DispatchQueue.main.asyncAfter(
+            deadline: .now() + HomeZoomAnimation.settleDelay + HomeZoomAnimation.settleBackstopDelay,
+            execute: backstop
+        )
+    }
+
     // MARK: - Swiping it closed from the left edge
 
     private func dragChanged(_ translationX: CGFloat) {
         let start = dragStartProgress ?? progress
+        if dragStartProgress == nil {
+            settleSnapWork?.cancel()
+            settleBackstopWork?.cancel()
+            settled = false
+        }
         dragStartProgress = start
         let width = model.metrics?.size.width ?? 400
         // Dragging right shrinks the screen back toward its icon;
@@ -255,10 +381,11 @@ struct HomeZoomPresentedView: View {
         if !cancelled, progress < 0.55 || velocityX > 700 {
             model.dismissPresentedScreen()
         } else {
-            withAnimation(.spring(response: 0.42, dampingFraction: 0.92)) {
+            withAnimation(HomeZoomAnimation.openSpring) {
                 progress = 1
                 model.presentedZoomProgress = 1
             }
+            scheduleSettleSnap()
         }
     }
 }

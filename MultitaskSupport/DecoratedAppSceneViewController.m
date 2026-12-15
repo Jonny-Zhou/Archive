@@ -108,8 +108,9 @@ static const CGFloat LCStashFlingVelocity = 1100.0;
 static const CGFloat LCStashOffscreenShare = 0.45;
 /// Space between a window brought back out and the side it comes from.
 static const CGFloat LCStashReturnMargin = 6.0;
-/// How long a window takes to go into the multitask dock or come back out.
-static const NSTimeInterval LCDockAnimationDuration = 0.45;
+/// How long a window takes to go into the multitask dock or come back out:
+/// the shared zoom's spring spans (2.0.0.45).
+static const NSTimeInterval LCDockAnimationDuration = 0.40;
 /// How far into going into the dock a window starts to fade, and how far
 /// into coming back out it has faded in.
 static const CGFloat LCDockFadeShare = 0.35;
@@ -511,6 +512,11 @@ static NSNotificationName const LCWindowTouchedNotification = @"LCWindowTouchedN
 /// The picture of the window on its way into the multitask dock, while it
 /// goes.
 @property(nonatomic, weak) UIView *dockFlyer;
+/// The window's picture kept after it lands in the dock, so coming
+/// back out can grow the same picture from the icon (2.0.0.45).
+/// A hidden window can't be pictured reliably, so the picture is
+/// taken while the window is still on screen.
+@property(nonatomic, strong) UIView *dockPicture;
 /// Whether the scene's first settings have landed. Until they have, the
 /// window is still arriving: its frame and constraints settle at once,
 /// with no animation, so the app's first frame is already at the size
@@ -843,6 +849,8 @@ static NSNotificationName const LCWindowTouchedNotification = @"LCWindowTouchedN
 
     void (^landed)(BOOL) = ^(BOOL finished) {
         [flyer removeFromSuperview];
+        // Kept for the trip back out (2.0.0.45).
+        self.dockPicture = flyer;
     };
     CGRect icon = [MultitaskDockManager.shared iconFrameForAppUUID:self.dataUUID in:hostView];
     BOOL reduceMotion = UIAccessibilityIsReduceMotionEnabled();
@@ -857,15 +865,24 @@ static NSNotificationName const LCWindowTouchedNotification = @"LCWindowTouchedN
         } completion:landed];
         return;
     }
-    // Into its app's icon, as a Mac window goes into the Dock: it shrinks
-    // as it sets off, follows into the icon, and fades there.
+    // Into its app's icon, back where it opened from, on the shared
+    // zoom's close numbers (2.0.0.45): a spring (0.40, damping
+    // 0.88) shrinks it into the icon while its corners round from
+    // the window's radius to the icon's, and it fades only at the
+    // very end, as it slips in.
     CGFloat scale = [self scaleIntoRect:icon];
-    [UIView animateWithDuration:LCDockAnimationDuration delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
+    CGFloat iconRadius = MIN(icon.size.width, icon.size.height) * 0.26;
+    CABasicAnimation *radiusAnimation = [CABasicAnimation animationWithKeyPath:@"cornerRadius"];
+    radiusAnimation.fromValue = @(flyer.layer.cornerRadius);
+    radiusAnimation.toValue = @(scale > 0 ? iconRadius / scale : iconRadius);
+    radiusAnimation.duration = LCDockAnimationDuration;
+    radiusAnimation.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+    [flyer.layer addAnimation:radiusAnimation forKey:@"dockRadius"];
+    flyer.layer.cornerRadius = scale > 0 ? iconRadius / scale : iconRadius;
+    [UIView animateWithDuration:LCDockAnimationDuration delay:0 usingSpringWithDamping:0.88 initialSpringVelocity:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
         flyer.center = CGPointMake(CGRectGetMidX(icon), CGRectGetMidY(icon));
-    } completion:landed];
-    [UIView animateWithDuration:LCDockAnimationDuration delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
         flyer.transform = CGAffineTransformMakeScale(scale, scale);
-    } completion:nil];
+    } completion:landed];
     [UIView animateWithDuration:LCDockAnimationDuration * LCDockFadeShare delay:LCDockAnimationDuration * (1 - LCDockFadeShare) options:UIViewAnimationOptionCurveEaseIn animations:^{
         flyer.alpha = 0;
     } completion:nil];
@@ -911,13 +928,59 @@ static NSNotificationName const LCWindowTouchedNotification = @"LCWindowTouchedN
 
 - (void)restoreFromDock {
     // A window brought back before its picture reached the dock comes
-    // straight back out. It is simply there, at the frame it already
-    // has: growing out of its icon stretched the app on the way in.
+    // straight back out. Otherwise it grows out of its icon on the
+    // shared zoom's open numbers (2.0.0.45) — from where it came,
+    // as it went back: a picture of the window grows from the
+    // icon's frame to the window's, its corners rounding from the
+    // icon's to the window's, and the live window takes its place
+    // at the end. Growing the picture, not the window, keeps the
+    // app itself from being stretched on the way in.
     [self.dockFlyer removeFromSuperview];
+    self.dockFlyer = nil;
     [self.view.layer removeAllAnimations];
     self.view.transform = CGAffineTransformIdentity;
     self.view.alpha = 1;
-    self.view.hidden = NO;
+    UIView *hostView = self.view.superview;
+    CGRect icon = hostView ? [MultitaskDockManager.shared iconFrameForAppUUID:self.dataUUID in:hostView] : CGRectNull;
+    BOOL reduceMotion = UIAccessibilityIsReduceMotionEnabled();
+    // The picture kept from the trip in; without one (the window
+    // was never minimized this session) it simply appears.
+    UIView *flyer = (!CGRectIsNull(icon) && !reduceMotion && hostView) ? self.dockPicture : nil;
+    if (!flyer) {
+        self.view.hidden = NO;
+        return;
+    }
+    [flyer.layer removeAllAnimations];
+    CGFloat scale = [self scaleIntoRect:icon];
+    CGFloat iconRadius = MIN(icon.size.width, icon.size.height) * 0.26;
+    CGFloat windowRadius = self.view.layer.cornerRadius;
+    flyer.center = CGPointMake(CGRectGetMidX(icon), CGRectGetMidY(icon));
+    flyer.transform = CGAffineTransformMakeScale(scale, scale);
+    flyer.layer.cornerRadius = scale > 0 ? iconRadius / scale : iconRadius;
+    flyer.alpha = 0;
+    [hostView addSubview:flyer];
+    self.dockFlyer = flyer;
+    CABasicAnimation *radiusAnimation = [CABasicAnimation animationWithKeyPath:@"cornerRadius"];
+    radiusAnimation.fromValue = @(flyer.layer.cornerRadius);
+    radiusAnimation.toValue = @(windowRadius);
+    radiusAnimation.duration = 0.42;
+    radiusAnimation.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+    [flyer.layer addAnimation:radiusAnimation forKey:@"dockRadius"];
+    flyer.layer.cornerRadius = windowRadius;
+    __weak typeof(self) weakSelf = self;
+    [UIView animateWithDuration:0.42 delay:0 usingSpringWithDamping:0.86 initialSpringVelocity:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
+        flyer.center = weakSelf.view.center;
+        flyer.transform = CGAffineTransformIdentity;
+    } completion:^(BOOL finished) {
+        weakSelf.view.hidden = NO;
+        [flyer removeFromSuperview];
+        if (weakSelf.dockFlyer == flyer) {
+            weakSelf.dockFlyer = nil;
+        }
+    }];
+    [UIView animateWithDuration:0.42 * LCDockFadeShare delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
+        flyer.alpha = 1;
+    } completion:nil];
 }
 
 /// How much to shrink the window for it to fit in `rect`.

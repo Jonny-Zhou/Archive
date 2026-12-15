@@ -40,12 +40,6 @@ struct HomeFolder: Codable, Equatable, Sendable {
     var isBig: Bool {
         size != .oneByOne
     }
-
-    /// How many of its icons a big folder shows in its block: one to a
-    /// place. The rest show when the folder opens.
-    var shownIconCount: Int {
-        min(items.count, size.capacity)
-    }
 }
 
 extension HomeFolder {

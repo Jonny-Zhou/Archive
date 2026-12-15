@@ -127,25 +127,20 @@ extension HomeScreenModel {
     /// it out only makes room, until the icon has moved off it.
     private func followOnHomeScreen(center: CGPoint, finger: CGPoint, metrics: HomeMetrics) {
         bounceDockIfRefusing(at: center, metrics: metrics)
-        // A block — a widget or a big folder — reflows at
-        // once, with no hover delay and no merge to wait for
-        // (2.0.0.44): the target is the legal origin its frame
-        // overlaps most, recomputed on every follow tick, so
-        // the page makes room under the finger as iOS does
-        // instead of leaving the block sitting over its
-        // neighbours until a delay expires.
-        if let drag, isBlock(drag.item) {
-            cancelMerge()
-            let target = dropSlot(at: center, metrics: metrics)
-            pendingTarget = target
-            reflowTask?.cancel()
-            reflowTask = nil
-            if target != drag.target {
-                move(to: target)
-            }
-            updatePageTurn(at: finger, metrics: metrics)
-            return
-        }
+        // Every dragged item — icon, widget or big folder —
+        // follows the same path, the one upstream zContainer
+        // shipped (restored in 2.0.0.45): held over another
+        // icon it makes ready to merge, elsewhere the page
+        // makes room at the drop slot once the finger has
+        // hovered there a moment. The drop slot is picked by
+        // the nearest occupant with a keep-target hysteresis
+        // over its middle, so the target changes only when
+        // the finger genuinely crosses into the next place —
+        // the 2.0.0.44 block path picked the origin of
+        // maximum frame overlap on every tick, and for a wide
+        // block two origins overlap almost equally, so the
+        // target flickered and the page churned under the
+        // finger, reading as stuck and overlapping.
         let candidate = mergeCandidate(at: center, metrics: metrics)
         if candidate != blockedMerge {
             blockedMerge = nil
@@ -538,14 +533,15 @@ extension HomeScreenModel {
         }
         let page = page ?? 0
         let pageMetrics = others.metrics(forPage: page, on: metrics)
-        // A block lands at the legal origin its frame overlaps
-        // most: in bounds, on an even column when wider than
-        // one place, and never a cell its span can't start
-        // at — so the preview (which displaces whatever
-        // stands there) can never overlap (2.0.0.44).
-        if isBlock(drag.item) {
-            return blockTarget(for: drag.item, at: center, page: page, metrics: pageMetrics)
-        }
+        // Widgets and big folders land by the same rule as
+        // icons (2.0.0.45, upstream's): the occupant nearest
+        // the dragged item's placing point (a block's top
+        // left place), before it over its left half and after
+        // it over its right, keeping the current target over
+        // its middle. The layout's placement then snaps the
+        // block to a legal origin — in bounds, on an even
+        // column — and displaces whatever stands there, so
+        // the preview can never overlap.
         let place = pageMetrics.gridIndex(nearest: gridPoint(for: center, metrics: pageMetrics))
         let grid = others.grid(forPage: page, on: metrics)
         guard let occupantIndex = grid.item(covering: place),
@@ -610,41 +606,6 @@ extension HomeScreenModel {
             return drag.target
         }
         return isBefore ? before : after
-    }
-
-    /// Where a dragged block goes if dropped at `center`: the
-    /// legal origin — its span in bounds, on an even column
-    /// when wider than one place — whose frame the block's
-    /// own frame overlaps most, ties going to the origin
-    /// nearest the current target so the choice doesn't
-    /// flicker between equals (2.0.0.44).
-    private func blockTarget(for item: HomeItem, at center: CGPoint, page: Int, metrics: HomeMetrics) -> HomeSlot {
-        let span = HomePageGrid.span(of: item, widgets: layout.widgets, folders: layout.folders)
-        let draggedSize = metrics.widgetFrame(origin: 0, span: span).size
-        let dragged = CGRect(x: center.x - draggedSize.width / 2, y: center.y - draggedSize.height / 2,
-                             width: draggedSize.width, height: draggedSize.height)
-        var best: (place: Int, overlap: CGFloat, distance: CGFloat)?
-        for place in 0..<(metrics.columns * metrics.rows) {
-            let column = place % metrics.columns
-            let row = place / metrics.columns
-            guard column + span.columns <= metrics.columns, row + span.rows <= metrics.rows,
-                  span.columns == 1 || column % 2 == 0 else {
-                continue
-            }
-            let frame = metrics.widgetFrame(origin: place, span: span)
-            let overlap = dragged.intersection(frame)
-            let area = overlap.isNull ? 0 : overlap.width * overlap.height
-            let distance = hypot(frame.midX - center.x, frame.midY - center.y)
-            if let current = best {
-                if area > current.overlap + 0.5 || (abs(area - current.overlap) <= 0.5 && distance < current.distance) {
-                    best = (place, area, distance)
-                }
-            } else {
-                best = (place, area, distance)
-            }
-        }
-        let place = best?.place ?? 0
-        return .pageCell(page, column: place % metrics.columns, row: place / metrics.columns)
     }
 
     /// Whether an item takes a block of the page's places: a widget, or a
@@ -827,6 +788,12 @@ extension HomeScreenModel {
         guard var drag else {
             return
         }
+        // Block drags log their target changes, so a widget or
+        // folder drag that sticks or jumps on a device leaves
+        // a readable trail (2.0.0.45).
+        if isBlock(drag.item), drag.target != target {
+            logFolderMerge("block move item=\(drag.item.id) target=\(target)")
+        }
         drag.target = target
         drag.preview = layout.moving(drag.item, with: drag.extras, to: target)
         withAnimation(HomeDesign.reflow) {
@@ -865,6 +832,9 @@ extension HomeScreenModel {
         }
         cancelMerge()
         pendingMerge = candidate
+        // Logged so a drag-in that misbehaves on a device can
+        // be followed candidate by candidate (2.0.0.45).
+        logFolderMerge("merge candidate item=\(drag?.item.id ?? "?") into=\(candidate.id)")
         mergeTask = Task { [weak self] in
             try? await Task.sleep(for: HomeDesign.mergeDelay)
             guard !Task.isCancelled, let self, var drag = self.drag else {
