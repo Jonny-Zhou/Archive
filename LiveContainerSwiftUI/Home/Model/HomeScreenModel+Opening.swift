@@ -37,7 +37,7 @@ extension HomeScreenModel {
                 return
             }
             launch(app, from: item)
-        case .folder, .widget:
+        case .folder:
             break
         }
     }
@@ -110,10 +110,6 @@ extension HomeScreenModel {
         case .page(let page, let index)?:
             guard page == (self.page ?? 0) else {
                 return nil
-            }
-            // A big folder's frame is its tile's, which it zooms out of.
-            if let frame = layout.folderFrame(ofPage: page, index: index, on: metrics) {
-                return frame
             }
             return metrics.iconFrame(around: layout.center(ofPage: page, index: index, on: metrics))
         case .dock(let index)?:

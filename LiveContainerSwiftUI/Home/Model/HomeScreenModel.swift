@@ -78,8 +78,6 @@ final class HomeScreenModel {
     /// Finishes a drop whose animation completion was lost,
     /// so the drag state can never wedge (2.0.0.43).
     @ObservationIgnored var dropWatchdog: Task<Void, Never>?
-    /// The same for a widget resize's settle.
-    @ObservationIgnored var resizeWatchdog: Task<Void, Never>?
 
     /// The folder open over the Home Screen, by its id, or nil.
     var openFolderID: String?
@@ -141,20 +139,6 @@ final class HomeScreenModel {
 
     /// The app the person asked to remove, while the question shows.
     var pendingRemoval: LCAppModel?
-    /// The widget the person asked to remove, while the question shows.
-    var pendingWidgetRemoval: HomeItem?
-    /// The widget being resized by its handle in edit mode, or settling at
-    /// its size once let go, or nil.
-    var widgetResize: HomeWidgetResize?
-    /// The layout with that widget at the size the other icons make room
-    /// for. It's apart from the resize, which follows the finger with a
-    /// quicker spring than the icons make room with.
-    var widgetResizePreview: HomeLayout?
-    /// Whether the widget gallery is open, from edit mode's Edit menu.
-    var isAddingWidget = false
-    /// The weather widget whose city is being chosen, while the picker
-    /// shows.
-    var weatherEditItem: HomeItem?
     /// Whether Customize is open, from edit mode's Edit menu.
     var isCustomizing = false
     /// Whether Files is open to pick an IPA to install.
@@ -247,7 +231,7 @@ final class HomeScreenModel {
     /// The layout on screen: the saved one, or while an icon is dragged, the
     /// one with the icon where it would drop.
     var displayedLayout: HomeLayout {
-        widgetResizePreview ?? drag?.preview ?? layout
+        drag?.preview ?? layout
     }
 
     /// Whether an icon joined the one being dragged. Its place where the

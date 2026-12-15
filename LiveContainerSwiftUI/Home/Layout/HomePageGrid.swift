@@ -5,87 +5,27 @@
 
 import Foundation
 
-/// Where a page's icons and widgets sit in its grid, as iOS fills a page:
-/// each in turn at the first place it fits, from the top left, an app in one
-/// place and a widget or a big folder in a block of them that starts on an
-/// even column. The page's order is the only placement truth — no item owns
-/// a coordinate — so two items can never cover the same place.
+/// Where a page's icons sit in its grid, as iOS fills a page: each in turn
+/// from the top left, one place each. The page's order is the only
+/// placement truth — no item owns a coordinate — so two items can never
+/// cover the same place, and an icon's place is simply its position in the
+/// order while the page has room for it. (Widgets and big folders, whose
+/// blocks this grid once packed around, were removed in 2.0.0.47; every
+/// item is one place now.)
 struct HomePageGrid: Equatable, Sendable {
     /// The grid's columns and rows.
     let columns: Int
     let rows: Int
-    /// The place each item's top left corner is in, by its position on the
-    /// page: row by row, left to right, from 0. Nil for one that doesn't fit.
+    /// The place each item sits in, by its position on the page: its own
+    /// position, while the page has room. Nil for one past the page's last
+    /// place.
     let origins: [Int?]
-    /// The item covering each place, by its position on the page.
-    private let occupants: [Int?]
 
-    init(items: [HomeItem], widgets: [String: HomeWidget], folders: [String: HomeFolder] = [:], columns: Int, rows: Int) {
+    init(items: [HomeItem], columns: Int, rows: Int) {
         self.columns = columns
         self.rows = rows
-        var occupants = [Int?](repeating: nil, count: columns * rows)
-        var origins: [Int?] = []
-        var cursor = 0
-        for (index, item) in items.enumerated() {
-            let span = Self.span(of: item, widgets: widgets, folders: folders)
-            // An app takes the place after the last one taken, as iOS keeps a
-            // page's apps in order around its widgets; a widget or a big
-            // folder the first block that's free.
-            let start = span.columns == 1 && span.rows == 1 ? cursor : 0
-            var origin: Int?
-            for place in start..<(columns * rows) {
-                let column = place % columns
-                let row = place / columns
-                guard column + span.columns <= columns, row + span.rows <= rows else {
-                    continue
-                }
-                if span.columns > 1, column % 2 != 0 {
-                    continue
-                }
-                let isFree = (0..<span.rows).allSatisfy { down in
-                    (0..<span.columns).allSatisfy { across in
-                        occupants[(row + down) * columns + column + across] == nil
-                    }
-                }
-                if isFree {
-                    origin = place
-                    break
-                }
-            }
-            origins.append(origin)
-            guard let origin else {
-                continue
-            }
-            for down in 0..<span.rows {
-                for across in 0..<span.columns {
-                    occupants[(origin / columns + down) * columns + origin % columns + across] = index
-                }
-            }
-            if span.columns == 1 && span.rows == 1 {
-                cursor = origin + 1
-            }
-        }
-        self.origins = origins
-        self.occupants = occupants
-    }
-
-    /// The places an item takes, across and down: one for an app, Settings,
-    /// Sources or a folder of one place, and a widget's or a big folder's
-    /// block.
-    static func span(of item: HomeItem, widgets: [String: HomeWidget], folders: [String: HomeFolder] = [:]) -> (columns: Int, rows: Int) {
-        switch item {
-        case .widget(let id):
-            if let widget = widgets[id] {
-                return widget.size.span
-            }
-        case .folder(let id):
-            if let folder = folders[id] {
-                return folder.size.span
-            }
-        case .app, .settings, .sources:
-            break
-        }
-        return (1, 1)
+        let capacity = columns * rows
+        origins = items.indices.map { $0 < capacity ? $0 : nil }
     }
 
     /// Whether every item fits.
@@ -93,13 +33,13 @@ struct HomePageGrid: Equatable, Sendable {
         origins.allSatisfy { $0 != nil }
     }
 
-    /// The position on the page of the item covering a place, or nil when it's
-    /// free.
+    /// The position on the page of the item covering a place, or nil when
+    /// it's free: the place itself, while an item stands there.
     func item(covering place: Int) -> Int? {
-        guard place >= 0, place < occupants.count else {
+        guard place >= 0, place < origins.count, origins[place] != nil else {
             return nil
         }
-        return occupants[place]
+        return place
     }
 
     /// Where an app put into the page goes, by its position among the page's

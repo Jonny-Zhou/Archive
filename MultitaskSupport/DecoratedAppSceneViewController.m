@@ -856,8 +856,9 @@ static NSNotificationName const LCWindowTouchedNotification = @"LCWindowTouchedN
     BOOL reduceMotion = UIAccessibilityIsReduceMotionEnabled();
     if (CGRectIsNull(icon) || reduceMotion) {
         // With no dock showing, or with Reduce Motion on, it fades away
-        // where it is.
-        [UIView animateWithDuration:0.25 delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
+        // where it is — on the shared close spring (2.0.0.47), so even
+        // this path leaves at the same pace as every other close.
+        [UIView animateWithDuration:LCDockAnimationDuration delay:0 usingSpringWithDamping:0.88 initialSpringVelocity:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
             flyer.alpha = 0;
             if (!reduceMotion) {
                 flyer.transform = CGAffineTransformMakeScale(0.85, 0.85);

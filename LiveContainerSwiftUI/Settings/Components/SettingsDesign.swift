@@ -82,10 +82,6 @@ enum SettingsDesign {
     static let themePreviewCornerFraction = SharedModel.isPhone ? 0.065 : 0.03
     /// The dark edge around a picture, which makes it a phone or an iPad.
     static let themePreviewBezel = 2.5
-    /// A folder's small icons and the gaps between them, as fractions of the
-    /// folder's width: 13 and 3 points on a 64 point folder.
-    static let themePreviewFolderIconRatio = 13.0 / 64
-    static let themePreviewFolderGapRatio = 3.0 / 64
     /// Space between a picture, its name and its check.
     static let themeChoiceSpacing = 10.0
     /// Space above and below the pictures.

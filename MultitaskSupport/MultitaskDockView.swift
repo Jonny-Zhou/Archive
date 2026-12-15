@@ -373,7 +373,7 @@ class AppInfoProvider {
     /// view is in, and comes back there when something covered it. Not in
     /// the root view: that's SwiftUI's hosting view, whose gestures take every
     /// touch on its subviews, so a long press on a window would open the menu
-    /// of the Home Screen icon or widget under it. The host view passes
+    /// of the Home Screen icon under it. The host view passes
     /// touches through wherever there's no window, so being on top costs the
     /// Home Screen nothing. Until the root view is on a window it goes in the
     /// root view itself.

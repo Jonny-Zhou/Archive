@@ -7,14 +7,16 @@ import SwiftUI
 
 /// An open folder, as iOS has it: the Home Screen blurred and darkened
 /// behind it, the folder's name in large type, and its icons on a frosted
-/// panel in the middle of the screen. It zooms out of the folder's icon when
-/// it appears and back into it when it closes: the glass grows from the
-/// icon's frame and corners to the panel's, each icon from its small place
-/// on the folder's icon to its place on the panel, and the rest fades. A tap
-/// beside the panel closes it.
+/// panel in the middle of the screen. It zooms out of the folder's icon and
+/// back into it on the shared zoom (HomeZoomAnimation) every app and
+/// screen uses: one progress, the open and close springs, the frame-leading
+/// curve carrying the glass from the icon's frame and corners to the
+/// panel's while the icons travel with it (HomeFolderZoom), the name and
+/// the backdrop fading over the content-fade stretch, and a settle snap
+/// pinning it out. A tap beside the panel closes it.
 ///
 /// HomeFolderZoom draws the icons while the folder zooms; the panel's own
-/// icons, with their buttons and gestures, show once it is out. While an
+/// icons, with their buttons and gestures, show once it settles. While an
 /// icon dragged out of the folder is still moving, the panel stays, hidden,
 /// since that icon's drag lives in it.
 struct HomeFolderContent: View {
@@ -28,13 +30,15 @@ struct HomeFolderContent: View {
     let zoomNamespace: Namespace.ID
 
     @Environment(HomeScreenModel.self) private var model
-    /// Whether the folder has zoomed out of its icon since it appeared.
-    @State private var isOut = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// How far the folder's zoom has come, from 0 in its icon to 1 out.
+    @State private var progress: CGFloat = 0
+    @State private var settleWork: DispatchWorkItem?
+    @State private var settleBackstopWork: DispatchWorkItem?
 
     var body: some View {
         let folderMetrics = HomeFolderMetrics(metrics)
         let panel = folderMetrics.panel
-        let isShown = isOut && model.isFolderShown
         let showsPanel = model.isFolderSettled && model.isFolderShown
         // Back in its icon for an icon dragged out of it, the folder draws
         // nothing while it holds that drag.
@@ -43,26 +47,32 @@ struct HomeFolderContent: View {
         let icon = model.iconFrame(of: .folder(id)) ?? metrics.iconFrame(around: CGPoint(x: panel.midX, y: panel.midY))
         let page = model.folderPage ?? 0
         let pageItems = Array(folder.items.dropFirst(page * HomeFolder.iconsPerPage).prefix(HomeFolder.iconsPerPage))
+        let p = min(max(progress, 0), 1)
+        let q = reduceMotion ? 1 : HomeZoomAnimation.frameProgress(p)
+        let contentFade = reduceMotion ? Double(p) : HomeZoomAnimation.fade(
+            p, from: HomeZoomAnimation.contentFadeStart, to: HomeZoomAnimation.contentFadeEnd)
+        let glass = HomeZoomAnimation.lerpRect(icon, panel, q)
+        let radius = HomeZoomAnimation.lerp(metrics.iconCornerRadius, folderMetrics.cornerRadius, q)
 
         ZStack(alignment: .topLeading) {
             Rectangle()
                 .fill(.ultraThinMaterial)
                 .overlay(Color.black.opacity(HomeDesign.folderDim))
-                .opacity(isShown ? 1 : 0)
+                .opacity(Double(p))
                 .contentShape(.rect)
                 .onTapGesture(perform: model.closeFolder)
                 .accessibilityLabel("zc.home.closeFolder".loc)
                 .accessibilityAddTraits(.isButton)
 
             HomeFolderTitle(id: id, name: folder.name, folderMetrics: folderMetrics, screenWidth: metrics.size.width)
-                .opacity(isShown ? 1 : 0)
+                .opacity(contentFade)
 
-            // The glass, from the icon's frame and corners to the panel's, the
-            // same frosted glass as the folder's icon, so it grows out of it.
-            let glass = isShown ? panel : icon
+            // The glass, from the icon's frame and corners to the panel's,
+            // the same frosted glass as the folder's icon, so it grows out
+            // of it along the shared curve.
             Color.clear
                 .frame(width: glass.width, height: glass.height)
-                .homeFolderGlass(cornerRadius: isShown ? folderMetrics.cornerRadius : closedCornerRadius(iconSize: icon.size))
+                .homeFolderGlass(cornerRadius: radius)
                 .position(x: glass.midX, y: glass.midY)
                 .opacity(isLetOut ? 0 : 1)
                 .allowsHitTesting(false)
@@ -74,37 +84,89 @@ struct HomeFolderContent: View {
                 // Not while it zooms, but always while an icon from it is dragged.
                 .allowsHitTesting(showsPanel || model.drag != nil)
 
-            HomeFolderZoom(items: pageItems, iconFrame: icon, folderSize: folder.size, tileIconCount: folder.items.count, tileMetrics: tileMetrics, isOut: isShown, metrics: metrics, folderMetrics: folderMetrics)
+            HomeFolderZoom(items: pageItems, pageOffset: page * HomeFolder.iconsPerPage, tileIconCount: folder.items.count, iconFrame: icon, progress: p, metrics: metrics, folderMetrics: folderMetrics)
                 .opacity(showsPanel || isLetOut ? 0 : 1)
                 .animation(nil, value: showsPanel)
         }
         .frame(width: metrics.size.width, height: metrics.size.height, alignment: .topLeading)
         // While it shows, VoiceOver stays in the folder, as it stays in search.
         .accessibilityElement(children: .contain)
-        .accessibilityAddTraits(isShown ? .isModal : [])
+        .accessibilityAddTraits(model.isFolderShown ? .isModal : [])
         .onAppear(perform: zoomOut)
-    }
-
-    /// The corner radius of the folder's glass while it's closed: its
-    /// icon's, or its tile's for a big folder.
-    private func closedCornerRadius(iconSize: CGSize) -> Double {
-        folder.isBig ? metrics.folderTileCornerRadius(tileSize: iconSize) : metrics.iconCornerRadius
-    }
-
-    /// The metrics of the page the folder sits on, whose spacing its
-    /// tile's icons keep.
-    private var tileMetrics: HomeMetrics {
-        guard case .page(let page, _)? = model.layout.slot(of: .folder(id)) else {
-            return metrics
+        .onChange(of: model.isFolderShown) { _, shown in
+            if shown {
+                zoomOut()
+            } else {
+                zoomIn()
+            }
         }
-        return model.layout.metrics(forPage: page, on: metrics)
+        .onDisappear {
+            settleWork?.cancel()
+            settleBackstopWork?.cancel()
+        }
     }
 
+    /// Zooms out of the icon on the shared open spring, with the settle
+    /// snap pinning the folder out and handing its icons to the panel.
     private func zoomOut() {
-        withAnimation(HomeDesign.folderZoom) {
-            isOut = true
-        } completion: {
+        if reduceMotion {
+            withAnimation(.easeInOut(duration: 0.2)) {
+                progress = 1
+            } completion: {
+                model.folderDidSettle()
+            }
+            return
+        }
+        withAnimation(HomeZoomAnimation.openSpring) {
+            progress = 1
+        }
+        scheduleSettleSnap()
+    }
+
+    /// Zooms back into the icon on the shared close spring, the same
+    /// numbers backward. The model takes the folder away when the close
+    /// completes.
+    private func zoomIn() {
+        settleWork?.cancel()
+        settleBackstopWork?.cancel()
+        if reduceMotion {
+            withAnimation(.easeInOut(duration: 0.18)) {
+                progress = 0
+            }
+        } else {
+            withAnimation(HomeZoomAnimation.closeSpring) {
+                progress = 0
+            }
+        }
+    }
+
+    /// Pins the folder exactly out once the spring has nearly arrived, as
+    /// the presented screens' zoom does, so the panel's icons take over
+    /// from the zoom's in the same places; a backstop follows in case the
+    /// first was overtaken by an interruption.
+    private func scheduleSettleSnap() {
+        settleWork?.cancel()
+        settleBackstopWork?.cancel()
+        let snap = DispatchWorkItem {
+            guard model.isFolderShown else { return }
+            withTransaction(.noAnimation) {
+                progress = 1
+            }
             model.folderDidSettle()
         }
+        settleWork = snap
+        DispatchQueue.main.asyncAfter(deadline: .now() + HomeZoomAnimation.settleDelay, execute: snap)
+        let backstop = DispatchWorkItem {
+            guard model.isFolderShown, progress > 0.9 else { return }
+            withTransaction(.noAnimation) {
+                progress = 1
+            }
+            model.folderDidSettle()
+        }
+        settleBackstopWork = backstop
+        DispatchQueue.main.asyncAfter(
+            deadline: .now() + HomeZoomAnimation.settleDelay + HomeZoomAnimation.settleBackstopDelay,
+            execute: backstop
+        )
     }
 }

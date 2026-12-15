@@ -168,12 +168,17 @@ final class ZCTaskSwitcherController: NSObject {
     /// The springs, as the study measured them: large surfaces heavily
     /// damped, the rebound a little looser so it can overshoot.
     private enum Spring {
-        static let entrance = (duration: 0.38, damping: 0.91)
-        static let expand = (duration: 0.34, damping: 0.92)
-        static let dismiss = (duration: 0.28, damping: 1.0)
-        static let close = (duration: 0.30, damping: 1.0)
-        static let reflow = (duration: 0.28, damping: 0.88)
-        static let rebound = (duration: 0.32, damping: 0.84)
+        // One family with the shared open/close zoom (2.0.0.47):
+        // cards arrive and expand on the open spring (0.42, 0.86)
+        // and leave on the close spring (0.40, 0.88), so a card
+        // opening into its app feels like the app opening from
+        // its icon, and dismissing feels like closing back.
+        static let entrance = (duration: 0.42, damping: 0.86)
+        static let expand = (duration: 0.42, damping: 0.86)
+        static let dismiss = (duration: 0.40, damping: 0.88)
+        static let close = (duration: 0.40, damping: 0.88)
+        static let reflow = (duration: 0.35, damping: 0.88)
+        static let rebound = (duration: 0.40, damping: 0.88)
     }
 
     // MARK: - Presenting

@@ -39,7 +39,7 @@ extension HomeScreenModel {
                 }
             case .folder(let id):
                 layout.folders[id]?.items.forEach(add)
-            case .settings, .sources, .widget:
+            case .settings, .sources:
                 break
             }
         }

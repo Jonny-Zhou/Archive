@@ -7,8 +7,8 @@ import CoreGraphics
 
 /// Where iPadOS 26 puts the icons and the page dots on an iPad's Home Screen,
 /// in points, for each screen size and orientation: measured from iPadOS
-/// 26.5's own Home Screen in the Simulator. It's the page iPadOS shows where
-/// there are no widgets, which zContainer's pages never have: 30 icons of 68
+/// 26.5's own Home Screen in the Simulator. It's the page of icons iPadOS
+/// shows: 30 icons of 68
 /// points, 5 by 6 in portrait and 6 by 5 in landscape, centered across the
 /// screen. The dock is the same on every iPad. A screen not measured gets
 /// the nearest one's layout, stretched to fit.

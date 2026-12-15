@@ -125,10 +125,9 @@ struct HomeScreenView: View {
         // blurs it away with the rest of the Home Screen, as on iOS.
         .homeStatusBarHidden(model.isEditing || model.isFolderShown)
         // A screen over the Home Screen, onboarding, or a sheet from edit
-        // mode's Edit menu, keeps the setting, as iOS's widget gallery is
-        // light or dark as iOS is.
+        // mode's Edit menu, keeps the setting, light or dark as iOS is.
         .background {
-            HomeWindowAppearance(isDark: !(model.isCoveredByScreen || model.isAddingWidget || model.isCustomizing || onboarding.coversHomeScreen))
+            HomeWindowAppearance(isDark: !(model.isCoveredByScreen || model.isCustomizing || onboarding.coversHomeScreen))
         }
         // The wallpaper behind the window's root view too, so a sheet
         // shrinking the Home Screen settles it into its own picture

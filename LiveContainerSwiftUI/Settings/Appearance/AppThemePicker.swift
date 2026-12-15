@@ -155,34 +155,19 @@ private struct AppThemePreview: View {
             .clipped()
     }
 
-    /// The first page's icons and widgets, where the Home Screen puts them.
+    /// The first page's icons, where the Home Screen puts them.
     private func page(metrics: HomeMetrics, scale: Double) -> some View {
         let layout = model.layout
         let grid = layout.grid(forPage: 0, on: metrics)
-        let pageMetrics = layout.metrics(forPage: 0, on: metrics)
         let items = Array((layout.pages.first ?? []).enumerated()).filter { index, _ in
             index < grid.origins.count && grid.origins[index] != nil
         }
 
         return ForEach(items, id: \.element) { index, item in
-            if let widget = model.widget(for: item), let frame = layout.widgetFrame(ofPage: 0, index: index, on: metrics) {
-                previewWidget(widget, frame: frame, metrics: metrics, scale: scale)
-            } else {
-                let center = pageMetrics.iconCenter(at: grid.origins[index] ?? index)
-                icon(item, size: metrics.iconSize * scale)
-                    .position(x: center.x * scale, y: center.y * scale)
-            }
+            let center = metrics.iconCenter(at: grid.origins[index] ?? index)
+            icon(item, size: metrics.iconSize * scale)
+                .position(x: center.x * scale, y: center.y * scale)
         }
-    }
-
-    /// A widget, drawn at its size on the Home Screen and made small.
-    private func previewWidget(_ widget: HomeWidget, frame: CGRect, metrics: HomeMetrics, scale: Double) -> some View {
-        HomeWidgetContent(kind: widget.kinds.first ?? .calendar, size: widget.size, frameSize: frame.size)
-            .frame(width: frame.width, height: frame.height)
-            .clipShape(.rect(cornerRadius: metrics.widgetCornerRadius, style: .continuous))
-            .scaleEffect(scale)
-            .frame(width: frame.width * scale, height: frame.height * scale)
-            .position(x: frame.midX * scale, y: frame.midY * scale)
     }
 
     /// The dock's glass and its icons, and on an iPad the divider and the
@@ -252,36 +237,24 @@ private struct AppThemePreview: View {
             HomeSourcesArtwork(size: size, cornerRadius: corner)
         case .folder(let id):
             folder(model.layout.folders[id]?.items ?? [], size: size, corner: corner)
-        case .widget:
-            EmptyView()
         }
     }
 
-    /// A folder's glass, with its first nine apps' icons in three rows.
+    /// A folder's glass, with its first icons small in the same two-by-two
+    /// thumbnail its Home Screen icon draws.
     private func folder(_ items: [HomeItem], size: Double, corner: Double) -> some View {
-        let mini = size * SettingsDesign.themePreviewFolderIconRatio
-        let gap = size * SettingsDesign.themePreviewFolderGapRatio
-        let apps = items.prefix(HomeFolder.iconsPerPage).compactMap { item -> LCAppModel? in
-            if case .app(let key) = item {
-                model.apps[key]
-            } else {
-                nil
+        let layout = HomeFolderThumbnailLayout(count: items.count, tileSize: CGSize(width: size, height: size))
+        return ZStack(alignment: .topLeading) {
+            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                let placement = layout.placements[index]
+                if placement.opacity > 0 {
+                    HomeFolderMiniIcon(item: item, size: placement.size, darkModeIcon: isDark)
+                        .position(placement.center)
+                }
             }
         }
-
-        return RoundedRectangle(cornerRadius: corner, style: .continuous)
-            .fill(.ultraThinMaterial)
-            .frame(width: size, height: size)
-            .overlay {
-                LazyVGrid(columns: Array(repeating: GridItem(.fixed(mini), spacing: gap), count: 3), spacing: gap) {
-                    ForEach(apps, id: \.self) { app in
-                        HomeAppIconImage(app: app, isDark: isDark)
-                            .frame(width: mini, height: mini)
-                            .clipShape(.rect(cornerRadius: mini * HomeDesign.iconCornerFraction, style: .continuous))
-                    }
-                }
-                .frame(width: mini * 3 + gap * 2, height: mini * 3 + gap * 2, alignment: .top)
-            }
+        .frame(width: size, height: size, alignment: .topLeading)
+        .homeFolderGlass(cornerRadius: corner)
     }
 
     /// Where the Home Screen puts its icons. On iPhone, the Home Screen's own

@@ -35,9 +35,10 @@ enum HomeZoomAnimation {
     /// physical screen corners clip the excess away.
     static let settlePaintExpansion: CGFloat = 3
     /// The icon morphs to this size at the middle of the screen,
-    /// a little above center, as it fades out.
+    /// a little above center, as it fades out — the same for
+    /// every app and screen, Settings and Sources included
+    /// (2.0.0.47: one path, no special cases).
     static let windowIconSize: CGFloat = 88
-    static let settingsIconSize: CGFloat = 120
     static let iconCenterYOffset: CGFloat = -45
     /// The content fades in over this stretch of the progress.
     static let contentFadeStart: CGFloat = 0.35
@@ -240,16 +241,11 @@ struct HomeZoomPresentedView: View {
                                    to: HomeZoomAnimation.iconFadeEnd)
     }
 
-    private var isSettings: Bool {
-        if case .settings = screen { return true }
-        return false
-    }
-
     /// Where the morphing icon ends: the middle of the screen, a
-    /// little above center (Settings' icon sits centered).
+    /// little above center, for every screen alike.
     private func iconFinalCenter(_ target: CGRect) -> CGPoint {
         CGPoint(x: target.midX,
-                y: isSettings ? target.midY : target.midY + HomeZoomAnimation.iconCenterYOffset)
+                y: target.midY + HomeZoomAnimation.iconCenterYOffset)
     }
 
     private func iconCenter(_ source: CGRect, target: CGRect, q: CGFloat) -> CGPoint {
@@ -259,8 +255,7 @@ struct HomeZoomPresentedView: View {
     }
 
     private func iconSize(_ source: CGRect, q: CGFloat) -> CGFloat {
-        let end = isSettings ? HomeZoomAnimation.settingsIconSize : HomeZoomAnimation.windowIconSize
-        return HomeZoomAnimation.lerp(source.width, end, q)
+        HomeZoomAnimation.lerp(source.width, HomeZoomAnimation.windowIconSize, q)
     }
 
     private func iconMorphRadius(_ source: CGRect, q: CGFloat) -> CGFloat {

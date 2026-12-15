@@ -6,28 +6,26 @@
 import SwiftUI
 
 /// The icons of an open folder's page showing, while the folder zooms out of
-/// its icon or back into it, as on iOS: each grows from its small place on
-/// the folder's icon to its place on the panel, or shrinks back, and its name
-/// fades in or out. It draws icons only, without their buttons and gestures;
-/// the panel's own icons take over in the same places once the folder is
-/// out, and hand back to these as it closes.
+/// its icon or back into it, on the shared zoom (HomeZoomAnimation) every
+/// app and screen uses: each icon travels from its small place on the
+/// folder's thumbnail to its place on the panel along the frame-leading
+/// curve, growing as it goes, its name fading in over the content-fade
+/// stretch. Closing plays the same numbers backward, back into the tile.
+/// It draws icons only, without their buttons and gestures; the panel's
+/// own icons take over in the same places once the folder settles, and
+/// hand back to these as it closes.
 struct HomeFolderZoom: View {
     /// The icons of the folder's page showing, at most nine.
     let items: [HomeItem]
+    /// How many icons the folder's earlier pages hold, so an icon's place
+    /// in the folder — and on the thumbnail — is its page's place plus this.
+    let pageOffset: Int
+    /// How many icons the folder holds, which the thumbnail layout reads.
+    let tileIconCount: Int
     /// The folder's icon on screen, where the icons come from and go back to.
     let iconFrame: CGRect
-    /// How many places the folder takes, which says where its icons sit
-    /// while it's closed: small, three by three on its icon, or at full
-    /// size in its tile.
-    var folderSize: HomeFolderSize = .oneByOne
-    /// How many icons the closed tile shows, so the zoom's small icons
-    /// stand where the tile's block puts them.
-    var tileIconCount = 0
-    /// The metrics of the page the folder sits on, whose spacing its tile's
-    /// icons keep. The screen's own where a page has no others.
-    var tileMetrics: HomeMetrics?
-    /// Whether the icons are out on the panel, rather than small on the icon.
-    let isOut: Bool
+    /// How far the folder's zoom has come, from 0 in its icon to 1 out.
+    let progress: CGFloat
     /// Where things go on this screen.
     let metrics: HomeMetrics
     /// Where things go in the open folder.
@@ -35,24 +33,33 @@ struct HomeFolderZoom: View {
 
     @Environment(HomeScreenModel.self) private var model
     @Environment(\.prefersDarkAppIcons) private var darkModeIcon
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let mini = HomeDesign.folderMini(iconSize: iconFrame.width).size
-        let miniScale = mini / metrics.iconSize
+        let p = min(max(progress, 0), 1)
+        let q = reduceMotion ? 1 : HomeZoomAnimation.frameProgress(p)
+        let contentFade = reduceMotion ? Double(p) : HomeZoomAnimation.fade(
+            p, from: HomeZoomAnimation.contentFadeStart, to: HomeZoomAnimation.contentFadeEnd)
+        let layout = HomeFolderThumbnailLayout(count: tileIconCount, tileSize: iconFrame.size)
 
         ZStack(alignment: .topLeading) {
             ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                let center = isOut ? folderMetrics.iconCenter(at: index) : miniCenter(at: index, mini: mini)
+                let placement = placement(at: pageOffset + index, in: layout)
+                let center = CGPoint(
+                    x: HomeZoomAnimation.lerp(placement.center.x, folderMetrics.iconCenter(at: index).x, q),
+                    y: HomeZoomAnimation.lerp(placement.center.y, folderMetrics.iconCenter(at: index).y, q)
+                )
                 VStack(spacing: HomeDesign.labelSpacing) {
                     HomeIconContent(item: item, app: app(for: item), metrics: metrics, showsLabel: false, darkModeIcon: darkModeIcon)
                     HomeIconLabel(title: model.title(of: item))
-                        .opacity(isOut ? 1 : 0)
+                        .opacity(contentFade)
                 }
                 .frame(width: metrics.cellWidth, height: metrics.cellHeight, alignment: .top)
-                .scaleEffect(isOut ? 1 : closedScale(at: index, miniScale: miniScale), anchor: iconAnchor)
+                .scaleEffect(HomeZoomAnimation.lerp(placement.scale, 1, q), anchor: iconAnchor)
                 // The icon being dragged keeps its place, empty: its copy is
-                // under the finger.
-                .opacity(item == model.drag?.item ? 0 : 1)
+                // under the finger. One past the thumbnail's overflow grid
+                // fades in as the folder opens, and back out as it closes.
+                .opacity(item == model.drag?.item ? 0 : placement.opacity + (1 - placement.opacity) * contentFade)
                 // Laid out like an icon with its name, so its center sits below
                 // the icon's, as the panel's icons do.
                 .position(x: center.x, y: center.y - metrics.iconSize / 2 + metrics.cellHeight / 2)
@@ -68,57 +75,22 @@ struct HomeFolderZoom: View {
         UnitPoint(x: 0.5, y: metrics.iconSize / 2 / metrics.cellHeight)
     }
 
-    /// The center of a small icon on the folder's icon, on screen: three by
-    /// three, centered on the icon, as HomeFolderIcon draws them. A big
-    /// folder's icons sit in its tile one to a slot, as HomeFolderTile
-    /// draws them; one past the tile's slots comes out of the last slot's
-    /// two-by-two grid, at its place in the grid, where the closed tile
-    /// gathers it.
-    private func miniCenter(at index: Int, mini: Double) -> CGPoint {
-        if folderSize != .oneByOne {
-            let span = folderSize.span
-            let layout = HomeFolderTile.iconLayout(tileSize: iconFrame.size, span: span, count: tileIconCount, metrics: tileMetrics ?? metrics)
-            let center: CGPoint
-            if index < layout.centers.count {
-                center = layout.centers[index]
-            } else if let overflowCenter = layout.overflowCenter {
-                let cell = HomeFolderTile.overflowPlacement(
-                    index: min(index - layout.centers.count, 3),
-                    side: layout.side
-                )
-                center = CGPoint(x: overflowCenter.x + cell.offset.width, y: overflowCenter.y + cell.offset.height)
-            } else {
-                return CGPoint(x: iconFrame.midX, y: iconFrame.midY)
-            }
-            return CGPoint(x: iconFrame.minX + center.x, y: iconFrame.minY + center.y)
+    /// Where an icon stands while the folder is closed, on screen: its
+    /// place in the thumbnail layout, its scale there, and its opacity —
+    /// 0 past the overflow grid, where it waits at the grid's center.
+    private func placement(at index: Int, in layout: HomeFolderThumbnailLayout)
+        -> (center: CGPoint, scale: CGFloat, opacity: Double) {
+        guard index < layout.placements.count else {
+            let center = CGPoint(x: iconFrame.minX + layout.overflowCenter.x,
+                                 y: iconFrame.minY + layout.overflowCenter.y)
+            return (center, iconFrame.width * 0.36 * 0.45 / metrics.iconSize, 0)
         }
-        let gap = HomeDesign.folderMini(iconSize: iconFrame.width).gap
-        let columns = HomeFolderMetrics.columns
-        let grid = Double(columns) * mini + Double(columns - 1) * gap
-        let inset = (iconFrame.width - grid) / 2
-        let column = Double(index % columns)
-        let row = Double(index / columns)
-        return CGPoint(
-            x: iconFrame.minX + inset + mini / 2 + column * (mini + gap),
-            y: iconFrame.minY + inset + mini / 2 + row * (mini + gap)
+        let placement = layout.placements[index]
+        return (
+            CGPoint(x: iconFrame.minX + placement.center.x, y: iconFrame.minY + placement.center.y),
+            placement.size / metrics.iconSize,
+            placement.opacity
         )
-    }
-
-    /// How big an icon shows while the folder is closed: small on a folder
-    /// of one place, and in a big folder's tile at the tile's icon size,
-    /// or at its overflow grid's small size for one the tile has no slot
-    /// of its own for.
-    private func closedScale(at index: Int, miniScale: Double) -> Double {
-        guard folderSize != .oneByOne else {
-            return miniScale
-        }
-        let tileMetrics = tileMetrics ?? metrics
-        let layout = HomeFolderTile.iconLayout(tileSize: iconFrame.size, span: folderSize.span, count: tileIconCount, metrics: tileMetrics)
-        guard index < layout.centers.count else {
-            let cell = HomeFolderTile.overflowPlacement(index: 0, side: layout.side)
-            return cell.mini / metrics.iconSize
-        }
-        return layout.side / metrics.iconSize
     }
 
     private func app(for item: HomeItem) -> LCAppModel? {

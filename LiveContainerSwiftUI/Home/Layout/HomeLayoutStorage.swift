@@ -52,7 +52,16 @@ enum HomeLayoutStorage {
         guard let data = saved else {
             return nil
         }
-        return try? JSONDecoder().decode(HomeLayout.self, from: data)
+        guard let layout = try? JSONDecoder().decode(HomeLayout.self, from: data) else {
+            return nil
+        }
+        // A layout that shed removed features as it read (2.0.0.47) is
+        // saved again in its new shape at once, so the shedding — and its
+        // log line — happens once, not on every launch.
+        if layout.migratedFromLegacyLayout {
+            save(layout)
+        }
+        return layout
     }
 
     /// Saves the layout. The apps' order is also written as LiveContainer's

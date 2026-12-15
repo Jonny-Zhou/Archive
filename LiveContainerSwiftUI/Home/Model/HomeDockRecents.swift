@@ -23,6 +23,30 @@ struct HomeDockRecents: Codable, Equatable {
         var opened: Date
     }
 
+    private enum CodingKeys: String, CodingKey {
+        case entries
+    }
+
+    /// A saved entry as written, decoded only to read lossily.
+    private struct RawEntry: Decodable {
+        var item: String
+        var opened: Date
+    }
+
+    init() {
+    }
+
+    /// Reads the saved recents. An entry naming no icon any more (a
+    /// removed widget's id, say) drops out instead of failing the whole
+    /// reading, as the layout's items do.
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let raw = try container.decodeIfPresent([RawEntry].self, forKey: .entries) ?? []
+        entries = raw.compactMap { entry in
+            HomeItem(id: entry.item).map { Entry(item: $0, opened: entry.opened) }
+        }
+    }
+
     /// How many recent apps the dock shows at most, as on iPadOS.
     static let capacity = 3
 

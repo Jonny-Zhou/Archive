@@ -28,13 +28,27 @@ struct HomeLaunchZoomView: View {
     @Environment(\.prefersDarkAppIcons) private var darkModeIcon
     /// How far the zoom has come, from 0 at the icon to 1 full screen.
     @State private var progress: CGFloat = 0
+    /// The settle snap has pinned the card to the screen, as the
+    /// built-in screens' zoom pins theirs.
+    @State private var settled = false
+    /// The launch has been let go ahead, once.
+    @State private var finished = false
+    @State private var settleWork: DispatchWorkItem?
+    @State private var settleBackstopWork: DispatchWorkItem?
 
     var body: some View {
         let target = CGRect(origin: .zero, size: metrics.size)
         let source = zoom.iconFrame
         let p = min(max(progress, 0), 1)
         let q = reduceMotion ? 1 : HomeZoomAnimation.frameProgress(p)
-        let frame = reduceMotion ? target : HomeZoomAnimation.lerpRect(source, target, q)
+        let frame = settled || reduceMotion ? target : HomeZoomAnimation.lerpRect(source, target, q)
+        // Settled, the card paints a little past the screen's edges, as
+        // the built-in screens' does, so no residual of the dimmed Home
+        // Screen ever shows beside the launch screen.
+        let paintFrame = settled
+            ? frame.insetBy(dx: -HomeZoomAnimation.settlePaintExpansion,
+                            dy: -HomeZoomAnimation.settlePaintExpansion)
+            : frame
         // On iPad the artwork is drawn at the pages' icon size, which a
         // shrunken dock icon starts smaller than. The iPhone keeps measuring
         // from the tapped icon, as it always has.
@@ -53,9 +67,9 @@ struct HomeLaunchZoomView: View {
 
         ZStack {
             Color.black
-                .frame(width: frame.width, height: frame.height)
-                .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-                .position(x: frame.midX, y: frame.midY)
+                .frame(width: paintFrame.width, height: paintFrame.height)
+                .clipShape(RoundedRectangle(cornerRadius: settled ? metrics.displayCornerRadius : radius, style: .continuous))
+                .position(x: paintFrame.midX, y: paintFrame.midY)
             if iconOpacity > 0 {
                 // The icon content draws at the pages' icon size;
                 // the morph scales it to the travelling size.
@@ -70,6 +84,10 @@ struct HomeLaunchZoomView: View {
         .hoverEffectDisabled()
         .accessibilityHidden(true)
         .onAppear(perform: open)
+        .onDisappear {
+            settleWork?.cancel()
+            settleBackstopWork?.cancel()
+        }
     }
 
     private func open() {
@@ -78,15 +96,59 @@ struct HomeLaunchZoomView: View {
                 progress = 1
                 model.presentedZoomProgress = 1
             } completion: {
-                model.launchZoomDidFinish()
+                finish()
             }
-        } else {
-            withAnimation(HomeZoomAnimation.openSpring, completionCriteria: .logicallyComplete) {
+            return
+        }
+        withAnimation(HomeZoomAnimation.openSpring, completionCriteria: .logicallyComplete) {
+            progress = 1
+            model.presentedZoomProgress = 1
+        } completion: {
+            finish()
+        }
+        scheduleSettleSnap()
+    }
+
+    /// Pins the card exactly to the screen once the spring has nearly
+    /// arrived, as the built-in screens' zoom does, and lets the launch go
+    /// ahead then: the screen is covered, which is all the launch waits
+    /// for. A backstop follows in case the first was overtaken.
+    private func scheduleSettleSnap() {
+        let snap = DispatchWorkItem {
+            withTransaction(.noAnimation) {
                 progress = 1
                 model.presentedZoomProgress = 1
-            } completion: {
-                model.launchZoomDidFinish()
+                settled = true
             }
+            finish()
         }
+        settleWork = snap
+        DispatchQueue.main.asyncAfter(deadline: .now() + HomeZoomAnimation.settleDelay, execute: snap)
+        let backstop = DispatchWorkItem {
+            guard progress > 0.9 else { return }
+            withTransaction(.noAnimation) {
+                progress = 1
+                model.presentedZoomProgress = 1
+                settled = true
+            }
+            finish()
+        }
+        settleBackstopWork = backstop
+        DispatchQueue.main.asyncAfter(
+            deadline: .now() + HomeZoomAnimation.settleDelay + HomeZoomAnimation.settleBackstopDelay,
+            execute: backstop
+        )
+    }
+
+    /// Lets the launch go ahead, once: from the settle snap or from the
+    /// spring's own completion, whichever comes first.
+    private func finish() {
+        guard !finished else {
+            return
+        }
+        finished = true
+        settleWork?.cancel()
+        settleBackstopWork?.cancel()
+        model.launchZoomDidFinish()
     }
 }

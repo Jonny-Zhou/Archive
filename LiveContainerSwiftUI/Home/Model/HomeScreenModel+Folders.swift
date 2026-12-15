@@ -20,7 +20,7 @@ extension HomeScreenModel {
         }
         isFolderLetOut = false
         if openFolderID == id && !isFolderShown {
-            withAnimation(HomeDesign.folderZoom) {
+            withAnimation(HomeZoomAnimation.openSpring) {
                 isFolderShown = true
             } completion: { [weak self] in
                 self?.folderDidSettle()
@@ -48,7 +48,7 @@ extension HomeScreenModel {
         }
         finishRenaming(id)
         isFolderSettled = false
-        withAnimation(HomeDesign.folderZoom) {
+        withAnimation(HomeZoomAnimation.closeSpring) {
             isFolderShown = false
         } completion: { [weak self] in
             // A drag that left the folder keeps its view until the drop.
@@ -90,23 +90,6 @@ extension HomeScreenModel {
             openFolder(id)
             isEditingFolderName = true
         }
-    }
-
-    /// Gives a folder the size picked in its menu, the icons around it
-    /// making room or closing up as it grows or shrinks, and saves it.
-    func setFolderSize(_ id: String, _ size: HomeFolderSize) {
-        guard layout.folders[id] != nil, layout.folders[id]?.size != size else {
-            return
-        }
-        withAnimation(HomeDesign.reflow) {
-            layout.setFolderSize(id, size)
-        }
-        HomeLayoutStorage.save(layout)
-    }
-
-    /// The size a folder shows at now, or one place while it's going away.
-    func folderSize(_ id: String) -> HomeFolderSize {
-        displayedLayout.folders[id]?.size ?? .oneByOne
     }
 
     /// The folders in the order their icons stand on the Home Screen:

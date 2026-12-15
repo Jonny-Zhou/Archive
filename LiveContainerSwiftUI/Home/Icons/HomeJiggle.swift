@@ -16,9 +16,9 @@ struct HomeJiggle: ViewModifier {
     let isActive: Bool
     /// Picks where in each motion the icon starts. It is 0 or more.
     let seed: Int
-    /// How far it tilts, as a fraction of an icon's tilt: less for a widget.
+    /// How far it tilts, as a fraction of an icon's tilt.
     var strength = 1.0
-    /// The point it tilts around: its icon's center, or a widget's.
+    /// The point it tilts around: its icon's center.
     var anchor = UnitPoint.center
 
     /// Where the icon stands now. The timeline moves it while it jiggles;
