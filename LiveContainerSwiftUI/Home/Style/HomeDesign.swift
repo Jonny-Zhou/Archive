@@ -98,8 +98,6 @@ enum HomeDesign {
 
     // MARK: Dock
 
-    /// The space between the dock and the sides of the screen.
-    static let dockSideInset = 14.4
     /// The dock's height (its width on an iPhone in landscape, where it
     /// stands on the side).
     static let dockThickness = 105.0

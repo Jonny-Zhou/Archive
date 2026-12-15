@@ -26,6 +26,13 @@
 @property(nonatomic) NSString *sceneID;
 @property(nonatomic) NSExtension* extension;
 @property(nonatomic) bool isAppTerminationCleanUpCalled;
+/// The first-frame watch (2.0.0.48): a timer polling the scene's
+/// picture, when the watch began, when the scene first came to
+/// the foreground, and whether the handler has fired.
+@property(nonatomic) NSTimer *firstFrameTimer;
+@property(nonatomic) NSDate *firstFrameWatchStart;
+@property(nonatomic) NSDate *sceneForegroundAt;
+@property(nonatomic) BOOL firstFrameFired;
 @end
 
 @implementation AppSceneViewController
@@ -263,6 +270,110 @@
     self.hostScene = self.view.window.windowScene;
     self.settingsDiffKey = NSUUID.UUID.UUIDString;
     [self.hostScene _registerSettingsDiffActionArray:@[self] forKey:self.settingsDiffKey];
+
+    [self beginFirstFrameWatch];
+}
+
+/// Watches for the guest's first rendered frame (2.0.0.48), so
+/// the window's launch cover can stand until the picture is
+/// really there instead of leaving a black window while the
+/// scene connects. The scene presenter's view is black until
+/// the guest draws; a snapshot of it — the same picture the
+/// dock flyer takes — says when something has. A guest whose
+/// first picture is honestly dark is caught by the scene's
+/// foreground arrival instead, and a four-second timeout keeps
+/// the cover from ever sticking.
+- (void)beginFirstFrameWatch {
+    if(self.firstFrameFired || self.firstFrameTimer) {
+        return;
+    }
+    self.firstFrameWatchStart = [NSDate date];
+    [ZCLaunchLog record:[NSString stringWithFormat:@"scene presenter ready bundle=%@", self.bundleId]];
+    __weak typeof(self) weakSelf = self;
+    self.firstFrameTimer = [NSTimer scheduledTimerWithTimeInterval:0.1 repeats:YES block:^(NSTimer *timer) {
+        [weakSelf pollFirstFrame];
+    }];
+}
+
+- (void)stopFirstFrameWatch {
+    [self.firstFrameTimer invalidate];
+    self.firstFrameTimer = nil;
+}
+
+- (void)pollFirstFrame {
+    if(self.firstFrameFired) {
+        [self stopFirstFrameWatch];
+        return;
+    }
+    NSTimeInterval elapsed = -[self.firstFrameWatchStart timeIntervalSinceNow];
+    if([self contentShowsPicture]) {
+        [self fireFirstFrame:@"pixels" elapsed:elapsed];
+        return;
+    }
+    if(self.sceneForegroundAt && -[self.sceneForegroundAt timeIntervalSinceNow] >= 0.6) {
+        [self fireFirstFrame:@"lifecycle" elapsed:elapsed];
+        return;
+    }
+    if(elapsed >= 4.0) {
+        [self fireFirstFrame:@"timeout" elapsed:elapsed];
+    }
+}
+
+/// Whether the scene's picture has anything in it yet: the
+/// content snapshotted and drawn down to a thumbnail, lit or
+/// varied beyond the black a connecting scene shows. A picture
+/// that can't be taken yet counts as nothing shown.
+- (BOOL)contentShowsPicture {
+    UIView *content = self.contentView;
+    if(!content || CGRectIsEmpty(content.bounds)) {
+        return NO;
+    }
+    UIView *snapshot = [content snapshotViewAfterScreenUpdates:NO];
+    if(!snapshot) {
+        return NO;
+    }
+    const NSInteger side = 16;
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(side, side)];
+    UIImage *thumb = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+        [snapshot drawViewHierarchyInRect:CGRectMake(0, 0, side, side) afterScreenUpdates:NO];
+    }];
+    CGImageRef picture = thumb.CGImage;
+    if(!picture) {
+        return NO;
+    }
+    uint8_t pixels[16 * 16 * 4];
+    CGContextRef ctx = CGBitmapContextCreate(pixels, side, side, 8, side * 4,
+                                             CGColorSpaceCreateDeviceRGB(),
+                                             kCGImageAlphaPremultipliedLast);
+    if(!ctx) {
+        return NO;
+    }
+    CGContextDrawImage(ctx, CGRectMake(0, 0, side, side), picture);
+    CGContextRelease(ctx);
+    double brightest = 0, sum = 0, sumSquares = 0;
+    NSInteger count = side * side;
+    for(NSInteger i = 0; i < count; i++) {
+        double luminance = (0.2126 * pixels[i * 4] + 0.7152 * pixels[i * 4 + 1] + 0.0722 * pixels[i * 4 + 2]) / 255.0;
+        brightest = MAX(brightest, luminance);
+        sum += luminance;
+        sumSquares += luminance * luminance;
+    }
+    double mean = sum / count;
+    double variance = sumSquares / count - mean * mean;
+    return brightest > 0.05 || variance > 0.0004;
+}
+
+- (void)fireFirstFrame:(NSString *)signal elapsed:(NSTimeInterval)elapsed {
+    if(self.firstFrameFired) {
+        return;
+    }
+    self.firstFrameFired = YES;
+    [self stopFirstFrameWatch];
+    [ZCLaunchLog record:[NSString stringWithFormat:@"first frame signal=%@ elapsed=%.0fms bundle=%@", signal, elapsed * 1000, self.bundleId]];
+    void (^handler)(void) = self.firstFrameHandler;
+    if(handler) {
+        dispatch_async(dispatch_get_main_queue(), handler);
+    }
 }
 
 - (void)terminate {
@@ -275,6 +386,12 @@
 }
 
 - (void)_performActionsForUIScene:(UIScene *)scene withUpdatedFBSScene:(id)fbsScene settingsDiff:(FBSSceneSettingsDiff *)diff fromSettings:(UIApplicationSceneSettings *)settings transitionContext:(id)context lifecycleActionType:(uint32_t)actionType {
+    // Action type 2 is the scene entering the foreground: the
+    // first-frame watch's second signal, for a guest whose
+    // first picture is honestly dark (2.0.0.48).
+    if(actionType == 2 && !self.sceneForegroundAt) {
+        self.sceneForegroundAt = [NSDate date];
+    }
     if(!self.isAppRunning) {
         [self appTerminationCleanUp];
     }
@@ -368,6 +485,7 @@
         return;
     }
     _isAppTerminationCleanUpCalled = true;
+    [self stopFirstFrameWatch];
     dispatch_async(dispatch_get_main_queue(), ^{
         if(self.sceneID) {
             [[PrivClass(FBSceneManager) sharedInstance] destroyScene:self.sceneID withTransitionContext:nil];
@@ -444,6 +562,10 @@
 
 - (BOOL)usesHostingControllerAPI {
     return _hostingController != nil;
+}
+
+- (void)dealloc {
+    [_firstFrameTimer invalidate];
 }
 
 @end

@@ -186,6 +186,9 @@ final class HomeScreenModel {
     /// into a half of the split screen, as the plus's long press asks.
     var multitaskAddMode: MultitaskAddMode = .plain
     @ObservationIgnored var launchZoomContinuation: CheckedContinuation<Void, Never>?
+    /// Waits for a native multitask window's launch cover to
+    /// stand, so the zoom card can hand off to it (2.0.0.48).
+    @ObservationIgnored var launchCoverObserver: NSObjectProtocol?
 
     /// The recent apps the iPad's dock keeps, as saved, including any that
     /// went into the dock since and don't show; `dockRecents` are those that do.

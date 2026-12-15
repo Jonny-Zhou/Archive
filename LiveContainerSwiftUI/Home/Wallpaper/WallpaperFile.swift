@@ -40,7 +40,7 @@ enum WallpaperFile {
     /// iPads, which fills their screens in both orientations, and a tall one
     /// for iPhones. `Scripts/zc/art/wallpaper` renders both.
     static func loadDefault(isPad: Bool) -> UIImage? {
-        UIImage(named: isPad ? "DefaultWallpaperPad" : "DefaultWallpaperPhone")?.preparingForDisplay()
+        UIImage.zcBundledImage(named: isPad ? "DefaultWallpaperPad" : "DefaultWallpaperPhone")
     }
 
     /// Makes a wallpaper from a photo's data: the picture decoded for

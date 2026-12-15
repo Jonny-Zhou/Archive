@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 import SafariServices
 import Security
@@ -276,4 +277,20 @@ enum BatchMoveError: LocalizedError {
         }
     }
 
+}
+
+extension UIImage {
+    /// A bundled image by name, decoded for drawing. `UIImage(named:)`
+    /// finds catalog images (the Xcode build) and loose PNGs; the big
+    /// photo imagesets ship as loose HEICs in the Linux build, which the
+    /// name lookup can miss, so those are loaded by path as a fallback.
+    static func zcBundledImage(named name: String) -> UIImage? {
+        if let image = UIImage(named: name) {
+            return image.preparingForDisplay()
+        }
+        if let path = Bundle.main.path(forResource: name, ofType: "heic") {
+            return UIImage(contentsOfFile: path)?.preparingForDisplay()
+        }
+        return nil
+    }
 }

@@ -66,10 +66,14 @@ struct AppSceneViewSwiftUI: UIViewControllerRepresentable {
     let dataUUID: String
     let initSize: CGSize
     let onAppInitialize: (Int32, Error?) -> Void
-    
+    /// The guest's first frame is rendering; its launch cover
+    /// can go (2.0.0.48).
+    var onFirstFrame: () -> Void = {}
+
     class Coordinator: NSObject, AppSceneViewControllerDelegate {
         let onExit: () -> Void
         let onAppInitialize: (Int32, Error?) -> Void
+        var onFirstFrame: () -> Void = {}
         init(onAppInitialize: @escaping (Int32, Error?) -> Void, onExit: @escaping () -> Void) {
             self.onAppInitialize = onAppInitialize
             self.onExit = onExit
@@ -123,10 +127,21 @@ struct AppSceneViewSwiftUI: UIViewControllerRepresentable {
     }
     
     func makeUIViewController(context: Context) -> UIViewController {
-        return AppSceneViewController(bundleId: bundleId, dataUUID: dataUUID, delegate: context.coordinator)
+        context.coordinator.onFirstFrame = onFirstFrame
+        // The initializer reports through the delegate and gives
+        // up when the app can't start; a plain controller stands
+        // in then, under the terminated screen.
+        guard let vc = AppSceneViewController(bundleId: bundleId, dataUUID: dataUUID, delegate: context.coordinator) else {
+            return UIViewController()
+        }
+        vc.firstFrameHandler = { [weak coordinator = context.coordinator] in
+            coordinator?.onFirstFrame()
+        }
+        return vc
     }
-    
-    func updateUIViewController(_ vc: UIViewController, context _: Context) {
+
+    func updateUIViewController(_ vc: UIViewController, context: Context) {
+        context.coordinator.onFirstFrame = onFirstFrame
         if let vc = vc as? AppSceneViewController {
             if !show {
                 vc.terminate()
@@ -143,6 +158,10 @@ struct MultitaskAppWindow: View {
     @State var errorMessage: String? = nil
     @State private var hasScheduledAutoClose = false
     @State private var didRequestManualClose = false
+    /// The guest's launch cover stands until its first frame
+    /// renders (2.0.0.48).
+    @State private var coverVisible = true
+    @Environment(\.colorScheme) private var colorScheme
     @EnvironmentObject var sceneDelegate: SceneDelegate
     @Environment(\.openWindow) var openWindow
     @AppStorage("LCMultitaskMode", store: LCUtils.appGroupUserDefault) var multitaskMode: MultitaskMode = .virtualWindow
@@ -171,9 +190,32 @@ struct MultitaskAppWindow: View {
                             DataManager.shared.model.pidCallback?(NSNumber(value: pid), error)
                             DataManager.shared.model.pidCallback = nil
                         }
+                    }, onFirstFrame: {
+                        withAnimation(.easeOut(duration: 0.25)) {
+                            coverVisible = false
+                        }
                     })
-                    .background(.black)
+                    // The window stands on the guest's launch
+                    // color, not black, and its launch cover
+                    // holds until the guest's first frame
+                    // (2.0.0.48).
+                    .background(Color(uiColor: ZCLaunchCover.backgroundColor(
+                        bundleId: appInfo.bundleId, isDark: colorScheme == .dark)))
+                    .overlay {
+                        if coverVisible {
+                            ZCLaunchCoverView(bundleId: appInfo.bundleId, isDark: colorScheme == .dark)
+                                .transition(.opacity)
+                        }
+                    }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                .onAppear {
+                    // The cover is on screen: the Home Screen's
+                    // zoom card can hand off to this window.
+                    ZCLaunchLog.record("native window appeared bundle=\(appInfo.bundleId)")
+                    NotificationCenter.default.post(
+                        name: .zcLaunchCoverReady, object: nil,
+                        userInfo: ["dataUUID": appInfo.dataUUID])
                 }
                 .ignoresSafeArea(.all, edges: .all)
                 .navigationTitle(Text("\(appInfo.displayName) - \(String(pid))"))

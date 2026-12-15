@@ -31,6 +31,11 @@ API_AVAILABLE(ios(16.0))
 @property(nonatomic) BOOL shouldIgnoreSceneUpdates, shouldSkipDebounceOnce;
 @property(nonatomic) CGFloat scaleRatio;
 @property(nonatomic) UIView* contentView;
+/// Called once, on the main queue, when the guest's first frame
+/// is rendering — or when the watch for it gives up, so a launch
+/// cover never outstays its welcome. Which signal fired and how
+/// long it took go to Documents/ZCLaunch.log (2.0.0.48).
+@property(nonatomic, copy) void (^firstFrameHandler)(void);
 @property(nonatomic) _UIScenePresenter *presenter;
 @property(nonatomic) _UISceneHostingController *hostingController API_AVAILABLE(ios(17.0));
 - (instancetype)initWithBundleId:(NSString*)bundleId dataUUID:(NSString*)dataUUID delegate:(id<AppSceneViewControllerDelegate>)delegate;

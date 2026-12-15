@@ -9,14 +9,18 @@ import SwiftUI
 /// 2.0.0.45): the card's frame grows from the tapped icon's
 /// frame to fill the screen, its corner radius interpolating
 /// from the icon's to the display's, the icon morphing toward
-/// the middle of the screen and fading into the black launch
-/// screen as it arrives — the same numbers the built-in
-/// screens open with, so every app opens the same way. It tells
-/// the model once the screen is covered, which lets the launch
-/// go ahead. The Home Screen dims behind it by the same
-/// progress. With Reduce Motion on, the screen fades to black
-/// instead. The growing icon doesn't lift under a trackpad or
-/// mouse pointer the way the icon it grows from does.
+/// the middle of the screen — the same numbers the built-in
+/// screens open with, so every app opens the same way. The
+/// card settles into the app's launch cover (2.0.0.48): the
+/// color sampled from its icon's border with the icon standing
+/// at the middle, held there until the guest's window takes
+/// over with the same cover, so no black frame ever stands
+/// between the tap and the app's picture. It tells the model
+/// once the screen is covered, which lets the launch go ahead.
+/// The Home Screen dims behind it by the same progress. With
+/// Reduce Motion on, the cover fades in instead. The growing
+/// icon doesn't lift under a trackpad or mouse pointer the way
+/// the icon it grows from does.
 struct HomeLaunchZoomView: View {
     /// The app opening, the icon it opens from, and where it is.
     let zoom: HomeLaunchZoom
@@ -55,29 +59,27 @@ struct HomeLaunchZoomView: View {
         let startRadius = SharedModel.isPhone ? metrics.iconCornerRadius : source.width * HomeDesign.iconCornerFraction
         let radius = HomeZoomAnimation.lerp(startRadius, metrics.displayCornerRadius, q)
         // The icon morphs toward the middle of the screen,
-        // growing a little, and fades into the launch screen
-        // as the card arrives.
+        // growing a little, and stands there on the launch
+        // cover as the card arrives: it stays until the guest's
+        // own picture replaces the cover, as iOS holds a launch
+        // screen (2.0.0.48 — it used to fade into black).
         let iconEndCenter = CGPoint(x: target.midX, y: target.midY + HomeZoomAnimation.iconCenterYOffset)
         let iconCenter = CGPoint(x: HomeZoomAnimation.lerp(source.midX, iconEndCenter.x, q),
                                  y: HomeZoomAnimation.lerp(source.midY, iconEndCenter.y, q))
         let iconStartSize = SharedModel.isPhone ? source.width : metrics.iconSize
         let iconSize = HomeZoomAnimation.lerp(iconStartSize, HomeZoomAnimation.windowIconSize, q)
-        let iconOpacity = reduceMotion ? 0 : 1 - HomeZoomAnimation.fade(
-            p, from: HomeZoomAnimation.iconFadeStart, to: HomeZoomAnimation.iconFadeEnd)
 
         ZStack {
-            Color.black
+            Color(uiColor: ZCLaunchCover.backgroundColor(
+                bundleId: zoom.app.appInfo.relativeBundlePath ?? "", isDark: darkModeIcon))
                 .frame(width: paintFrame.width, height: paintFrame.height)
                 .clipShape(RoundedRectangle(cornerRadius: settled ? metrics.displayCornerRadius : radius, style: .continuous))
                 .position(x: paintFrame.midX, y: paintFrame.midY)
-            if iconOpacity > 0 {
-                // The icon content draws at the pages' icon size;
-                // the morph scales it to the travelling size.
-                HomeIconContent(item: zoom.item, app: zoom.app, metrics: metrics, showsLabel: false, darkModeIcon: darkModeIcon)
-                    .scaleEffect(metrics.iconSize > 0 ? iconSize / metrics.iconSize : 1)
-                    .position(x: iconCenter.x, y: iconCenter.y)
-                    .opacity(iconOpacity)
-            }
+            // The icon content draws at the pages' icon size;
+            // the morph scales it to the travelling size.
+            HomeIconContent(item: zoom.item, app: zoom.app, metrics: metrics, showsLabel: false, darkModeIcon: darkModeIcon)
+                .scaleEffect(metrics.iconSize > 0 ? iconSize / metrics.iconSize : 1)
+                .position(x: iconCenter.x, y: iconCenter.y)
         }
         .frame(width: target.width, height: target.height)
         .opacity(reduceMotion ? Double(p) : 1)
@@ -91,6 +93,7 @@ struct HomeLaunchZoomView: View {
     }
 
     private func open() {
+        ZCLaunchLog.record("zoom start bundle=\(zoom.app.appInfo.relativeBundlePath ?? "?")")
         if reduceMotion {
             withAnimation(.easeInOut(duration: 0.2), completionCriteria: .logicallyComplete) {
                 progress = 1
@@ -149,6 +152,7 @@ struct HomeLaunchZoomView: View {
         finished = true
         settleWork?.cancel()
         settleBackstopWork?.cancel()
+        ZCLaunchLog.record("card settled bundle=\(zoom.app.appInfo.relativeBundlePath ?? "?")")
         model.launchZoomDidFinish()
     }
 }

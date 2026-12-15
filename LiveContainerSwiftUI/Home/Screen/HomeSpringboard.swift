@@ -75,6 +75,9 @@ struct HomeSpringboard: View {
             if let zoom = model.launchZoom {
                 HomeLaunchZoomView(zoom: zoom, metrics: metrics)
                     .id(zoom.id)
+                    // The card fades into the window cover that
+                    // takes over from it (2.0.0.48).
+                    .transition(.opacity)
             }
         }
         .frame(width: metrics.size.width, height: metrics.size.height)

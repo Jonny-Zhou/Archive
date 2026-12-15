@@ -12,7 +12,8 @@ resource steps Xcode would:
 - The app's resources from the Resources folder, the *.lproj folders the Xcode Run
   Script copies, and LCVersionInfo, which that script adds.
 - No asset catalog compiler exists on Linux, so the app icon and images become loose
-  PNG files. Asset catalog colors are skipped (the code falls back to system colors).
+  files (PNG, or HEIC for the big photo imagesets). Asset catalog colors are skipped
+  (the code falls back to system colors).
   The app icon's dark and tinted variants ride in the prebuilt Assets.car next to
   this script (assets/Assets.car, compiled from the AppIcon set alone; regenerate
   with assets/make-icon-car.sh), which is copied into the app root so iOS 18+
@@ -259,6 +260,15 @@ def copy_prebuilt(app):
         shutil.rmtree(dst, ignore_errors=True)
         shutil.copytree(src, dst, ignore=shutil.ignore_patterns('Headers', 'PrivateHeaders', 'Modules', '_CodeSignature'))
         note(f'Frameworks/{os.path.basename(src)} (prebuilt)')
+    # build.sh strips before assemble.py runs, so the prebuilt OpenSSL binary
+    # still carries its local symbols; strip them here (step 6 signs after).
+    # CydiaSubstrate keeps its symbols: the tweak loader resolves them by name.
+    openssl = os.path.join(app, 'Frameworks', 'OpenSSL.framework', 'OpenSSL')
+    strip = shutil.which('llvm-strip')
+    if not strip:
+        fail('llvm-strip not on PATH (needed to strip OpenSSL local symbols)')
+    subprocess.run([strip, '-x', openssl], check=True)
+    note('Frameworks/OpenSSL.framework/OpenSSL (local symbols stripped)')
 
 
 # License texts
@@ -416,7 +426,8 @@ def compile_asset_catalog(app, catalog, icon_name):
                 if 'filename' not in image:
                     continue
                 scale = image.get('scale', '1x')
-                out = os.path.join(app, f'{name}.png' if scale == '1x' else f'{name}@{scale}.png')
+                ext = os.path.splitext(image['filename'])[1]  # .png, or .heic for the big photos
+                out = os.path.join(app, f'{name}{ext}' if scale == '1x' else f'{name}@{scale}{ext}')
                 if not os.path.exists(out):
                     shutil.copyfile(os.path.join(path, image['filename']), out)
         elif kind in ('.colorset', '.appiconset'):

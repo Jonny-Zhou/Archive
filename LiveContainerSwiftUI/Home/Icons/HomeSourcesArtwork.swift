@@ -43,17 +43,17 @@ struct HomeSourcesArtwork: View {
     }
 
     /// The settled artwork, decoded once. The imagesets are
-    /// loose PNGs in the Linux build and catalog images in
-    /// Xcode's; `UIImage(named:)` finds either.
+    /// loose HEICs in the Linux build and catalog images in
+    /// Xcode's; `zcBundledImage` finds either.
     private static func image(dark: Bool) -> UIImage? {
         if dark {
             if darkImage == nil {
-                darkImage = UIImage(named: "SourcesIconDark")?.preparingForDisplay()
+                darkImage = UIImage.zcBundledImage(named: "SourcesIconDark")
             }
             return darkImage
         }
         if lightImage == nil {
-            lightImage = UIImage(named: "SourcesIconLight")?.preparingForDisplay()
+            lightImage = UIImage.zcBundledImage(named: "SourcesIconLight")
         }
         return lightImage
     }

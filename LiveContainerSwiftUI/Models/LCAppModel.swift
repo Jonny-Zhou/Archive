@@ -240,7 +240,7 @@ class LCAppModel: ObservableObject, Hashable {
     }
     
     // You should let LCAppModel.runApp to decide whether to run in multitask mode, but you may override the multitask parameter if necessary.
-    // `willLaunch` runs just before zContainer turns into the app the classic way, after signing, so the Home Screen can zoom into it.
+    // `willLaunch` runs just before the app opens, after signing — before zContainer turns into it the classic way, and before its multitasking window is made — so the Home Screen can zoom into it and the zoom card covers the screen until the window's own launch cover stands (2.0.0.48).
     func runApp(multitask: Bool? = nil, containerFolderName : String? = nil, bundleIdOverride : String? = nil, urlStr : String? = nil, forceJIT: Bool? = nil, willLaunch: (@MainActor () async -> Void)? = nil) async throws{
         if isAppRunning {
             return
@@ -394,6 +394,8 @@ class LCAppModel: ObservableObject, Hashable {
 #endif
         if jitNeeded {
             if multitask, #available(iOS 17.4, *) {
+                ZCLaunchLog.record("runApp path=multitask-jit bundle=\(appInfo.relativeBundlePath ?? "?")")
+                await willLaunch?()
                 try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
                     LCUtils.launchMultitaskGuestApp(appInfo.displayName()) { pidNumber, error in
                         if let error {
@@ -423,6 +425,8 @@ class LCAppModel: ObservableObject, Hashable {
                 }
             }
         } else if multitask, #available(iOS 16.0, *) {
+            ZCLaunchLog.record("runApp path=multitask bundle=\(appInfo.relativeBundlePath ?? "?")")
+            await willLaunch?()
             try await LCUtils.launchMultitaskGuestApp(appInfo.displayName())
         } else {
             if #available(iOS 26.0, *), FileManager.default.fileExists(atPath: "\(appInfo.bundlePath()!)/Frameworks/MetalANGLE.framework/MetalANGLE") {
@@ -430,6 +434,7 @@ class LCAppModel: ObservableObject, Hashable {
                 let fileURL = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0].appendingPathComponent("preloadLibraries.txt")
                 try fileContents?.write(to: fileURL)
             }
+            ZCLaunchLog.record("runApp path=single-task bundle=\(appInfo.relativeBundlePath ?? "?")")
             await willLaunch?()
             LCSharedUtils.launchToGuestApp(withClassicMode: classicMode)
         }

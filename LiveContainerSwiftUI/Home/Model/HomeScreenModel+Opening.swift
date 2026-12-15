@@ -59,6 +59,32 @@ extension HomeScreenModel {
         if app.appInfo.isJITNeeded || app.appInfo.is32bit {
             HomeLayoutStorage.saveReturnPage(returnPage)
         }
+        // A native multitask window stands in its own scene and
+        // covers the screen with its launch cover once it
+        // connects; the zoom card hands off then, not before.
+        // Listen from now: the window can appear while the
+        // launch is still finishing (2.0.0.48).
+        let nativeWindow = Self.usesNativeMultitaskWindow(for: app, multitask: multitask)
+        if nativeWindow {
+            if let launchCoverObserver {
+                NotificationCenter.default.removeObserver(launchCoverObserver)
+            }
+            launchCoverObserver = NotificationCenter.default.addObserver(
+                forName: .zcLaunchCoverReady, object: nil, queue: .main
+            ) { [weak self] note in
+                // The observer's queue is the main one, so this
+                // runs on the main actor.
+                MainActor.assumeIsolated {
+                    guard let self,
+                          note.userInfo?["dataUUID"] as? String == app.uiSelectedContainer?.folderName,
+                          self.launchZoom?.app === app else {
+                        return
+                    }
+                    ZCLaunchLog.record("card handoff native bundle=\(app.appInfo.relativeBundlePath ?? "?")")
+                    self.dismissLaunchZoom()
+                }
+            }
+        }
         Task {
             let didOpen = await coordinator.open(app, multitask: multitask) {
                 HomeLayoutStorage.saveReturnPage(returnPage)
@@ -67,9 +93,65 @@ extension HomeScreenModel {
                     self.noteOpened(opened)
                 }
             }
+            if !didOpen {
+                // The launch didn't happen; the Home Screen comes
+                // back from under the card.
+                dismissLaunchZoom()
+            } else if Self.launchesInMultitaskWindow(app, multitask: multitask), !nativeWindow {
+                // The virtual window stands with its launch cover
+                // up, in the same colors the card settled into;
+                // the card hands off to it.
+                ZCLaunchLog.record("card handoff virtual bundle=\(app.appInfo.relativeBundlePath ?? "?")")
+                dismissLaunchZoom()
+            }
+            // A native window's card waits for its cover above; a
+            // single-task launch quits zContainer into the app,
+            // so its card is never taken away here — the backstop
+            // in playLaunchZoom covers a launch that somehow
+            // leaves zContainer standing.
             if didOpen, let opened {
                 noteOpened(opened)
             }
+        }
+    }
+
+    /// Whether this launch opens in a multitasking window, as
+    /// runApp resolves it: classic-mode apps never do.
+    private static func launchesInMultitaskWindow(_ app: LCAppModel, multitask: Bool?) -> Bool {
+        app.appInfo.defaultClassicMode == 0 && (multitask ?? app.shouldLaunchInMultitaskMode)
+    }
+
+    /// Whether that window is a native iOS window in its own
+    /// scene, as LCUtils decides, rather than a virtual window
+    /// over the Home Screen.
+    private static func usesNativeMultitaskWindow(for app: LCAppModel, multitask: Bool?) -> Bool {
+        guard launchesInMultitaskWindow(app, multitask: multitask) else {
+            return false
+        }
+        if #available(iOS 16.1, *) {
+            return UIApplication.shared.supportsMultipleScenes
+                && LCUtils.appGroupUserDefault.integer(forKey: "LCMultitaskMode") == MultitaskMode.nativeWindow.rawValue
+        }
+        return false
+    }
+
+    /// Takes the launch zoom card away, fading it into whatever
+    /// covers the screen now — a multitask window's launch
+    /// cover, or the Home Screen after a launch that didn't
+    /// happen — and lifts the dimming it put on the Home
+    /// Screen.
+    func dismissLaunchZoom() {
+        if let launchCoverObserver {
+            NotificationCenter.default.removeObserver(launchCoverObserver)
+            self.launchCoverObserver = nil
+        }
+        guard launchZoom != nil else {
+            return
+        }
+        ZCLaunchLog.record("card dismissed")
+        withAnimation(.easeOut(duration: 0.25)) {
+            launchZoom = nil
+            presentedZoomProgress = 0
         }
     }
 
@@ -81,15 +163,15 @@ extension HomeScreenModel {
             launchZoomContinuation = continuation
             launchZoom = zoom
         }
-        // zContainer quits as the app opens. If it's still here after a few
-        // seconds, the launch didn't happen, so the Home Screen comes back.
+        // zContainer quits as the app opens, or its window takes
+        // over. If the card is still here after a few seconds,
+        // the launch didn't happen — or a native window's cover
+        // never reported — so the Home Screen comes back.
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(3))
             if self?.launchZoom?.id == zoom.id {
-                self?.launchZoom = nil
-                // The launch zoom dimmed the Home Screen behind
-                // it; with no launch, the dimming goes too.
-                self?.presentedZoomProgress = 0
+                ZCLaunchLog.record("card backstop bundle=\(zoom.app.appInfo.relativeBundlePath ?? "?")")
+                self?.dismissLaunchZoom()
             }
         }
     }

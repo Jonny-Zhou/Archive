@@ -522,6 +522,16 @@ static NSNotificationName const LCWindowTouchedNotification = @"LCWindowTouchedN
 /// with no animation, so the app's first frame is already at the size
 /// it keeps instead of stretching into it.
 @property(nonatomic) BOOL hasAppliedInitialSettings;
+/// The guest's launch cover over its scene (2.0.0.48): the color
+/// sampled from its icon's border with the icon at the middle,
+/// standing from the window's first frame until the guest's own
+/// first frame renders, so the window never shows the black a
+/// connecting scene starts with. Nil once dismissed.
+@property(nonatomic) UIView *launchCoverView;
+/// The cover icon's center, a little above the middle in a
+/// window filling the screen — where the Home Screen zoom card
+/// settles it — and centered in a floating one.
+@property(nonatomic) NSLayoutConstraint *launchCoverIconCenterY;
 @end
 
 @implementation DecoratedAppSceneViewController
@@ -698,6 +708,47 @@ static NSNotificationName const LCWindowTouchedNotification = @"LCWindowTouchedN
     [self.view insertSubview:borderView aboveSubview:_appSceneVC.view];
     self.borderView = borderView;
 
+    // The guest's launch cover (2.0.0.48), over its scene and
+    // under the border and controls: the scene presenter is
+    // black until the guest draws, and the cover — the color
+    // sampled from the guest's icon with the icon at the
+    // middle, as the Home Screen zoom card settles — stands
+    // there instead, from this first frame until the guest's
+    // first frame is rendering. It takes no touches, so the
+    // guest hears them through it.
+    if (_appSceneVC) {
+        BOOL dark = self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
+        UIView *cover = [[UIView alloc] init];
+        cover.backgroundColor = [ZCLaunchCover backgroundColorForBundleId:_appSceneVC.bundleId isDark:dark];
+        cover.userInteractionEnabled = NO;
+        cover.translatesAutoresizingMaskIntoConstraints = NO;
+        UIImageView *iconView = [[UIImageView alloc] initWithImage:[ZCLaunchCover iconForBundleId:_appSceneVC.bundleId isDark:dark]];
+        iconView.translatesAutoresizingMaskIntoConstraints = NO;
+        iconView.contentMode = UIViewContentModeScaleAspectFill;
+        iconView.layer.cornerRadius = 88.0 * 0.2237;
+        iconView.layer.cornerCurve = kCACornerCurveContinuous;
+        iconView.layer.masksToBounds = YES;
+        [cover addSubview:iconView];
+        [self.view insertSubview:cover aboveSubview:_appSceneVC.view];
+        self.launchCoverView = cover;
+        self.launchCoverIconCenterY = [iconView.centerYAnchor constraintEqualToAnchor:cover.centerYAnchor constant:_isMaximized ? -45 : 0];
+        [NSLayoutConstraint activateConstraints:@[
+            [cover.leadingAnchor constraintEqualToAnchor:_appSceneVC.view.leadingAnchor],
+            [cover.trailingAnchor constraintEqualToAnchor:_appSceneVC.view.trailingAnchor],
+            [cover.topAnchor constraintEqualToAnchor:_appSceneVC.view.topAnchor],
+            [cover.bottomAnchor constraintEqualToAnchor:_appSceneVC.view.bottomAnchor],
+            [iconView.widthAnchor constraintEqualToConstant:88],
+            [iconView.heightAnchor constraintEqualToConstant:88],
+            [iconView.centerXAnchor constraintEqualToAnchor:cover.centerXAnchor],
+            self.launchCoverIconCenterY,
+        ]];
+        __weak typeof(self) weakSelf = self;
+        _appSceneVC.firstFrameHandler = ^{
+            [weakSelf dismissLaunchCover];
+        };
+        [ZCLaunchLog record:[NSString stringWithFormat:@"window created bundle=%@ maximized=%d", _appSceneVC.bundleId, _isMaximized]];
+    }
+
     // Along the top, over the strip the app keeps clear, the window drags
     // as iPadOS's windows drag by their tops.
     UIView *topStrip = [[UIView alloc] init];
@@ -753,6 +804,24 @@ static NSNotificationName const LCWindowTouchedNotification = @"LCWindowTouchedN
     if (self.isMaximized || self.isPhoneSplit) {
         [self revealFloatingControlsFor:4.0];
     }
+}
+
+/// Fades the launch cover away over the guest's first frame,
+/// once AppSceneViewController's watch says the picture is
+/// there (2.0.0.48).
+- (void)dismissLaunchCover {
+    UIView *cover = self.launchCoverView;
+    if (!cover) {
+        return;
+    }
+    self.launchCoverView = nil;
+    self.launchCoverIconCenterY = nil;
+    [ZCLaunchLog record:[NSString stringWithFormat:@"cover dismissed bundle=%@", _appSceneVC.bundleId]];
+    [UIView animateWithDuration:0.25 animations:^{
+        cover.alpha = 0;
+    } completion:^(BOOL finished) {
+        [cover removeFromSuperview];
+    }];
 }
 
 - (void)viewDidLayoutSubviews {
@@ -1979,6 +2048,9 @@ static NSNotificationName const LCWindowTouchedNotification = @"LCWindowTouchedN
     if (!maximized && [self.resizeHandle isKindOfClass:ResizeHandleView.class]) {
         ((ResizeHandleView *)self.resizeHandle).windowCornerRadius = radius;
     }
+    // The launch cover's icon stands where the zoom card left
+    // it in a window filling the screen, centered otherwise.
+    self.launchCoverIconCenterY.constant = maximized ? -45 : 0;
     [self updateCornerMasks];
     [self.view setNeedsLayout];
 }
@@ -2006,6 +2078,14 @@ static NSNotificationName const LCWindowTouchedNotification = @"LCWindowTouchedN
     self.navigationBar.layer.maskedCorners = barCorners;
     self.appSceneVC.view.layer.maskedCorners = appCorners;
     self.view.layer.maskedCorners = windowCorners;
+    // The launch cover stands over the app, clipped as the app
+    // is, so its corners never poke past the window's (2.0.0.48).
+    if (self.launchCoverView) {
+        self.launchCoverView.layer.cornerRadius = radius;
+        self.launchCoverView.layer.cornerCurve = kCACornerCurveContinuous;
+        self.launchCoverView.layer.masksToBounds = YES;
+        self.launchCoverView.layer.maskedCorners = appCorners;
+    }
 }
 
 /// Whether the window fills a half of an iPhone's split screen.
