@@ -25,37 +25,23 @@ struct HomeFolderTile: View {
     let metrics: HomeMetrics
     /// Whether the apps' icons show in their dark versions.
     let darkModeIcon: Bool
-    /// While the folder changes size, where it is coming from:
-    /// its old span and the size the tile had when the change
-    /// began, the size it is heading to, and the resize's own
-    /// progress between them (2.0.0.40: the progress is handed
-    /// in explicitly — deriving it from the tile's changing
-    /// size let the icons' blend drift out of step with the
-    /// glass whenever width and height moved at different
-    /// rates; 2.0.0.42: the cell samples it from its resize
-    /// clock). The icons' places are interpolated between the
-    /// old layout and the new by that progress, so no icon
-    /// ever jumps between a slot and the overflow grid
-    /// mid-animation.
-    var resize: (fromSpan: (columns: Int, rows: Int), fromSize: CGSize, toSize: CGSize, progress: CGFloat)? = nil
 
     var body: some View {
         let span = folder?.size.span ?? (columns: 1, rows: 1)
         let allItems = folder?.items ?? []
-        let placements = Self.placements(count: allItems.count, tileSize: size, span: span, metrics: metrics, resize: resize)
+        let placements = Self.placements(count: allItems.count, tileSize: size, span: span, metrics: metrics)
         let radius = cornerRadius(span: span)
 
         // Every icon stays in the tree for as long as it's in the
         // folder, at a slot, in the overflow grid, or tucked away
         // invisible behind the grid. Each icon is drawn once at a
         // fixed base size and only ever moved and uniformly scaled
-        // by transform — its frame never takes part in the tile's
-        // size interpolation, so a resize can't stretch it — and
-        // its transform interpolates between the old and new
-        // layouts by the resize's progress, so no icon is ever
-        // inserted, removed or teleported mid-resize and no
-        // half-gone copy is left lingering where its slot used
-        // to be. A folder of one place goes through this same
+        // by transform. The tile has exactly one layout — the one
+        // for the size and span it is drawn at — and a resize
+        // animates the size, so the icons ride the size change
+        // continuously: no blend between two layouts, no icon
+        // fading out mid-resize, none inserted or removed
+        // (2.0.0.44). A folder of one place goes through this same
         // tile (its layout is the three-by-three of small icons),
         // so growing from one place never swaps views or
         // crossfades two copies of its icons.
@@ -75,20 +61,15 @@ struct HomeFolderTile: View {
     }
 
     /// The tile's corner radius: an icon's while the folder takes
-    /// one place, a big tile's otherwise, interpolated between
-    /// the two while a resize between them runs.
+    /// one place, a big tile's otherwise. It follows the size
+    /// proportionally in between, so growing or shrinking never
+    /// pops the radius at the span change (2.0.0.44).
     private func cornerRadius(span: (columns: Int, rows: Int)) -> CGFloat {
-        func settled(_ span: (columns: Int, rows: Int), _ tileSize: CGSize) -> CGFloat {
-            span.columns == 1 && span.rows == 1
-                ? metrics.iconCornerRadius
-                : metrics.folderTileCornerRadius(tileSize: tileSize)
-        }
-        guard let resize else {
-            return settled(span, size)
-        }
-        let from = settled(resize.fromSpan, resize.fromSize)
-        let to = settled(span, resize.toSize)
-        return from + (to - from) * min(max(resize.progress, 0), 1)
+        let settled = span.columns == 1 && span.rows == 1
+            ? metrics.iconCornerRadius
+            : metrics.folderTileCornerRadius(tileSize: size)
+        let proportional = metrics.iconCornerRadius * min(size.width, size.height) / max(metrics.iconSize, 1)
+        return min(max(settled, proportional), metrics.folderTileCornerRadius(tileSize: size))
     }
 
     /// One layout of the tile's icons: the side a slot's icon is
@@ -100,69 +81,27 @@ struct HomeFolderTile: View {
 
     /// Every icon's place in the tile: its center, its uniform
     /// scale, its opacity, and the side its layout draws it at
-    /// before scaling. Settled, each icon stands in the tile's
-    /// layout; while a resize runs, each interpolates between
-    /// its old layout and its new one by the resize's progress
-    /// — translation and uniform scale only, so an icon can
-    /// neither stretch nor jump. The tile draws from this and
+    /// before scaling — from the tile's one layout at the size
+    /// and span it is drawn at. The tile draws from this and
     /// the cell lays its tap targets over it, so the two never
-    /// disagree mid-resize.
+    /// disagree.
     static func placements(count: Int, tileSize: CGSize, span: (columns: Int, rows: Int),
-                           metrics: HomeMetrics,
-                           resize: (fromSpan: (columns: Int, rows: Int), fromSize: CGSize, toSize: CGSize, progress: CGFloat)?)
+                           metrics: HomeMetrics)
         -> [(center: CGPoint, scale: CGFloat, opacity: Double, side: CGFloat)] {
-        guard let resize else {
-            let layout = iconLayout(tileSize: tileSize, span: span, count: count, metrics: metrics)
-            return (0..<count).map { index in
-                let p = placement(index: index, layout: layout)
-                return (p.center, p.scale, p.opacity, layout.side)
-            }
-        }
-        let from = iconLayout(tileSize: resize.fromSize, span: resize.fromSpan, count: count, metrics: metrics)
-        let to = iconLayout(tileSize: resize.toSize, span: span, count: count, metrics: metrics)
-        let t = min(max(resize.progress, 0), 1)
-        // Icons shrink a little mid-blend: when the column
-        // count changes, index-linear paths cross, and at
-        // full size the passing icons overlap; the dip
-        // keeps them clear of each other (2.0.0.43).
-        let dip = CGFloat(1 - 0.45 * sin(.pi * Double(t)))
+        let layout = iconLayout(tileSize: tileSize, span: span, count: count, metrics: metrics)
         return (0..<count).map { index in
-            let a = placement(index: index, layout: from)
-            let b = placement(index: index, layout: to)
-            return (
-                CGPoint(x: a.center.x + (b.center.x - a.center.x) * t,
-                        y: a.center.y + (b.center.y - a.center.y) * t),
-                (a.scale + (b.scale - a.scale) * t) * dip,
-                a.opacity + (b.opacity - a.opacity) * Double(t),
-                from.side + (to.side - from.side) * t
-            )
+            let p = placement(index: index, layout: layout)
+            return (p.center, p.scale, p.opacity, layout.side)
         }
     }
 
     /// Where the overflow grid stands — the last slot's
-    /// center — interpolated like the icons while a resize
-    /// runs, or nil while every icon has a slot of its own.
+    /// center — or nil while every icon has a slot of its own.
     /// The cell puts the grid's tap target here.
     static func overflowCenter(count: Int, tileSize: CGSize, span: (columns: Int, rows: Int),
-                               metrics: HomeMetrics,
-                               resize: (fromSpan: (columns: Int, rows: Int), fromSize: CGSize, toSize: CGSize, progress: CGFloat)?)
+                               metrics: HomeMetrics)
         -> CGPoint? {
-        guard let resize else {
-            return iconLayout(tileSize: tileSize, span: span, count: count, metrics: metrics).overflowCenter
-        }
-        let from = iconLayout(tileSize: resize.fromSize, span: resize.fromSpan, count: count, metrics: metrics)
-        let to = iconLayout(tileSize: resize.toSize, span: span, count: count, metrics: metrics)
-        let t = min(max(resize.progress, 0), 1)
-        switch (from.overflowCenter, to.overflowCenter) {
-        case let (a?, b?):
-            return CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t)
-        case (nil, let b?):
-            return b
-        case (let a?, nil):
-            return a
-        case (nil, nil):
-            return nil
-        }
+        iconLayout(tileSize: tileSize, span: span, count: count, metrics: metrics).overflowCenter
     }
 
     /// Where the `index`-th icon stands in `layout`: at its slot

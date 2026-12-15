@@ -145,13 +145,16 @@ struct HomeZoomPresentedView: View {
     }
 
     /// The screen's corner radius on screen: the icon's at the start,
-    /// square once it fills the screen.
+    /// the display's own once it fills the screen, so the card's
+    /// corners coincide with the screen's and never read as a
+    /// square cut across them (2.0.0.44; it used to run to 0).
     private func zoomRadius(frame: CGRect, scale: CGFloat) -> CGFloat {
+        let screenRadius = model.metrics?.displayCornerRadius ?? 0
         guard !reduceMotion else {
-            return 0
+            return screenRadius
         }
         let iconRadius = model.metrics?.iconCornerRadius ?? frame.width * HomeDesign.iconCornerFraction
-        return iconRadius * (1 - clampedProgress)
+        return iconRadius + (screenRadius - iconRadius) * clampedProgress
     }
 
     /// The screen's own content fades in as it grows, over the

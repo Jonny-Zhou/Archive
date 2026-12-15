@@ -612,6 +612,14 @@ class AppInfoProvider {
     /// so its button is hosted here too, and the built-ins and the
     /// Home Screen live in this window as well.
     private var floatingHomeButtonController: UIHostingController<AnyView>?
+    /// The button's own window, above the app's (2.0.0.44).
+    private var floatingHomeButtonWindow: FloatingHomeButtonWindow?
+    /// Whether the guest-touch wake listener has been
+    /// registered (it registers once; this only gates the log).
+    private var guestTouchWakeListenerRegistered = false
+    /// The last refresh state written to ZCFloatWake.log, so
+    /// the log holds changes, not every refresh.
+    private var floatingHomeButtonLoggedState: String?
     /// Where the button's frame stood when its drag began.
     private var floatingHomeButtonDragStart: CGPoint?
 
@@ -764,6 +772,39 @@ class AppInfoProvider {
         noteFloatingHomeButtonActivity()
     }
 
+    /// A touch began in a multitask guest, as its fixed-name
+    /// Darwin notification reports it (the per-container name
+    /// only raises the window). Logged, so the chain guest →
+    /// host → button can be checked end to end from
+    /// Documents/ZCFloatWake.log (2.0.0.44).
+    @objc public static func noteGuestTouchForFloatingButton() {
+        guard isCreated else {
+            return
+        }
+        shared.logFloatWake("guest touch received autoHidden=\(shared.floatingHomeButtonAutoHidden) monitorActive=\(shared.floatingHomeButtonTouchMonitorActive) context=\(shared.floatingHomeButtonContext)")
+        shared.noteFloatingButtonScreenTouch()
+    }
+
+    /// Appends a line to Documents/ZCFloatWake.log: the
+    /// floating button's wake chain, for telling a silent
+    /// break from the last line written. Best-effort only.
+    func logFloatWake(_ message: String) {
+        let stamp = ISO8601DateFormatter().string(from: Date())
+        let line = "\(stamp) \(message)\n"
+        guard let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("ZCFloatWake.log"),
+              let data = line.data(using: .utf8) else {
+            return
+        }
+        if let handle = try? FileHandle(forWritingTo: url) {
+            defer { try? handle.close() }
+            _ = try? handle.seekToEnd()
+            try? handle.write(contentsOf: data)
+        } else {
+            try? data.write(to: url)
+        }
+    }
+
     /// Whether the floating button shows: the appearance setting
     /// is on, and where it stands allows it. Over a built-in
     /// screen and on the Home Screen it always shows. Over a
@@ -811,13 +852,17 @@ class AppInfoProvider {
         return nil
     }
 
-    /// Brings the floating button's hosting view up to date:
-    /// attached to the window and brought to its front — above
-    /// the windows, the dock and a built-in screen's cover alike —
-    /// while it shows, hidden while it doesn't.
+    /// Brings the floating button up to date. The button lives
+    /// in its own window above the app's (2.0.0.44): brought to
+    /// the front of the app window it could still end up under
+    /// a built-in screen's cover, which SwiftUI inserts after
+    /// it — over Settings and Sources the button then simply
+    /// wasn't there, whatever the setting said. Its own window
+    /// is above every cover by construction, and takes touches
+    /// only on the button's circle.
     func refreshFloatingHomeButton() {
         DispatchQueue.main.async {
-            guard let window = self.keyWindow else {
+            guard let keyWindow = self.keyWindow else {
                 return
             }
             if self.floatingHomeButtonController == nil {
@@ -828,17 +873,41 @@ class AppInfoProvider {
             guard let controller = self.floatingHomeButtonController else {
                 return
             }
-            if controller.view.superview !== window {
+            if self.floatingHomeButtonWindow == nil {
+                guard let scene = keyWindow.windowScene else {
+                    return
+                }
+                let window = FloatingHomeButtonWindow(windowScene: scene)
+                window.rootViewController = FloatingHomeButtonRootViewController()
+                window.rootViewController?.view.backgroundColor = .clear
+                self.floatingHomeButtonWindow = window
+            }
+            guard let window = self.floatingHomeButtonWindow,
+                  let rootView = window.rootViewController?.view else {
+                return
+            }
+            if controller.view.superview !== rootView {
                 controller.view.removeFromSuperview()
-                window.addSubview(controller.view)
+                rootView.addSubview(controller.view)
                 self.positionFloatingHomeButton(animated: false)
             }
-            window.bringSubviewToFront(controller.view)
+            window.buttonView = controller.view
             let shows = self.floatingHomeButtonShouldShow
+            window.isHidden = !shows
             controller.view.isHidden = !shows
             self.floatingHomeButtonTouchMonitorActive = shows
+            let state = "shows=\(shows) context=\(self.floatingHomeButtonContext) globalOn=\(UserDefaults.standard.bool(forKey: "LCShowHomeButtonInApps"))"
+            if state != self.floatingHomeButtonLoggedState {
+                self.floatingHomeButtonLoggedState = state
+                self.logFloatWake("refresh \(state)")
+            }
             if shows {
                 FloatingHomeButtonTouchMonitor.install()
+                if !self.guestTouchWakeListenerRegistered {
+                    self.guestTouchWakeListenerRegistered = true
+                    let status = DecoratedAppSceneViewController.registerGuestTouchWakeListener()
+                    self.logFloatWake("guest wake listener registered status=\(status)")
+                }
                 // Coming on stage counts as a touch: the
                 // button shows, and hides five untouched
                 // seconds later.
@@ -864,6 +933,7 @@ class AppInfoProvider {
             }
             self.floatingHomeButtonAutoHidden = true
             self.floatingHomeButtonController?.view.isUserInteractionEnabled = false
+            self.logFloatWake("auto-hide context=\(self.floatingHomeButtonContext)")
         }
         floatingHomeButtonIdleWorkItem = workItem
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.floatingHomeButtonIdleDelay, execute: workItem)

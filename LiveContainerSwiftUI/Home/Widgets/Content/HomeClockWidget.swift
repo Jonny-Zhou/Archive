@@ -117,11 +117,18 @@ struct HomeClockWidget: View {
     }
 
     /// The week the date falls in: each day's letter over its number,
-    /// today circled in the ring's orange.
+    /// today circled in the ring's orange. Each day gets an
+    /// explicit seventh of the width the widget actually has,
+    /// and the number's size comes from that cell, so a
+    /// two-digit day can never truncate to「1…」at any widget
+    /// width (2.0.0.44).
     private func weekStrip(on date: Date) -> some View {
         let calendar = Calendar.current
         let start = calendar.dateInterval(of: .weekOfYear, for: date)?.start ?? calendar.startOfDay(for: date)
         let days = (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: start) }
+        let cellWidth = max((frameSize.width - HomeWidgetDesign.contentInset * 2) / 7, 1)
+        let circle = min(26, cellWidth)
+        let numberSize = min(13, circle * 0.55)
 
         return HStack(spacing: 0) {
             ForEach(days, id: \.self) { day in
@@ -131,18 +138,17 @@ struct HomeClockWidget: View {
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(isToday ? Color(uiColor: .systemOrange) : .secondary)
                         .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
+                        .minimumScaleFactor(0.7)
                     // The bare day number: the formatted day
                     // carries a suffix in some locales (「15日」)
                     // that never fits the circle.
                     Text(verbatim: "\(calendar.component(.day, from: day))")
-                        .font(.system(size: 13, weight: isToday ? .bold : .regular))
+                        .font(.system(size: numberSize, weight: isToday ? .bold : .regular))
                         .monospacedDigit()
                         .foregroundStyle(isToday ? .white : .primary)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.85)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .frame(width: 26, height: 26)
+                        .minimumScaleFactor(0.6)
+                        .frame(width: circle, height: circle)
                         .background {
                             if isToday {
                                 Circle()
@@ -150,7 +156,7 @@ struct HomeClockWidget: View {
                             }
                         }
                 }
-                .frame(maxWidth: .infinity)
+                .frame(width: cellWidth)
             }
         }
         .accessibilityHidden(true)

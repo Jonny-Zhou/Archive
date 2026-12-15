@@ -22,6 +22,17 @@ static void LCPostWindowTouched(void) {
         snprintf(name, sizeof(name), "%s%s", LC_WINDOW_TOUCHED_NOTIFICATION_PREFIX, folder.UTF8String);
     });
     notify_post(name);
+    // The floating button's wake listens on a fixed name with
+    // no container part, so it works even if the name above
+    // and the host's container UUID ever disagree. A wake
+    // needs only the first touch of a burst, so this post is
+    // throttled (2.0.0.44).
+    static NSTimeInterval lastWakePost = 0;
+    NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+    if (now - lastWakePost >= 0.5) {
+        lastWakePost = now;
+        notify_post(LC_GUEST_TOUCHED_NOTIFICATION);
+    }
 }
 
 __attribute__((constructor))

@@ -15,8 +15,20 @@
 /// a wide, soft shadow below, SBAppSwitcherPageShadowView's.
 static const CGFloat LCWindowCornerRadius = 32.0;
 /// A maximized window fills the screen edge to edge, so the screen's own
-/// corners round it.
-static const CGFloat LCMaximizedWindowCornerRadius = 0.0;
+/// corners round it: the display's corner radius, so the window's
+/// corners coincide with the screen's instead of cutting square
+/// across them while it grows, shrinks or flies to the dock
+/// (2.0.0.44; it was 0, which only looked right standing still).
+static CGFloat LCMaximizedWindowCornerRadius(void) {
+    static CGFloat radius = -1;
+    if (radius < 0) {
+        UIScreen *screen = UIScreen.mainScreen;
+        NSString *key = @"_displayCornerRadius";
+        NSNumber *value = [screen respondsToSelector:NSSelectorFromString(key)] ? [screen valueForKey:key] : nil;
+        radius = value ? value.doubleValue : 47.0;
+    }
+    return radius;
+}
 static const CGFloat LCWindowShadowOpacity = 0.35;
 static const CGFloat LCWindowShadowRadius = 70.0;
 static const CGFloat LCWindowShadowOffsetY = 35.0;
@@ -869,6 +881,12 @@ static NSNotificationName const LCWindowTouchedNotification = @"LCWindowTouchedN
     flyer.userInteractionEnabled = NO;
     picture.frame = flyer.bounds;
     [flyer addSubview:picture];
+    // The picture keeps the window's rounded corners while it
+    // shrinks toward the dock, so it never squares off on the
+    // way (2.0.0.44).
+    flyer.layer.cornerRadius = self.view.layer.cornerRadius;
+    flyer.layer.cornerCurve = kCACornerCurveContinuous;
+    flyer.layer.masksToBounds = YES;
     // The picture stops at the window's edges, so its shadow goes around it.
     CALayer *windowLayer = self.view.layer;
     flyer.layer.shadowColor = windowLayer.shadowColor;
@@ -1822,6 +1840,25 @@ static NSNotificationName const LCWindowTouchedNotification = @"LCWindowTouchedN
     [self collapseWindowControls];
 }
 
+/// The floating button's wake from a guest touch, on the fixed
+/// name every multitask guest posts (LC_GUEST_TOUCHED_NOTIFICATION
+/// in UIKit+GuestHooks.m). The per-container name above raises
+/// the touched window; this one exists so the wake never depends
+/// on the guest's home folder and the host's container UUID
+/// spelling the same name — a silent disagreement there left
+/// the button hidden for good in guests (2.0.0.44).
++ (uint32_t)registerGuestTouchWakeListener {
+    static uint32_t status = UINT32_MAX;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        int token = 0;
+        status = notify_register_dispatch(LC_GUEST_TOUCHED_NOTIFICATION, &token, dispatch_get_main_queue(), ^(int receivedToken) {
+            [MultitaskDockManager noteGuestTouchForFloatingButton];
+        });
+    });
+    return status;
+}
+
 /// A touch on the app closes the window controls, as on iPadOS, and brings
 /// the window to the front.
 - (void)appWasTouched {
@@ -1870,7 +1907,7 @@ static NSNotificationName const LCWindowTouchedNotification = @"LCWindowTouchedN
     // A half of an iPhone's split screen goes edge to edge, over black, with
     // its corners rounded toward the divider, and no shadow or outline.
     BOOL phoneSplit = !maximized && self.isPhoneSplit;
-    CGFloat radius = maximized ? LCMaximizedWindowCornerRadius : (phoneSplit ? LCPhoneSplitCornerRadius : LCWindowCornerRadius);
+    CGFloat radius = maximized ? LCMaximizedWindowCornerRadius() : (phoneSplit ? LCPhoneSplitCornerRadius : LCWindowCornerRadius);
     self.view.layer.cornerRadius = radius;
     self.view.layer.shadowOpacity = (maximized || phoneSplit) ? 0 : LCWindowShadowOpacity;
     self.borderView.layer.cornerRadius = radius;

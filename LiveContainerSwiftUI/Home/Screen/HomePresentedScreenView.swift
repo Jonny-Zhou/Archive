@@ -170,6 +170,12 @@ private struct PresentedNavigationTransparency: UIViewRepresentable {
 
 private final class PresentedNavigationTransparencyView: UIView {
     private var timer: Timer?
+    /// When the transition now running was first seen, for the
+    /// watchdog: a push still running after a second is the
+    /// half-screen freeze Jonny reported, and it leaves its
+    /// geometry in Documents/ZCSettingsNav.log.
+    private var transitionSeenAt: Date?
+    private var transitionLogged = false
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
@@ -183,7 +189,12 @@ private final class PresentedNavigationTransparencyView: UIView {
         // is cleared within a frame or two of appearing. The walk
         // is small — the window's controllers and their pages —
         // and clear() skips what's already clear, so the steady
-        // cost is a short walk that changes nothing.
+        // cost is a short walk that changes nothing. While a
+        // transition runs, though, the tick clears nothing:
+        // mutating views inside the transition container is
+        // what froze pushes half-screen (the LCHome 3.4.7
+        // lesson, 2.0.0.44) — the clear waits for the
+        // transition's own completion instead.
         let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
             self?.clearBackgrounds()
         }
@@ -205,6 +216,26 @@ private final class PresentedNavigationTransparencyView: UIView {
         }
         var controllers: [UIViewController] = []
         collect(from: window.rootViewController, into: &controllers)
+        // The transition guard: while any navigation
+        // transition is in flight, hands off the hierarchy.
+        // The completion clears as soon as it lands.
+        if let coordinator = controllers.lazy.compactMap({ $0.transitionCoordinator }).first {
+            if transitionSeenAt == nil {
+                transitionSeenAt = Date()
+                transitionLogged = false
+                coordinator.animate(alongsideTransition: nil) { [weak self] _ in
+                    self?.transitionSeenAt = nil
+                    self?.clearBackgrounds()
+                }
+            }
+            if let seenAt = transitionSeenAt, !transitionLogged,
+               Date().timeIntervalSince(seenAt) > 1 {
+                transitionLogged = true
+                logTransitionWatchdog(controllers: controllers)
+            }
+            return
+        }
+        transitionSeenAt = nil
         for controller in controllers {
             if controller is UINavigationController {
                 clear(controller.view)
@@ -212,6 +243,35 @@ private final class PresentedNavigationTransparencyView: UIView {
                     clear(page.view)
                 }
             }
+        }
+    }
+
+    /// A transition outlived a second: write where every
+    /// navigation page stands, so the freeze can be told from
+    /// the log instead of guessed at.
+    private func logTransitionWatchdog(controllers: [UIViewController]) {
+        var lines = ["transition watchdog: still running after 1s"]
+        for controller in controllers {
+            if let navigation = controller as? UINavigationController {
+                lines.append("nav frame=\(navigation.view.frame) pages=\(navigation.viewControllers.count)")
+                for page in navigation.viewControllers {
+                    lines.append("page \(type(of: page)) frame=\(page.view.frame) window=\(page.view.window != nil)")
+                }
+            }
+        }
+        let stamp = ISO8601DateFormatter().string(from: Date())
+        let text = lines.map { "\(stamp) \($0)\n" }.joined()
+        guard let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("ZCSettingsNav.log"),
+              let data = text.data(using: .utf8) else {
+            return
+        }
+        if let handle = try? FileHandle(forWritingTo: url) {
+            defer { try? handle.close() }
+            _ = try? handle.seekToEnd()
+            try? handle.write(contentsOf: data)
+        } else {
+            try? data.write(to: url)
         }
     }
 

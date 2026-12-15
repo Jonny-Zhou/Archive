@@ -12,32 +12,20 @@ import SwiftUI
 /// a tap opens the folder, and it is moved by dragging it out of its menu,
 /// as a folder of one place is. Its name sits under it, as an icon's does.
 ///
-/// A resize is one explicit interpolation (2.0.0.40): a single
-/// progress carries the tile's frame from where it stands to its
-/// new frame — origin anchored at its grid cell's corner, never
-/// its center — and the icons ride the same progress between
-/// their old and new layouts. The cell is placed by offset
-/// inside the page layer, so nothing here is ever scaled by a
-/// frame animation: the glass is laid out at the interpolated
-/// size each frame, and the icons only translate and uniformly
-/// scale. (Before, the page animated the cell's center position
-/// and size separately, and the layer scaled anisotropically
-/// between the two — icons stretched into bars and the tile
-/// floated off its cell.)
-///
-/// The progress is sampled from a clock this cell owns
-/// (2.0.0.42): a timeline that runs only while a resize is in
-/// flight computes the progress from the time since the resize
-/// began, on the reflow spring's own curve. It used to be the
-/// cell's animatable data, a state value SwiftUI interpolated;
-/// in edit mode the jiggle's per-frame updates kept that
-/// interpolation from ever finishing, so the tile and its icons
-/// oscillated mid-blend for as long as edit mode lasted, and
-/// the timer that was to clear the resize kept being reset by
-/// retargets. A sampled clock cannot be restarted by unrelated
-/// updates: it reaches exactly 1, the tile renders at its exact
-/// final layout, and the resize state is dropped. Edit mode
-/// ending and a drag ending drop it at once, too.
+/// The tile is one self-contained layout (2.0.0.44): the cell owns a
+/// single displayed frame, animated by SwiftUI toward the target frame
+/// with the page's reflow spring, and every frame of that animation
+/// lays the tile out once — glass, icons, tap targets and name — at
+/// the size it has reached, in the span it is heading to. Icons are
+/// placed by the tile's one layout function at the current size, so
+/// they move only as the size moves: nothing interpolates between
+/// two layouts, nothing extrapolates a frame, and the name is laid
+/// out in the same container as the tile, under it by construction,
+/// so it cannot detach and fly. (The rounds before interpolated
+/// icon placements between old and new layouts on a hand-sampled
+/// clock and extrapolated from-frames on retargets; the name ended
+/// up at the screen's corner, icons faded mid-blend, and tiles
+/// clipped at the page edge.)
 struct HomeBigFolderCell: View {
     /// The folder's item on the page.
     let item: HomeItem
@@ -58,332 +46,175 @@ struct HomeBigFolderCell: View {
     @Environment(SystemAppearance.self) private var system
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    /// A resize in flight: the span and frame it is coming
-    /// from, the span it is heading to, when it began, and how
-    /// long its spring takes to settle. The tile interpolates
-    /// its frame and its icons between the two spans' layouts
-    /// by the progress the clock samples. Nil while the tile
-    /// stands settled, which is also how it renders: at
-    /// `targetFrame`, with no interpolation left over.
-    private struct Resize {
-        var fromSpan: (columns: Int, rows: Int)
-        var toSpan: (columns: Int, rows: Int)
-        var fromFrame: CGRect
-        var start: Date
-        var duration: TimeInterval
-        /// The folder's icon count when the resize began. A
-        /// count change mid-blend (an app dragged in) would
-        /// re-map every icon's blend endpoints and cross
-        /// their paths, so the blend snaps settled instead.
-        var count: Int
-    }
-
-    @State private var resize: Resize?
-    /// The unconditional settle: clears the resize 700ms
-    /// after it began whether or not the clock's ticks
-    /// arrived, so a stalled timeline can never leave the
-    /// tile frozen mid-blend with its icons small and
-    /// clustered (2.0.0.43).
-    @State private var resizeSettle: Task<Void, Never>?
-    /// The span as of the tile's last frame change, so the
-    /// next one can tell a resize from a reflow.
+    /// The frame the tile stands at now, animated toward
+    /// `targetFrame`. Nil until the cell first appears, when
+    /// it takes the target as it stands.
+    @State private var displayedFrame: CGRect?
+    /// The span as of the tile's last frame change, so a
+    /// resize can be told from a reflow for the log.
     @State private var lastSpan: (columns: Int, rows: Int) = (1, 1)
 
-    /// The reflow spring the resize rides, sampled by hand:
-    /// the same spring the icons making room animate with, so
-    /// the tile and its neighbors move together.
-    private static let spring = Spring(duration: 0.35, bounce: 0.12)
-
-    /// The resize's progress at `date`: 0 where it began, 1
-    /// settled. The spring may overshoot past 1 on its way;
-    /// the frame and the icons clamp it, as they did when
-    /// SwiftUI interpolated it.
-    private func progress(at date: Date) -> CGFloat {
-        guard let resize else {
-            return 1
-        }
-        let elapsed = date.timeIntervalSince(resize.start)
-        guard elapsed > 0 else {
-            return 0
-        }
-        if reduceMotion {
-            let t = min(elapsed / resize.duration, 1)
-            return CGFloat(t * t * (3 - 2 * t))
-        }
-        let value: Double = Self.spring.value(target: 1, initialVelocity: 0, time: elapsed)
-        return CGFloat(value)
-    }
-
-    /// The tile's frame as it shows at `date`: the resize's
-    /// interpolation toward `target`, or the target settled.
-    /// The target is a parameter so a frame change can ask
-    /// where the tile stands toward the frame it is leaving.
-    private func displayedFrame(at date: Date, toward target: CGRect) -> CGRect {
-        guard let resize else {
-            return target
-        }
-        let t = min(max(progress(at: date), 0), 1)
-        let from = resize.fromFrame
-        return CGRect(
-            x: from.minX + (target.minX - from.minX) * t,
-            y: from.minY + (target.minY - from.minY) * t,
-            width: from.width + (target.width - from.width) * t,
-            height: from.height + (target.height - from.height) * t
-        )
-    }
-
-    private func displayedFrame(at date: Date) -> CGRect {
-        displayedFrame(at: date, toward: targetFrame)
-    }
-
-    /// The resize handed to the tile at `date`: where it is
-    /// coming from, and the progress between there and the
-    /// target. At progress 1 the tile's placements are the
-    /// settled layout exactly, so the last frame of a resize
-    /// and the settled tile after it are the same picture.
-    private func tileResize(at date: Date) -> (fromSpan: (columns: Int, rows: Int), fromSize: CGSize, toSize: CGSize, progress: CGFloat)? {
-        guard let resize else {
-            return nil
-        }
-        return (resize.fromSpan, resize.fromFrame.size, targetFrame.size, progress(at: date))
+    /// The frame on screen: the animated one, or the target
+    /// before the first appearance settles it.
+    private var frame: CGRect {
+        displayedFrame ?? targetFrame
     }
 
     var body: some View {
-        // The clock runs only while a resize is in flight.
-        // Paused, the content still renders whenever the cell
-        // updates, settled at the target frame.
-        TimelineView(.animation(minimumInterval: nil, paused: resize == nil)) { timeline in
-            content(at: timeline.date)
-                .onChange(of: timeline.date) { _, date in
-                    // The spring has settled: the tile already
-                    // renders at its exact final layout, so
-                    // dropping the resize changes nothing on
-                    // screen and stops the clock.
-                    if let resize, date.timeIntervalSince(resize.start) >= resize.duration {
-                        self.resize = nil
-                    }
+        content
+            .onChange(of: targetFrame) { oldFrame, newFrame in
+                frameChanged(from: oldFrame, to: newFrame)
+            }
+            .onAppear {
+                lastSpan = folder?.size.span ?? (columns: 1, rows: 1)
+                if displayedFrame == nil {
+                    displayedFrame = targetFrame
                 }
-        }
-        .onChange(of: targetFrame) { oldFrame, _ in
-            frameChanged(leaving: oldFrame)
-        }
-        .onChange(of: model.isEditing) { _, editing in
-            if !editing {
-                resize = nil
             }
-        }
-        .onChange(of: model.drag == nil) { _, noDrag in
-            if noDrag {
-                resize = nil
-            }
-        }
-        .onAppear {
-            lastSpan = folder?.size.span ?? (columns: 1, rows: 1)
-            resize = nil
-        }
     }
 
-    /// The tile at a moment of its resize clock.
-    private func content(at date: Date) -> some View {
-        let isMergeTarget = model.drag?.mergeTarget == item
-        // An icon arriving or leaving mid-blend snaps the
-        // tile settled: the blend's endpoints are computed
-        // from the count it began with.
-        let countChanged = resize.map { $0.count != (folder?.items.count ?? 0) } ?? false
-        let frame = countChanged ? targetFrame : displayedFrame(at: date)
-        let size = frame.size
-        let shape = RoundedRectangle(cornerRadius: metrics.folderTileCornerRadius(tileSize: size), style: .continuous)
-        let span = folder?.size.span ?? (columns: 1, rows: 1)
-        let resize = countChanged ? nil : tileResize(at: date)
-
-        return ZStack(alignment: .topLeading) {
-            Button(action: open) {
-                HomeFolderTile(
-                    folder: folder,
-                    size: size,
-                    metrics: metrics,
-                    darkModeIcon: darkModeIcon,
-                    resize: resize
-                )
-                .contentShape(shape)
-                // The tile itself stays drawn for the dark Home Screen, as
-                // the rest of it is; only its menu below follows the system.
-                .environment(\.colorScheme, .dark)
-            }
-            .buttonStyle(HomeIconButtonStyle())
-
-            // The icons in the tile, opening their apps with a tap. In
-            // edit mode they open nothing: the whole tile is the folder's
-            // icon then, and a tap opens the folder. A folder of one
-            // place has no tappable icons either — its small icons are
-            // part of its face, and a tap anywhere opens it. The tap
-            // targets ride the same interpolated placements the tile
-            // draws, so they track their icons through a resize.
-            if !model.isEditing, folder?.isBig == true {
-                let items = folder?.items ?? []
-                let placements = HomeFolderTile.placements(count: items.count, tileSize: size, span: span, metrics: metrics, resize: resize)
-                ForEach(Array(items.enumerated()), id: \.element.id) { index, inner in
-                    let placement = placements[index]
-                    if placement.opacity > 0.5, placement.scale > 0.8 {
-                        Button {
-                            model.open(inner)
-                        } label: {
-                            Color.clear
-                                .frame(width: placement.side, height: placement.side)
-                                .contentShape(.rect)
-                        }
-                        .buttonStyle(HomeIconButtonStyle())
-                        .accessibilityLabel(model.title(of: inner))
-                        .position(placement.center)
-                    }
-                }
-                // The grid of the icons past the tile's slots opens
-                // the folder, as the glass around the icons does.
-                if let overflowCenter = HomeFolderTile.overflowCenter(count: items.count, tileSize: size, span: span, metrics: metrics, resize: resize) {
-                    let side = placements.first?.side ?? CGFloat(metrics.iconSize)
-                    Button(action: open) {
-                        Color.clear
-                            .frame(width: side, height: side)
-                            .contentShape(.rect)
-                    }
-                    .buttonStyle(HomeIconButtonStyle())
-                    .accessibilityLabel(title)
-                    .position(overflowCenter)
-                }
-            }
-        }
-        .frame(width: size.width, height: size.height, alignment: .topLeading)
-        // Placed by offset from the page layer's top-leading
-        // corner at the frame's origin: a pure translation,
-        // so the tile is never scaled into place.
-        .offset(x: frame.minX, y: frame.minY)
-        .scaleEffect(isMergeTarget ? HomeDesign.mergeFolderScale : 1)
-        .animation(HomeDesign.mergeHighlight, value: isMergeTarget)
-        .accessibilityLabel(title)
-        .homeIconMoveActions(for: item, isEnabled: true)
-        .contentShape(.contextMenuPreview, shape)
-        // The long-press menu looks as iOS's does: light or dark glass as
-        // the system is set, with monochrome icons, not the Home Screen's
-        // forced dark and zContainer's pink.
-        .environment(\.colorScheme, system.isDark ? .dark : .light)
-        .tint(.primary)
-        .contextMenu {
-            HomeIconMenu(item: item, app: nil)
-        }
-        // Lets the folder be dragged out of its menu, which starts edit
-        // mode, and moves it in edit mode, where its long press opens the
-        // menu. UIKit draws nothing under the finger: the Home Screen's own
-        // lifted copy follows it, through HomeIconDropDelegate.
-        .modifier(HomeIconMenuDrag(isEnabled: true, provider: menuDragItem))
-        .highPriorityGesture(TapGesture().onEnded(tappedWhileEditing), including: model.isEditing ? .all : .subviews)
-        .overlay(alignment: .top) {
-            // Under the tile, as far below it as an icon's name is.
-            HomeIconLabel(title: title)
-                .frame(width: size.width, height: HomeDesign.labelLineHeight)
-                .offset(y: size.height + HomeDesign.labelSpacing)
-                .accessibilityHidden(true)
-        }
-        .homeJiggle(isActive: model.isEditing && isOnScreen && !reduceMotion && !isLifted && model.drag == nil && model.widgetResize == nil, seed: jiggleSeed, strength: jiggleStrength)
-        .opacity(isLifted || isOpenFolder ? 0 : 1)
-        // HomeLiftedIcon's copy takes the folder's place in the same spot
-        // and look, and an open folder's view zooms out of its tile and
-        // back into it, so the tile hides and comes back at once, with no
-        // fade.
-        .animation(nil, value: isLifted)
-        .animation(nil, value: isOpenFolder)
-        .accessibilityHidden(isLifted)
-    }
-
-    /// The tile's target frame moved: a resize begins when
-    /// the span changed, and a resize in flight retargets
-    /// without restarting its clock when only the frame
-    /// moved — the page reflowed under it, and the tile
-    /// keeps the progress it has reached, its from-frame
-    /// shifted so it stands exactly where it stood.
-    private func frameChanged(leaving oldFrame: CGRect) {
-        let now = Date()
+    /// The tile's target moved — a resize, or the page
+    /// reflowed under it. The displayed frame animates to
+    /// the new target on the reflow spring, from wherever
+    /// it stands; SwiftUI retargets mid-flight from the
+    /// current value, so no frame is ever extrapolated.
+    private func frameChanged(from oldFrame: CGRect, to newFrame: CGRect) {
         let newSpan = folder?.size.span ?? (columns: 1, rows: 1)
-        if newSpan != lastSpan {
-            beginResize(to: newSpan, leaving: oldFrame, at: now)
-        } else if var resize {
-            let t = min(max(progress(at: now), 0), 1)
-            if t >= 0.95 {
-                // Nearly there: settle now rather than
-                // stretch the last sliver over the new frame.
-                self.resize = nil
-            } else {
-                let standing = displayedFrame(at: now, toward: oldFrame)
-                resize.fromFrame = retargetedFromFrame(standing: standing, at: t)
-                self.resize = resize
-            }
+        let isResize = newSpan != lastSpan
+        if isResize {
+            model.logFolderMerge("resize folder=\(item.id) \(lastSpan.columns)x\(lastSpan.rows)->\(newSpan.columns)x\(newSpan.rows) count=\(folder?.items.count ?? 0) from=\(oldFrame) to=\(newFrame)")
         }
         lastSpan = newSpan
+        if reduceMotion {
+            displayedFrame = newFrame
+            return
+        }
+        withAnimation(HomeDesign.reflow) {
+            displayedFrame = newFrame
+        } completion: {
+            if isResize {
+                model.logFolderMerge("resize settled folder=\(item.id) frame=\(newFrame)")
+            }
+        }
     }
 
-    /// Starts the resize interpolation toward `newSpan` from
-    /// where the tile stands now. Mid-flight, the icons keep
-    /// the blend they are in: early on, the old blend's
-    /// from-span and clock carry over and only the heading
-    /// changes; late, the span it was heading to becomes the
-    /// from-span and the clock restarts — either way the
-    /// icons move the smaller of the two jumps, and the
-    /// tile's frame never jumps at all.
-    /// The from-frame that keeps the tile standing where it
-    /// stands at progress `t` toward the target, with the
-    /// extrapolated size held sane: late in a blend the
-    /// division by `1 - t` otherwise fabricates a negative
-    /// or enormous frame and the icons cluster in a corner.
-    private func retargetedFromFrame(standing: CGRect, at t: CGFloat) -> CGRect {
-        let keep = max(1 - t, 0.05)
-        func clamped(_ value: CGFloat, toward target: CGFloat) -> CGFloat {
-            min(max(value, target * 0.5), target * 2)
-        }
-        return CGRect(
-            x: (standing.minX - targetFrame.minX * t) / keep,
-            y: (standing.minY - targetFrame.minY * t) / keep,
-            width: clamped((standing.width - targetFrame.width * t) / keep, toward: targetFrame.width),
-            height: clamped((standing.height - targetFrame.height * t) / keep, toward: targetFrame.height)
-        )
-    }
+    /// The tile at the size it has reached: glass, icons,
+    /// tap targets and name in one layout.
+    private var content: some View {
+        let isMergeTarget = model.drag?.mergeTarget == item
+        let frame = self.frame
+        let size = frame.size
+        let span = folder?.size.span ?? (columns: 1, rows: 1)
+        let shape = RoundedRectangle(cornerRadius: metrics.folderTileCornerRadius(tileSize: size), style: .continuous)
 
-    private func beginResize(to newSpan: (columns: Int, rows: Int), leaving oldFrame: CGRect, at now: Date) {
-        let standing = displayedFrame(at: now, toward: oldFrame)
-        let duration = reduceMotion ? 0.2 : min(Self.spring.settlingDuration(target: 1, initialVelocity: 0, epsilon: 0.001), 0.45)
-        let count = folder?.items.count ?? 0
-        if let resize, progress(at: now) < 0.5 {
-            // Keep the clock and the blend, shifting the
-            // from-frame so the tile stands where it stands
-            // at the progress it has reached.
-            let t = min(max(progress(at: now), 0), 1)
-            self.resize = Resize(
-                fromSpan: resize.fromSpan,
-                toSpan: newSpan,
-                fromFrame: retargetedFromFrame(standing: standing, at: t),
-                start: resize.start,
-                duration: resize.duration,
-                count: count
-            )
-        } else {
-            self.resize = Resize(
-                fromSpan: resize?.toSpan ?? lastSpan,
-                toSpan: newSpan,
-                fromFrame: standing,
-                start: now,
-                duration: duration,
-                count: count
-            )
-        }
-        model.logFolderMerge("resize folder=\(item.id) \(lastSpan.columns)x\(lastSpan.rows)->\(newSpan.columns)x\(newSpan.rows) count=\(count) duration=\(duration)")
-        resizeSettle?.cancel()
-        resizeSettle = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(700))
-            guard !Task.isCancelled else {
-                return
+        // A frame with no area draws nothing at all — the
+        // name included. A zero-size tile with a visible
+        // name at the page's corner was one of the ways
+        // the name used to fly (2.0.0.44).
+        return Group {
+            if size.width > 0, size.height > 0 {
+                ZStack(alignment: .topLeading) {
+                    Button(action: open) {
+                        HomeFolderTile(
+                            folder: folder,
+                            size: size,
+                            metrics: metrics,
+                            darkModeIcon: darkModeIcon
+                        )
+                        .contentShape(shape)
+                        // The tile itself stays drawn for the dark Home Screen, as
+                        // the rest of it is; only its menu below follows the system.
+                        .environment(\.colorScheme, .dark)
+                    }
+                    .buttonStyle(HomeIconButtonStyle())
+
+                    // The icons in the tile, opening their apps with a tap. In
+                    // edit mode they open nothing: the whole tile is the folder's
+                    // icon then, and a tap opens the folder. A folder of one
+                    // place has no tappable icons either — its small icons are
+                    // part of its face, and a tap anywhere opens it. The tap
+                    // targets are placed by the same layout the tile draws,
+                    // at the size it has reached, so they track their icons.
+                    if !model.isEditing, folder?.isBig == true {
+                        let items = folder?.items ?? []
+                        let placements = HomeFolderTile.placements(count: items.count, tileSize: size, span: span, metrics: metrics)
+                        ForEach(Array(items.enumerated()), id: \.element.id) { index, inner in
+                            let placement = placements[index]
+                            if placement.opacity > 0.5, placement.scale > 0.8 {
+                                Button {
+                                    model.open(inner)
+                                } label: {
+                                    Color.clear
+                                        .frame(width: placement.side, height: placement.side)
+                                        .contentShape(.rect)
+                                }
+                                .buttonStyle(HomeIconButtonStyle())
+                                .accessibilityLabel(model.title(of: inner))
+                                .position(placement.center)
+                            }
+                        }
+                        // The grid of the icons past the tile's slots opens
+                        // the folder, as the glass around the icons does.
+                        if let overflowCenter = HomeFolderTile.overflowCenter(count: items.count, tileSize: size, span: span, metrics: metrics) {
+                            let side = placements.first?.side ?? CGFloat(metrics.iconSize)
+                            Button(action: open) {
+                                Color.clear
+                                    .frame(width: side, height: side)
+                                    .contentShape(.rect)
+                            }
+                            .buttonStyle(HomeIconButtonStyle())
+                            .accessibilityLabel(title)
+                            .position(overflowCenter)
+                        }
+                    }
+
+                    // The name, under the tile in the same
+                    // layout: centered on the tile's width,
+                    // below its bottom edge by the icon
+                    // label's spacing. It is placed from the
+                    // same size the tile is drawn at, in the
+                    // same container, so it stands under the
+                    // tile at every moment of a resize.
+                    HomeIconLabel(title: title)
+                        .frame(width: size.width, height: HomeDesign.labelLineHeight)
+                        .position(x: size.width / 2,
+                                  y: size.height + HomeDesign.labelSpacing + HomeDesign.labelLineHeight / 2)
+                        .accessibilityHidden(true)
+                }
+                .frame(width: size.width, height: size.height, alignment: .topLeading)
+                // Placed by offset from the page layer's top-leading
+                // corner at the frame's origin: a pure translation,
+                // so the tile is never scaled into place.
+                .offset(x: frame.minX, y: frame.minY)
+                .scaleEffect(isMergeTarget ? HomeDesign.mergeFolderScale : 1)
+                .animation(HomeDesign.mergeHighlight, value: isMergeTarget)
+                .accessibilityLabel(title)
+                .homeIconMoveActions(for: item, isEnabled: true)
+                .contentShape(.contextMenuPreview, shape)
+                // The long-press menu looks as iOS's does: light or dark glass as
+                // the system is set, with monochrome icons, not the Home Screen's
+                // forced dark and zContainer's pink.
+                .environment(\.colorScheme, system.isDark ? .dark : .light)
+                .tint(.primary)
+                .contextMenu {
+                    HomeIconMenu(item: item, app: nil)
+                }
+                // Lets the folder be dragged out of its menu, which starts edit
+                // mode, and moves it in edit mode, where its long press opens the
+                // menu. UIKit draws nothing under the finger: the Home Screen's own
+                // lifted copy follows it, through HomeIconDropDelegate.
+                .modifier(HomeIconMenuDrag(isEnabled: true, provider: menuDragItem))
+                .highPriorityGesture(TapGesture().onEnded(tappedWhileEditing), including: model.isEditing ? .all : .subviews)
+                .homeJiggle(isActive: model.isEditing && isOnScreen && !reduceMotion && !isLifted && model.drag == nil && model.widgetResize == nil, seed: jiggleSeed, strength: jiggleStrength)
+                .opacity(isLifted || isOpenFolder ? 0 : 1)
+                // HomeLiftedIcon's copy takes the folder's place in the same spot
+                // and look, and an open folder's view zooms out of its tile and
+                // back into it, so the tile hides and comes back at once, with no
+                // fade.
+                .animation(nil, value: isLifted)
+                .animation(nil, value: isOpenFolder)
+                .accessibilityHidden(isLifted)
             }
-            if resize != nil {
-                model.logFolderMerge("resize settle-watchdog cleared folder=\(item.id)")
-            }
-            resize = nil
         }
     }
 

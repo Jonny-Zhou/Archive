@@ -31,6 +31,14 @@ struct HomeMetrics: Equatable {
     private(set) var iconSize: Double
     /// An icon's corner radius.
     private(set) var iconCornerRadius: Double
+    /// The screen's own corner radius: what a full-screen card's
+    /// corners round to, so its corners coincide with the
+    /// display's instead of cutting square across them
+    /// (2.0.0.44).
+    var displayCornerRadius: Double {
+        Self.systemDisplayCornerRadius
+            ?? HomePhoneLayout.portrait(size).displayCornerRadius
+    }
     /// The width an icon's name can use.
     let cellWidth: Double
     /// The height of an icon with its name under it.

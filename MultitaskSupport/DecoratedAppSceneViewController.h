@@ -29,6 +29,10 @@ API_AVAILABLE(ios(16.0))
 /// away Picture in Picture, with a tab at the edge that brings it back.
 @property(nonatomic, readonly) BOOL isStashed;
 - (instancetype)initWindowName:(NSString*)windowName bundleId:(NSString*)bundleId dataUUID:(NSString*)dataUUID rootVC:(UIViewController*)rootVC;
+/// Starts listening for the fixed-name guest-touch notification
+/// (LC_GUEST_TOUCHED_NOTIFICATION) that wakes the floating Home
+/// button, once. Returns the notify registration status.
++ (uint32_t)registerGuestTouchWakeListener;
 /// Closes the window, ending its app, as its red dot does.
 - (void)closeWindow;
 - (void)minimizeWindow;

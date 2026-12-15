@@ -67,11 +67,13 @@ struct HomeScreenView: View {
                 .allowsHitTesting(!model.isSearching)
                 .accessibilityHidden(model.isSearching)
             }
-            .scaleEffect(desktopScale)
+            // The desktop stays perfectly still under a screen
+            // zooming open over it — no receding scale, which
+            // read as a shudder (2.0.0.44). Only the dimming
+            // below plays.
 
             // A screen zooming open over the Home Screen dims it a
-            // little, by the zoom's progress, over the whole screen
-            // while the desktop recedes under it.
+            // little, by the zoom's progress, over the whole screen.
             Color.black
                 .opacity(0.22 * Double(model.presentedZoomProgress))
                 .ignoresSafeArea()
@@ -165,14 +167,6 @@ struct HomeScreenView: View {
                 MultitaskDockManager.shared.refreshFloatingHomeButton()
             }
         }
-    }
-
-    /// How far the desktop has receded under a screen zooming open
-    /// over it: full size at rest, a twentieth smaller once the
-    /// screen covers it, by the zoom's progress. With Reduce Motion
-    /// the desktop stays put and only the dimming plays.
-    private var desktopScale: CGFloat {
-        reduceMotion ? 1 : 1 - 0.05 * model.presentedZoomProgress
     }
 
     /// The coordinate space of the safe area, which the whole screen is

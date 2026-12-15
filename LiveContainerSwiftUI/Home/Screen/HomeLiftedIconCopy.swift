@@ -48,7 +48,18 @@ struct HomeLiftedIconCopy: View {
         let isStacked = drag.items.count > 1 && isUp
 
         VStack(spacing: HomeDesign.labelSpacing) {
+            // The shadow belongs to the icon alone, cast by its
+            // clipped rounded shape: composited on the icon
+            // only, never on the whole cell. On the cell it
+            // pooled under the name's place too and read as a
+            // square plate behind the icon (2.0.0.44).
             HomeIconContent(item: item, app: app, metrics: metrics, showsLabel: false, darkModeIcon: darkModeIcon)
+                .compositingGroup()
+                .shadow(
+                    color: .black.opacity(isUp ? HomeDesign.liftedShadowOpacity : 0),
+                    radius: HomeDesign.liftedShadowRadius,
+                    y: HomeDesign.liftedShadowOffset
+                )
             HomeIconLabel(title: model.title(of: item))
                 .opacity(isUp || slot.isInDock || model.isDroppingIntoFolder ? 0 : 1)
         }
@@ -58,15 +69,6 @@ struct HomeLiftedIconCopy: View {
         // Into a folder, it shrinks away into the folder's icon; deep in a
         // stack, it hides under the ones above.
         .opacity(model.isDroppingIntoFolder ? 0 : isStacked ? (stackDepth < HomeDesign.stackTilts.count ? HomeDesign.stackOpacity : 0) : 1)
-        // The shadow follows the icon's rounded shape, not the square
-        // its artwork arrives in: composited first, so the shadow is
-        // cast by the clipped icon and no dark corners show behind it.
-        .compositingGroup()
-        .shadow(
-            color: .black.opacity(isUp ? HomeDesign.liftedShadowOpacity : 0),
-            radius: HomeDesign.liftedShadowRadius,
-            y: HomeDesign.liftedShadowOffset
-        )
         .offset(hasArrived ? .zero : flightOffset)
         .onAppear(perform: rise)
     }

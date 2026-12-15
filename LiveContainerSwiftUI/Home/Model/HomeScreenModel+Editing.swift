@@ -127,6 +127,25 @@ extension HomeScreenModel {
     /// it out only makes room, until the icon has moved off it.
     private func followOnHomeScreen(center: CGPoint, finger: CGPoint, metrics: HomeMetrics) {
         bounceDockIfRefusing(at: center, metrics: metrics)
+        // A block — a widget or a big folder — reflows at
+        // once, with no hover delay and no merge to wait for
+        // (2.0.0.44): the target is the legal origin its frame
+        // overlaps most, recomputed on every follow tick, so
+        // the page makes room under the finger as iOS does
+        // instead of leaving the block sitting over its
+        // neighbours until a delay expires.
+        if let drag, isBlock(drag.item) {
+            cancelMerge()
+            let target = dropSlot(at: center, metrics: metrics)
+            pendingTarget = target
+            reflowTask?.cancel()
+            reflowTask = nil
+            if target != drag.target {
+                move(to: target)
+            }
+            updatePageTurn(at: finger, metrics: metrics)
+            return
+        }
         let candidate = mergeCandidate(at: center, metrics: metrics)
         if candidate != blockedMerge {
             blockedMerge = nil
@@ -519,6 +538,14 @@ extension HomeScreenModel {
         }
         let page = page ?? 0
         let pageMetrics = others.metrics(forPage: page, on: metrics)
+        // A block lands at the legal origin its frame overlaps
+        // most: in bounds, on an even column when wider than
+        // one place, and never a cell its span can't start
+        // at — so the preview (which displaces whatever
+        // stands there) can never overlap (2.0.0.44).
+        if isBlock(drag.item) {
+            return blockTarget(for: drag.item, at: center, page: page, metrics: pageMetrics)
+        }
         let place = pageMetrics.gridIndex(nearest: gridPoint(for: center, metrics: pageMetrics))
         let grid = others.grid(forPage: page, on: metrics)
         guard let occupantIndex = grid.item(covering: place),
@@ -583,6 +610,41 @@ extension HomeScreenModel {
             return drag.target
         }
         return isBefore ? before : after
+    }
+
+    /// Where a dragged block goes if dropped at `center`: the
+    /// legal origin — its span in bounds, on an even column
+    /// when wider than one place — whose frame the block's
+    /// own frame overlaps most, ties going to the origin
+    /// nearest the current target so the choice doesn't
+    /// flicker between equals (2.0.0.44).
+    private func blockTarget(for item: HomeItem, at center: CGPoint, page: Int, metrics: HomeMetrics) -> HomeSlot {
+        let span = HomePageGrid.span(of: item, widgets: layout.widgets, folders: layout.folders)
+        let draggedSize = metrics.widgetFrame(origin: 0, span: span).size
+        let dragged = CGRect(x: center.x - draggedSize.width / 2, y: center.y - draggedSize.height / 2,
+                             width: draggedSize.width, height: draggedSize.height)
+        var best: (place: Int, overlap: CGFloat, distance: CGFloat)?
+        for place in 0..<(metrics.columns * metrics.rows) {
+            let column = place % metrics.columns
+            let row = place / metrics.columns
+            guard column + span.columns <= metrics.columns, row + span.rows <= metrics.rows,
+                  span.columns == 1 || column % 2 == 0 else {
+                continue
+            }
+            let frame = metrics.widgetFrame(origin: place, span: span)
+            let overlap = dragged.intersection(frame)
+            let area = overlap.isNull ? 0 : overlap.width * overlap.height
+            let distance = hypot(frame.midX - center.x, frame.midY - center.y)
+            if let current = best {
+                if area > current.overlap + 0.5 || (abs(area - current.overlap) <= 0.5 && distance < current.distance) {
+                    best = (place, area, distance)
+                }
+            } else {
+                best = (place, area, distance)
+            }
+        }
+        let place = best?.place ?? 0
+        return .pageCell(page, column: place % metrics.columns, row: place / metrics.columns)
     }
 
     /// Whether an item takes a block of the page's places: a widget, or a

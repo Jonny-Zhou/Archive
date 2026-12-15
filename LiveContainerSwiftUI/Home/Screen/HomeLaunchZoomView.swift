@@ -38,7 +38,9 @@ struct HomeLaunchZoomView: View {
                 .opacity(isOpen || reduceMotion ? 0 : 1)
         }
         .frame(width: frame.width, height: frame.height)
-        .clipShape(.rect(cornerRadius: isOpen ? 0 : startRadius))
+        // The corners round to the display's own as the card
+        // fills the screen, never square (2.0.0.44).
+        .clipShape(.rect(cornerRadius: isOpen ? metrics.displayCornerRadius : startRadius, style: .continuous))
         .position(x: frame.midX, y: frame.midY)
         .opacity(reduceMotion && !isOpen ? 0 : 1)
         .hoverEffectDisabled()

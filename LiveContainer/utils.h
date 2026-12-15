@@ -8,6 +8,12 @@
 /// it's in comes to the front. A touch on the app goes straight to it, past
 /// zContainer.
 #define LC_WINDOW_TOUCHED_NOTIFICATION_PREFIX "com.kdt.livecontainer.windowTouched."
+/// Posted by any multitask guest on a touch beginning, under one
+/// fixed name with no container part: the host's floating-button
+/// wake listens here, so it never depends on the guest's home
+/// folder and the host's container UUID spelling the same name
+/// (2.0.0.44).
+#define LC_GUEST_TOUCHED_NOTIFICATION "com.kdt.livecontainer.guestTouched"
 
 const char **_CFGetProgname(void);
 const char **_CFGetProcessPath(void);

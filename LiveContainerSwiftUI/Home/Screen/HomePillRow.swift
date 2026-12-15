@@ -45,7 +45,9 @@ struct HomePillRow: View {
             )
             .transition(transition)
         }
-        .animation(HomeDesign.modeChange, value: content)
+        // No animation on the content swap: the pill crossfades
+        // its own contents and its capsule never morphs
+        // (2.0.0.44).
         // Over the pill and the Home button alike. A tap still reaches the
         // button underneath; once the finger moves, the scrub takes over.
         .highPriorityGesture(scrub, including: model.pageCount > 1 ? .all : .subviews)

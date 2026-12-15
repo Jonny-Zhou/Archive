@@ -51,16 +51,27 @@ struct HomeSearchPill: View {
     }
 
     private var pill: some View {
-        Button(action: action) {
-            Group {
-                if showsPageDots && pageCount > 1 {
+        // The pill swaps between "Search" and the dots with no
+        // geometry animation at all (2.0.0.44): animating the
+        // capsule's width between the two squeezed it through
+        // a near-round shape mid-swipe, which read as a round
+        // button appearing in the indicator. The contents
+        // crossfade; the capsule is at its final size from the
+        // first frame, dots only while the pages move.
+        let dotsShowing = showsPageDots && pageCount > 1
+        return Button(action: action) {
+            ZStack {
+                HomeSearchLabel(color: isOnBrightBackdrop ? HomeDesign.pillDarkTextColor : HomeDesign.pillTextColor)
+                    .opacity(dotsShowing ? 0 : 1)
+                if pageCount > 1 {
                     HomePageDots(count: pageCount, current: currentPage, color: contentColor)
-                } else {
-                    HomeSearchLabel(color: isOnBrightBackdrop ? HomeDesign.pillDarkTextColor : HomeDesign.pillTextColor)
+                        .opacity(dotsShowing ? 1 : 0)
                 }
             }
+            .animation(.easeInOut(duration: 0.15), value: dotsShowing)
             .frame(height: HomeDesign.pillHeight)
-            .padding(.horizontal, showsPageDots && pageCount > 1 ? HomeDesign.pageDotsPadding : HomeDesign.pillPadding)
+            .padding(.horizontal, dotsShowing ? HomeDesign.pageDotsPadding : HomeDesign.pillPadding)
+            .transaction { $0.animation = nil }
             .homeGlass(.capsule, isInteractive: true, style: .dock)
             // Lights up under a trackpad or mouse pointer, which can't pull
             // the pages down to open search.
@@ -71,7 +82,6 @@ struct HomeSearchPill: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .animation(HomeDesign.modeChange, value: showsPageDots)
         .accessibilityLabel("zc.home.search".loc)
         .accessibilityValue("zc.home.pageIndicator %lld %lld".localizeWithFormat(currentPage + 1, pageCount))
     }

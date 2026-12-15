@@ -223,3 +223,46 @@ extension UIWindow {
         zc_sendEventWatchingForFloatingButton(event)
     }
 }
+
+/// The floating button's own window, above the app's window
+/// and every cover in it (2.0.0.44). It never becomes key, and
+/// it takes touches only where the button stands: everywhere
+/// else the touch falls through to the app beneath, exactly as
+/// if the window weren't there.
+final class FloatingHomeButtonWindow: UIWindow {
+    /// The button's hosting view, whose frame is the only
+    /// place this window takes touches.
+    weak var buttonView: UIView?
+
+    override init(windowScene: UIWindowScene) {
+        super.init(windowScene: windowScene)
+        frame = windowScene.coordinateSpace.bounds
+        windowLevel = UIWindow.Level(rawValue: 1000)
+        backgroundColor = .clear
+        isHidden = true
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard let buttonView, !buttonView.isHidden, buttonView.isUserInteractionEnabled,
+              buttonView.frame.contains(point) else {
+            return nil
+        }
+        return super.hitTest(point, with: event)
+    }
+}
+
+/// The button window's root: a clear view the button's hosting
+/// view stands in. It takes no touches of its own.
+final class FloatingHomeButtonRootViewController: UIViewController {
+    override func loadView() {
+        let view = UIView()
+        view.backgroundColor = .clear
+        view.isUserInteractionEnabled = true
+        self.view = view
+    }
+}
