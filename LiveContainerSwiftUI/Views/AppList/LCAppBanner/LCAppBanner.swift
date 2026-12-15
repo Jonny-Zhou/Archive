@@ -18,6 +18,11 @@ protocol LCAppBannerDelegate {
 
 struct LCAppBanner: UIViewControllerRepresentable {
     var delegate: LCAppBannerDelegate
+    /// 编辑应用 mode: the banner's run tap leaves
+    /// the mode instead of launching (the minus
+    /// badge is drawn by the list view's overlay).
+    var editAppsMode: Bool = false
+    var onEditAppsTap: (() -> Void)? = nil
 
     @ObservedObject var model: LCAppModel
 
@@ -25,13 +30,17 @@ struct LCAppBanner: UIViewControllerRepresentable {
     @AppStorage("darkModeIcon", store: LCUtils.appGroupUserDefault) private var darkModeIcon = false
     private let sharedModel = DataManager.shared.model
 
-    init(appModel: LCAppModel, delegate: LCAppBannerDelegate) {
+    init(appModel: LCAppModel, delegate: LCAppBannerDelegate, editAppsMode: Bool = false, onEditAppsTap: (() -> Void)? = nil) {
         _model = ObservedObject(wrappedValue: appModel)
         self.delegate = delegate
+        self.editAppsMode = editAppsMode
+        self.onEditAppsTap = onEditAppsTap
     }
 
     func makeUIViewController(context: Context) -> UIViewController {
         let viewController = LCAppBannerViewController(delegate: delegate, config: LCAppBannerConfiguration(model: model, dynamicColors: dynamicColors, darkModeIcon: darkModeIcon))
+        viewController.editAppsMode = editAppsMode
+        viewController.onEditAppsTap = onEditAppsTap
         return viewController
     }
 
@@ -39,6 +48,8 @@ struct LCAppBanner: UIViewControllerRepresentable {
         guard let viewController = uiViewController as? LCAppBannerViewController else {
             return
         }
+        viewController.editAppsMode = editAppsMode
+        viewController.onEditAppsTap = onEditAppsTap
         viewController.update(
             model: model,
             dynamicColors: dynamicColors,

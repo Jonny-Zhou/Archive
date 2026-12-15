@@ -45,6 +45,15 @@ struct LCAppGridView: View {
     /// invalidated the cells. The tracked width updates
     /// on every resize, so sizes always match the layout.
     let containerWidth: CGFloat
+    /// 编辑应用 mode: cells show iOS-style minus
+    /// badges; icon/card taps leave the mode instead
+    /// of launching.
+    let editMode: Bool
+    let onExitEditMode: () -> Void
+    /// Fired on every minus-badge tap so the list
+    /// view can guard its tap-to-exit paths against
+    /// the same touch.
+    let onMinusBadgeTap: () -> Void
     let actions: LCAppGridActions
 
     /// Wide containers (landscape, iPad) get extra columns
@@ -97,6 +106,9 @@ struct LCAppGridView: View {
                     LCAppGridCardCell(
                         app: app,
                         darkModeIcon: darkModeIcon,
+                        editMode: editMode,
+                        onExitEditMode: onExitEditMode,
+                        onMinusBadgeTap: onMinusBadgeTap,
                         actions: actions,
                         onUninstall: { runUninstallFlow(app) }
                     )
@@ -105,10 +117,22 @@ struct LCAppGridView: View {
                         app: app,
                         iconSize: cellIconSize,
                         darkModeIcon: darkModeIcon,
+                        editMode: editMode,
+                        onExitEditMode: onExitEditMode,
+                        onMinusBadgeTap: onMinusBadgeTap,
                         actions: actions,
                         onUninstall: { runUninstallFlow(app) }
                     )
                 }
+            }
+        }
+        // Taps landing in the gaps between cells leave
+        // 编辑应用 mode (cell taps exit through the
+        // cells themselves; badge taps are guarded in
+        // the list view).
+        .onTapGesture {
+            if editMode {
+                onExitEditMode()
             }
         }
     }
@@ -183,9 +207,16 @@ private final class LCGridIconHostView: UIView, UIContextMenuInteractionDelegate
     private var ribbonBackground: UIView?
     private let ribbonStack = UIStackView()
     private let badgeButton = UIButton(type: .custom)
+    /// The 编辑应用 minus badge (iOS home-screen
+    /// style): near-white circle, dark minus,
+    /// centered on the icon's top-left corner.
+    private let minusBadgeButton = UIButton(type: .custom)
 
     private var iconSize: CGFloat = 0
     private var lastBadgeSize: CGFloat = 0
+    private var lastMinusBadgeSize: CGFloat = 0
+    private var showMinusBadge = false
+    private var editMode = false
     private var lastRibbonMeasureSize: CGFloat = -1
     private var lastRibbonMeasureSpec = RibbonSpec()
     private var showBadge = false
@@ -218,6 +249,8 @@ private final class LCGridIconHostView: UIView, UIContextMenuInteractionDelegate
 
     private var onLaunch: ((CGRect?) -> Void)?
     private var onClose: (() -> Void)?
+    private var onMinusTap: (() -> Void)?
+    private var onExitEditMode: (() -> Void)?
     private var menuProvider: (() -> UIMenu)?
     private var tapRecognizer: UITapGestureRecognizer?
     private var menuInteraction: UIContextMenuInteraction?
@@ -231,6 +264,9 @@ private final class LCGridIconHostView: UIView, UIContextMenuInteractionDelegate
     private var interactive = true
 
     private var badgeSize: CGFloat { min(max(iconSize * 0.4, 18), 34) }
+    /// iOS's remove badge measures ~0.41× the icon
+    /// (27–28pt on a 68pt icon in Jonny's reference).
+    private var minusBadgeSize: CGFloat { min(max(iconSize * 0.42, 22), 32) }
     private var overhang: CGFloat { badgeSize * 0.25 }
     private var ribbonHeight: CGFloat { iconSize * 0.28 }
     private var ribbonGlyphSize: CGFloat { iconSize * 0.16 }
@@ -270,6 +306,17 @@ private final class LCGridIconHostView: UIView, UIContextMenuInteractionDelegate
         badgeButton.addTarget(self, action: #selector(handleBadgeTap), for: .touchUpInside)
         addSubview(badgeButton)
 
+        minusBadgeButton.backgroundColor = UIColor(white: 0.94, alpha: 1)
+        minusBadgeButton.tintColor = UIColor(white: 0.12, alpha: 1)
+        minusBadgeButton.layer.shadowColor = UIColor.black.withAlphaComponent(0.22).cgColor
+        minusBadgeButton.layer.shadowRadius = 3
+        minusBadgeButton.layer.shadowOffset = CGSize(width: 0, height: 1)
+        minusBadgeButton.layer.shadowOpacity = 1
+        minusBadgeButton.accessibilityLabel = "lc.appBanner.uninstall".loc
+        minusBadgeButton.addTarget(self, action: #selector(handleMinusBadgeTap), for: .touchUpInside)
+        minusBadgeButton.isHidden = true
+        addSubview(minusBadgeButton)
+
         // No double tap (Ann 2026-11-27: it went, in both
         // the grid and the list — the settings it opened
         // upstream and the windowed launch briefly tried
@@ -295,7 +342,15 @@ private final class LCGridIconHostView: UIView, UIContextMenuInteractionDelegate
                    onLaunch: @escaping (CGRect?) -> Void,
                    onClose: @escaping () -> Void,
                    menuProvider: @escaping () -> UIMenu,
-                   interactive: Bool = true) {
+                   interactive: Bool = true,
+                   showMinusBadge: Bool = false,
+                   editMode: Bool = false,
+                   onMinusTap: (() -> Void)? = nil,
+                   onExitEditMode: (() -> Void)? = nil) {
+        self.showMinusBadge = showMinusBadge
+        self.editMode = editMode
+        self.onMinusTap = onMinusTap
+        self.onExitEditMode = onExitEditMode
         self.interactive = interactive
         tapRecognizer?.isEnabled = interactive
         // UIContextMenuInteraction.isEnabled is not in
@@ -402,6 +457,29 @@ private final class LCGridIconHostView: UIView, UIContextMenuInteractionDelegate
                                  for: .normal)
         }
         badgeButton.isHidden = !showBadge
+        // The minus badge centers on the icon's
+        // top-left corner point (0, overhang); its
+        // left half hangs outside this view's bounds,
+        // which point(inside:) below accounts for.
+        let minusCenter = CGPoint(x: 0, y: overhang)
+        minusBadgeButton.frame = CGRect(x: minusCenter.x - minusBadgeSize / 2,
+                                        y: minusCenter.y - minusBadgeSize / 2,
+                                        width: minusBadgeSize, height: minusBadgeSize)
+        minusBadgeButton.layer.cornerRadius = minusBadgeSize / 2
+        if minusBadgeSize != lastMinusBadgeSize {
+            lastMinusBadgeSize = minusBadgeSize
+            minusBadgeButton.setImage(UIImage(systemName: "minus",
+                                              withConfiguration: UIImage.SymbolConfiguration(pointSize: minusBadgeSize * 0.52, weight: .bold)),
+                                      for: .normal)
+        }
+        minusBadgeButton.isHidden = !showMinusBadge
+    }
+
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        if showMinusBadge, minusBadgeButton.frame.insetBy(dx: -6, dy: -6).contains(point) {
+            return true
+        }
+        return super.point(inside: point, with: event)
     }
 
     private func rebuildRibbon() {
@@ -547,6 +625,10 @@ private final class LCGridIconHostView: UIView, UIContextMenuInteractionDelegate
         if showBadge, badgeButton.frame.contains(touch.location(in: self)) {
             return false
         }
+        // Same for the 编辑应用 minus badge.
+        if showMinusBadge, minusBadgeButton.frame.insetBy(dx: -6, dy: -6).contains(touch.location(in: self)) {
+            return false
+        }
         return true
     }
 
@@ -574,6 +656,14 @@ private final class LCGridIconHostView: UIView, UIContextMenuInteractionDelegate
     }
 
     @objc private func handleSingleTap() {
+        // In 编辑应用 mode an icon tap leaves the
+        // mode instead of launching (iOS home-screen
+        // behavior); the minus badge is the only
+        // destructive target.
+        if editMode {
+            onExitEditMode?()
+            return
+        }
         latchLaunchDim()
         // The tapped icon's frame in window coordinates: a running
         // app's window grows out of it (iOS-style entrance).
@@ -583,6 +673,24 @@ private final class LCGridIconHostView: UIView, UIContextMenuInteractionDelegate
 
     @objc private func handleBadgeTap() {
         onClose?()
+    }
+
+    @objc private func handleMinusBadgeTap() {
+        onMinusTap?()
+    }
+
+    /// Card mode: the card's tap leaves 编辑应用
+    /// mode (the card owns the tap there).
+    func noteEditModeTap() {
+        onExitEditMode?()
+    }
+
+    var isInEditMode: Bool { editMode }
+
+    /// The minus badge's frame in the superview, for
+    /// the card's tap exclusion.
+    var minusBadgeFrameInSuperview: CGRect {
+        showMinusBadge ? minusBadgeButton.frame.offsetBy(dx: frame.minX, dy: frame.minY) : .zero
     }
 
     /// Card mode: the card's touches drive the icon's
@@ -660,6 +768,9 @@ private final class LCGridIconHostView: UIView, UIContextMenuInteractionDelegate
         if showBadge {
             path.append(UIBezierPath(ovalIn: badgeButton.frame))
         }
+        if showMinusBadge {
+            path.append(UIBezierPath(ovalIn: minusBadgeButton.frame))
+        }
         params.visiblePath = path
         params.backgroundColor = .clear
         return UITargetedPreview(view: self, parameters: params)
@@ -674,6 +785,9 @@ private struct LCGridIconHost: UIViewRepresentable {
     let iconSize: CGFloat
     let darkModeIcon: Bool
     let isRunning: Bool
+    let editMode: Bool
+    let onExitEditMode: () -> Void
+    let onMinusBadgeTap: () -> Void
     let actions: LCAppGridActions
     let onUninstall: () -> Void
 
@@ -700,7 +814,16 @@ private struct LCGridIconHost: UIViewRepresentable {
             app: app,
             onLaunch: { rect in actions.onLaunch(app, rect) },
             onClose: { actions.onCloseRunning(app) },
-            menuProvider: { Self.buildMenu(app: app, actions: actions, onUninstall: onUninstall) }
+            menuProvider: { Self.buildMenu(app: app, actions: actions, onUninstall: onUninstall) },
+            // Shared apps have no uninstall (the menu
+            // hides it too), so they get no badge.
+            showMinusBadge: editMode && !app.uiIsShared,
+            editMode: editMode,
+            onMinusTap: {
+                onMinusBadgeTap()
+                onUninstall()
+            },
+            onExitEditMode: onExitEditMode
         )
     }
 
@@ -779,6 +902,9 @@ private struct LCAppGridCell: View {
     @ObservedObject var app: LCAppModel
     let iconSize: CGFloat
     let darkModeIcon: Bool
+    let editMode: Bool
+    let onExitEditMode: () -> Void
+    let onMinusBadgeTap: () -> Void
     let actions: LCAppGridActions
     let onUninstall: () -> Void
 
@@ -799,6 +925,9 @@ private struct LCAppGridCell: View {
                            iconSize: iconSize,
                            darkModeIcon: darkModeIcon,
                            isRunning: actions.isRunning(app),
+                           editMode: editMode,
+                           onExitEditMode: onExitEditMode,
+                           onMinusBadgeTap: onMinusBadgeTap,
                            actions: actions,
                            onUninstall: onUninstall)
                 .frame(width: hostSize, height: hostSize)
@@ -840,6 +969,9 @@ private struct LCAppGridCell: View {
 private struct LCAppGridCardCell: View {
     @ObservedObject var app: LCAppModel
     let darkModeIcon: Bool
+    let editMode: Bool
+    let onExitEditMode: () -> Void
+    let onMinusBadgeTap: () -> Void
     let actions: LCAppGridActions
     let onUninstall: () -> Void
     @Environment(\.colorScheme) private var colorScheme
@@ -848,6 +980,9 @@ private struct LCAppGridCardCell: View {
         LCGridCardHost(app: app,
                        darkModeIcon: darkModeIcon,
                        dark: colorScheme == .dark,
+                       editMode: editMode,
+                       onExitEditMode: onExitEditMode,
+                       onMinusBadgeTap: onMinusBadgeTap,
                        actions: actions,
                        onUninstall: onUninstall)
             .frame(height: 76)
@@ -858,6 +993,9 @@ private struct LCGridCardHost: UIViewRepresentable {
     let app: LCAppModel
     let darkModeIcon: Bool
     let dark: Bool
+    let editMode: Bool
+    let onExitEditMode: () -> Void
+    let onMinusBadgeTap: () -> Void
     let actions: LCAppGridActions
     let onUninstall: () -> Void
 
@@ -876,6 +1014,9 @@ private struct LCGridCardHost: UIViewRepresentable {
                        darkModeIcon: darkModeIcon,
                        dark: dark,
                        isRunning: actions.isRunning(app),
+                       editMode: editMode,
+                       onExitEditMode: onExitEditMode,
+                       onMinusBadgeTap: onMinusBadgeTap,
                        actions: actions,
                        onUninstall: onUninstall)
     }
@@ -949,7 +1090,10 @@ private final class LCGridCardHostView: UIView, UIContextMenuInteractionDelegate
     required init?(coder: NSCoder) { fatalError() }
 
     func configure(app: LCAppModel, darkModeIcon: Bool, dark: Bool,
-                   isRunning: Bool, actions: LCAppGridActions,
+                   isRunning: Bool, editMode: Bool,
+                   onExitEditMode: @escaping () -> Void,
+                   onMinusBadgeTap: @escaping () -> Void,
+                   actions: LCAppGridActions,
                    onUninstall: @escaping () -> Void) {
         self.isRunning = isRunning
         onLaunch = { rect in actions.onLaunch(app, rect) }
@@ -978,7 +1122,14 @@ private final class LCGridCardHostView: UIView, UIContextMenuInteractionDelegate
             onLaunch: { rect in actions.onLaunch(app, rect) },
             onClose: { actions.onCloseRunning(app) },
             menuProvider: { LCGridIconHost.buildMenu(app: app, actions: actions, onUninstall: onUninstall) },
-            interactive: false
+            interactive: false,
+            showMinusBadge: editMode && !app.uiIsShared,
+            editMode: editMode,
+            onMinusTap: {
+                onMinusBadgeTap()
+                onUninstall()
+            },
+            onExitEditMode: onExitEditMode
         )
 
         nameLabel.text = app.displayName
@@ -1055,10 +1206,21 @@ private final class LCGridCardHostView: UIView, UIContextMenuInteractionDelegate
         if isRunning, iconHost.badgeFrameInSuperview.contains(touch.location(in: self)) {
             return false
         }
+        // Same for the 编辑应用 minus badge.
+        if iconHost.minusBadgeFrameInSuperview.insetBy(dx: -6, dy: -6).contains(touch.location(in: self)),
+           iconHost.minusBadgeFrameInSuperview != .zero {
+            return false
+        }
         return true
     }
 
     @objc private func handleTap() {
+        // In 编辑应用 mode a card tap leaves the
+        // mode instead of launching.
+        if iconHost.isInEditMode {
+            iconHost.noteEditModeTap()
+            return
+        }
         iconHost.noteLaunchTap()
         onLaunch?(iconHost.iconRectInWindow)
     }
@@ -1069,6 +1231,10 @@ private final class LCGridCardHostView: UIView, UIContextMenuInteractionDelegate
     }
 
     override func accessibilityActivate() -> Bool {
+        if iconHost.isInEditMode {
+            iconHost.noteEditModeTap()
+            return true
+        }
         iconHost.noteLaunchTap()
         onLaunch?(iconHost.iconRectInWindow)
         return true

@@ -1903,6 +1903,29 @@
         }
       }
     },
+    "lc.appList.editApps" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Edit Apps"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "编辑应用"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "編輯應用"
+          }
+        }
+      }
+    },
     "lc.appList.appLayout" : {
       "extractionState" : "manual",
       "localizations" : {

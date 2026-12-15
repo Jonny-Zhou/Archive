@@ -82,6 +82,35 @@ struct LCRunningCloseBadge: View {
     }
 }
 
+/// The 编辑应用 minus badge, matching the iOS home
+/// screen's remove badge (measured from Jonny's
+/// device reference): a near-white circle with a
+/// dark minus, centered on the icon's top-left
+/// corner point, soft shadow. Callers size it at
+/// ~0.42× the icon and position its center on the
+/// corner.
+struct LCMinusBadge: View {
+    let size: CGFloat
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            ZStack {
+                Circle()
+                    .fill(Color(white: 0.94))
+                Image(systemName: "minus")
+                    .font(.system(size: size * 0.52, weight: .bold))
+                    .foregroundStyle(Color(white: 0.12))
+            }
+            .frame(width: size, height: size)
+            .shadow(color: .black.opacity(0.22), radius: 3, x: 0, y: 1)
+            .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("lc.appBanner.uninstall".loc)
+    }
+}
+
 /// One unit of install work for the serial install pipeline.
 /// Every install entry point (source install, update-all, manual
 /// URL, itms-services plist, picked IPA file) enqueues a job here
@@ -181,6 +210,27 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
 
     @State private var layoutSettingsPresent = false
     @State private var customSortViewPresent = false
+    // 编辑应用 mode: every app (and folder) shows an
+    // iOS-style minus badge; tapping it runs the
+    // existing uninstall flow. Entered from the
+    // top-right menu, left via 完成 in the same menu
+    // or by tapping an icon/card (which exits instead
+    // of launching).
+    @State private var editAppsMode = false
+    // A badge tap and the tap-to-exit paths can both
+    // fire for one touch (UIKit badge + SwiftUI tap
+    // recognizers); the guard keeps the badge tap
+    // from also exiting edit mode.
+    @State private var editBadgeGuardUntil = Date.distantPast
+    // Sort changes re-order filteredApps; the grid's
+    // .animation(value: filteredApps) then flies every
+    // cell to its new slot — the visible jitter when
+    // picking 自定义 (Jonny 2026-12-15). While a sort
+    // change or the custom-sort panel is in flight the
+    // layout animation is suspended so the grid
+    // re-sorts in place, still.
+    @State private var suspendSortAnimation = false
+    @State private var suspendSortWorkItem: DispatchWorkItem?
     @State private var runningAppsTick = 0
     // Last grid tap outcome per app, for double-fire
     // dedupe (Ann 2026-12-13 review).
@@ -302,6 +352,17 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                     appCollection(apps: mainPageApps)
                 }
                 .padding()
+                // In 编辑应用 mode, tapping empty space
+                // (gaps between cells, page margins)
+                // leaves the mode, like the iOS home
+                // screen. Cell taps exit through their
+                // own paths; badge taps are guarded.
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    if editAppsMode {
+                        exitEditAppsMode()
+                    }
+                }
                 // Hide home icons while a pushed page (folder/settings)
                 // is open, so they don't show through its transparent
                 // background offset by the push parallax. The fade-out
@@ -315,7 +376,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 // underneath the returning transition.
                 .opacity(isNavigationActive ? 0 : 1)
                 .animation(isNavigationActive ? .easeInOut(duration: 0.2) : .easeInOut(duration: 0.3).delay(0.06), value: isNavigationActive)
-                .animation(searchContext.isTyping || isNavigationActive ? nil : .easeInOut, value: filteredApps)
+                .animation(searchContext.isTyping || isNavigationActive || suspendSortAnimation ? nil : .easeInOut, value: filteredApps)
                 .animation(searchContext.isTyping || isNavigationActive ? nil : .easeInOut, value: folderStore.folders)
                 .animation(searchContext.isTyping || isNavigationActive ? nil : .easeInOut, value: folderStore.membership)
 
@@ -335,7 +396,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                             }
                             .padding()
                             .transition(.opacity)
-                            .animation(searchContext.isTyping ? nil : .easeInOut, value: filteredHiddenApps)
+                            .animation(searchContext.isTyping || suspendSortAnimation ? nil : .easeInOut, value: filteredHiddenApps)
                             
                             if sharedModel.hiddenApps.count == 0 {
                                 Text("lc.appList.hideAppTip".loc)
@@ -375,7 +436,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                         }
                         .animation(.easeInOut, value: sharedModel.isHiddenAppUnlocked)
                         .padding()
-                        .animation(searchContext.isTyping ? nil : .easeInOut, value: filteredHiddenApps)
+                        .animation(searchContext.isTyping || suspendSortAnimation ? nil : .easeInOut, value: filteredHiddenApps)
                     }
 
                     let appCount = sharedModel.isHiddenAppUnlocked ? filteredApps.count + filteredHiddenApps.count : filteredApps.count
@@ -471,22 +532,40 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                         // while custom is active the
                         // menu also offers 管理自定义排序
                         // to reopen it.
-                        Picker("Sort by", selection: $sharedAppSortManager.appSortType) {
+                        // The selection goes through a
+                        // wrapper binding so the grid's
+                        // layout animation is suspended
+                        // BEFORE the re-sort lands: writing
+                        // appSortType re-sorts in its didSet,
+                        // and the animated repositioning of
+                        // every cell was the jitter Jonny
+                        // saw when picking 自定义
+                        // (2026-12-15). The custom panel
+                        // also waits for the menu's own
+                        // dismissal to finish instead of
+                        // presenting into it.
+                        Picker("Sort by", selection: Binding(
+                            get: { sharedAppSortManager.appSortType },
+                            set: { newValue in
+                                suspendSortAnimationBriefly()
+                                DispatchQueue.main.async {
+                                    sharedAppSortManager.appSortType = newValue
+                                    if newValue == .custom {
+                                        presentCustomSortPanel()
+                                    }
+                                }
+                            }
+                        )) {
                             ForEach(AppSortType.allCases, id: \.self) { sortType in
                                 Label(sortType.displayName, systemImage: sortType.systemImage)
                                     .tag(sortType)
-                            }
-                        }
-                        .onChange(of: sharedAppSortManager.appSortType) { newValue in
-                            if newValue == .custom {
-                                customSortViewPresent = true
                             }
                         }
                         if sharedAppSortManager.appSortType == .custom {
                             Divider()
 
                             Button {
-                                customSortViewPresent = true
+                                presentCustomSortPanel()
                             } label: {
                                 Label("lc.appList.sort.customManage".loc, systemImage: "slider.horizontal.3")
                             }
@@ -494,9 +573,18 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                         Divider()
 
                         Button {
+                            editAppsMode = false
                             layoutSettingsPresent = true
                         } label: {
                             Label("lc.appList.appLayout".loc, systemImage: "square.grid.2x2")
+                        }
+                        Divider()
+
+                        Button {
+                            editAppsMode.toggle()
+                        } label: {
+                            Label(editAppsMode ? "lc.common.done".loc : "lc.appList.editApps".loc,
+                                  systemImage: editAppsMode ? "checkmark" : "pencil")
                         }
                         Divider()
 
@@ -646,7 +734,13 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         .fullScreenCover(isPresented: $safariViewOpened) {
             SafariView(url: $safariViewURL)
         }
-        .sheet(isPresented: $customSortViewPresent) {
+        .sheet(isPresented: $customSortViewPresent, onDismiss: {
+            // Saving in the panel re-sorts the grid;
+            // keep the layout animation suspended
+            // through the dismissal so the new order
+            // lands still instead of flying into place.
+            suspendSortAnimationBriefly()
+        }) {
             LCCustomSortView()
         }
         .sheet(isPresented: $helpPresent) {
@@ -878,6 +972,72 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         Array(repeating: GridItem(.flexible(), spacing: 12), count: effectiveListColumns)
     }
 
+    /// Suspends the grid's layout animation for a
+    /// beat so a sort-driven re-order lands still.
+    func suspendSortAnimationBriefly() {
+        suspendSortAnimation = true
+        suspendSortWorkItem?.cancel()
+        let work = DispatchWorkItem { suspendSortAnimation = false }
+        suspendSortWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: work)
+    }
+
+    /// Opens the custom-sort panel after the menu's
+    /// dismissal has finished (presenting into the
+    /// dismissal deformed the menu's glass and raced
+    /// the grid re-sort). The layout animation stays
+    /// suspended for the whole presentation.
+    func presentCustomSortPanel() {
+        editAppsMode = false
+        suspendSortAnimationBriefly()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+            customSortViewPresent = true
+        }
+    }
+
+    /// Leaves 编辑应用 mode unless a badge tap just
+    /// fired (its touch can also reach the tap-to-exit
+    /// paths; the badge must win).
+    func exitEditAppsMode() {
+        guard Date() >= editBadgeGuardUntil else { return }
+        editAppsMode = false
+    }
+
+    /// Badge taps call this first so the same touch
+    /// reaching a tap-to-exit path cannot also leave
+    /// edit mode while the uninstall confirm shows.
+    func noteEditBadgeTap() {
+        editBadgeGuardUntil = Date().addingTimeInterval(0.5)
+    }
+
+    /// The existing uninstall confirmation flow (the
+    /// same two alerts the banner and grid menus run),
+    /// for the 编辑应用 minus badges on list rows.
+    func confirmUninstallFromBadge(_ app: LCAppModel) {
+        noteEditBadgeTap()
+        Task {
+            guard let presenter = LCIconExportHelper.topViewController() else { return }
+            let displayName = app.appInfo.displayName() ?? app.displayName
+            let confirmed = await presenter.presentConfirmation(
+                title: "lc.appBanner.confirmUninstallTitle".loc,
+                message: "lc.appBanner.confirmUninstallMsg %@".localizeWithFormat(displayName),
+                confirmTitle: "lc.appBanner.uninstall".loc,
+                cancelTitle: "lc.common.cancel".loc
+            )
+            guard confirmed == true else { return }
+            var deleteData = false
+            if !app.appInfo.containers.isEmpty {
+                deleteData = await presenter.presentConfirmation(
+                    title: "lc.appBanner.deleteDataTitle".loc,
+                    message: "lc.appBanner.deleteDataMsg %@".localizeWithFormat(displayName),
+                    confirmTitle: "lc.common.delete".loc,
+                    cancelTitle: "lc.common.no".loc
+                ) == true
+            }
+            await gridUninstallApp(app, deleteData: deleteData)
+        }
+    }
+
     /// One app collection in the current layout:
     /// grid, 2-column list, or 1-column list.
     /// Apps move in and out of folders from the
@@ -895,6 +1055,9 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 iconSize: gridIconSize,
                 darkModeIcon: darkModeIcon,
                 containerWidth: containerWidth,
+                editMode: editAppsMode,
+                onExitEditMode: { exitEditAppsMode() },
+                onMinusBadgeTap: { noteEditBadgeTap() },
                 actions: gridActions
             )
         } else if effectiveListColumns > 1 {
@@ -914,12 +1077,38 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     }
 
     /// One folder card with its tap and menu,
-    /// shared by the three folder layouts.
+    /// shared by the three folder layouts. In
+    /// 编辑应用 mode the folder tile carries the
+    /// same minus badge as apps; tapping it runs
+    /// the folder menu's existing delete (which
+    /// never touches the folder's apps).
+    /// `badgeTileTopLeft` locates the tile's
+    /// top-left corner in the card's coordinates
+    /// for the badge to center on.
     @ViewBuilder
-    func folderCard<Content: View>(_ folder: LCFolder, @ViewBuilder content: () -> Content) -> some View {
+    func folderCard<Content: View>(_ folder: LCFolder,
+                                   badgeTileTopLeft: @escaping (CGSize) -> CGPoint,
+                                   badgeSize: CGFloat,
+                                   @ViewBuilder content: () -> Content) -> some View {
         content()
+            .overlay(alignment: .topLeading) {
+                if editAppsMode {
+                    GeometryReader { proxy in
+                        let corner = badgeTileTopLeft(proxy.size)
+                        LCMinusBadge(size: badgeSize) {
+                            noteEditBadgeTap()
+                            folderStore.deleteFolder(folder)
+                        }
+                        .offset(x: corner.x - badgeSize / 2, y: corner.y - badgeSize / 2)
+                    }
+                }
+            }
             .onTapGesture {
-                openFolder(folder)
+                if editAppsMode {
+                    exitEditAppsMode()
+                } else {
+                    openFolder(folder)
+                }
             }
             .contextMenu {
                 folderContextMenu(folder)
@@ -935,7 +1124,11 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
             LazyVGrid(columns: gridLayoutColumns, spacing: 12) {
                 ForEach(folderStore.folders) { folder in
                     let apps = folderApps(folder)
-                    folderCard(folder) {
+                    folderCard(folder,
+                               badgeTileTopLeft: { size in
+                                   CGPoint(x: (size.width - folderCellIconSize) / 2, y: 0)
+                               },
+                               badgeSize: min(max(folderCellIconSize * 0.42, 24), 32)) {
                         LCFolderGridCell(folder: folder,
                                          previewApps: Array(apps.prefix(4)),
                                          appCount: apps.count,
@@ -948,12 +1141,15 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
             LazyVGrid(columns: listLayoutColumns, spacing: 12) {
                 ForEach(folderStore.folders) { folder in
                     let apps = folderApps(folder)
-                    folderCard(folder) {
+                    let compact = effectiveListColumns >= 3
+                    folderCard(folder,
+                               badgeTileTopLeft: { _ in compact ? CGPoint(x: 10, y: 24) : CGPoint(x: 14, y: 18) },
+                               badgeSize: compact ? 20 : 24) {
                         LCFolderBannerRow(folder: folder,
                                           previewApps: Array(apps.prefix(4)),
                                           appCount: apps.count,
                                           darkModeIcon: darkModeIcon,
-                                          compact: effectiveListColumns >= 3)
+                                          compact: compact)
                     }
                 }
             }
@@ -961,7 +1157,9 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
             LazyVStack(spacing: 12) {
                 ForEach(folderStore.folders) { folder in
                     let apps = folderApps(folder)
-                    folderCard(folder) {
+                    folderCard(folder,
+                               badgeTileTopLeft: { _ in CGPoint(x: 14, y: 18) },
+                               badgeSize: 24) {
                         LCFolderBannerRow(folder: folder,
                                           previewApps: Array(apps.prefix(4)),
                                           appCount: apps.count,
@@ -1013,8 +1211,22 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
 
     @ViewBuilder
     func appBannerWithClose(_ app: LCAppModel) -> some View {
-        LCAppBanner(appModel: app, delegate: self)
+        LCAppBanner(appModel: app, delegate: self,
+                    editAppsMode: editAppsMode,
+                    onEditAppsTap: { exitEditAppsMode() })
             .overlay(alignment: .topLeading) {
+                if editAppsMode && !app.uiIsShared {
+                    // 编辑应用 minus badge, centered on
+                    // the banner icon's top-left corner:
+                    // the icon is a 52pt square at x 14,
+                    // centered in the 88pt banner, so its
+                    // corner is (14, 18) and the 24pt
+                    // badge's origin lands at (2, 6).
+                    LCMinusBadge(size: 24) {
+                        confirmUninstallFromBadge(app)
+                    }
+                    .offset(x: 2, y: 6)
+                }
                 if isAppRunning(app) {
                     // The banner icon is a 60pt square at x 14, y 14 inside
                     // the 88pt banner, so its top-right corner is (74, 14).

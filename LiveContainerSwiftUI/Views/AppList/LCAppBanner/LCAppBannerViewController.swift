@@ -20,6 +20,11 @@ final class LCAppBannerViewController: UIViewController, UIContextMenuInteractio
     private let bannerView = LCAppBannerRootView()
     private var configuration: LCAppBannerConfiguration
     private var exportTemporaryDirectory: URL?
+    /// 编辑应用 mode (set by the representable):
+    /// the run tap leaves the mode instead of
+    /// launching; the long-press menu is unaffected.
+    var editAppsMode = false
+    var onEditAppsTap: (() -> Void)?
 
     // Press feedback, identical to the grid cells (and the iOS home
     // screen): no shrink and the banner itself does not move — the icon
@@ -121,6 +126,10 @@ final class LCAppBannerViewController: UIViewController, UIContextMenuInteractio
     }
 
     @objc private func runButtonTapped() {
+        if editAppsMode {
+            onEditAppsTap?()
+            return
+        }
         if #available(iOS 16.0, *),
            let currentDataFolder = configuration.model.uiSelectedContainer?.folderName,
            MultitaskManager.isUsing(container: currentDataFolder) {
