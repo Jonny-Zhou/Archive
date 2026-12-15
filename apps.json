@@ -1,38 +1,38 @@
 {
-  "name": "zContainer（Jonny）",
-  "identifier": "com.jonnylabs.zcontainer.source",
-  "website": "https://github.com/Jonny-Labs/zContainer",
-  "subtitle": "zContainer 自用构建源",
-  "description": "Jonny 的 zContainer 构建源。zContainer 是基于 LiveContainer 的容器应用，带桌面式主屏、文件夹、多任务窗口等功能。",
-  "tintColor": "#CE55A2",
-  "iconURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zc-icon.png",
-  "apps": [
+ "name": "zContainer（Jonny）",
+ "identifier": "com.jonnylabs.zcontainer.source",
+ "website": "https://github.com/Jonny-Labs/zContainer",
+ "subtitle": "zContainer 自用构建源",
+ "description": "Jonny 的 zContainer 构建源。zContainer 是基于 LiveContainer 的容器应用，带桌面式主屏、文件夹、多任务窗口等功能。",
+ "tintColor": "#CE55A2",
+ "iconURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zc-icon.png",
+ "apps": [
+  {
+   "name": "zContainer",
+   "bundleIdentifier": "app.reiko.zcontainer",
+   "developerName": "Jonny",
+   "subtitle": "桌面式容器应用",
+   "localizedDescription": "移除桌面小组件，文件夹只保留 1×1：旧布局更新后自动迁移，小组件自动消失、图标和文件夹顺序保留，大文件夹变回 1×1 且里面的应用一个不少，迁移记录在 Documents/ZCLayoutMigrate.log。设置、软件源、应用、文件夹和切换器的打开关闭动画统一为 iOS 式缩放：从图标长大、关闭原路缩回图标。",
+   "iconURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zc-icon.png",
+   "tintColor": "#CE55A2",
+   "screenshotURLs": [],
+   "category": "utilities",
+   "version": "2.0.0.47",
+   "versionDate": "2026-12-15T07:27:40Z",
+   "versionDescription": "移除桌面小组件，文件夹只保留 1×1：旧布局更新后自动迁移，小组件自动消失、图标和文件夹顺序保留，大文件夹变回 1×1 且里面的应用一个不少，迁移记录在 Documents/ZCLayoutMigrate.log。设置、软件源、应用、文件夹和切换器的打开关闭动画统一为 iOS 式缩放：从图标长大、关闭原路缩回图标。",
+   "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
+   "size": 12358280,
+   "versions": [
     {
-      "name": "zContainer",
-      "bundleIdentifier": "app.reiko.zcontainer",
-      "developerName": "Jonny",
-      "subtitle": "桌面式容器应用",
-      "localizedDescription": "桌面放置全量恢复上游顺序模型：图标、小组件和文件夹按顺序自动打包，拖动只改顺序、位置自动让位，不再重叠、瞬移或卡住；桌面不再留空格。旧布局更新后自动迁移，图标顺序和所在页面保留，迁移记录在 Documents/ZCLayoutMigrate.log。",
-      "iconURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zc-icon.png",
-      "tintColor": "#CE55A2",
-      "screenshotURLs": [],
-      "category": "utilities",
-      "version": "2.0.0.46",
-      "versionDate": "2026-12-15T06:55:35Z",
-      "versionDescription": "桌面放置全量恢复上游顺序模型：图标、小组件和文件夹按顺序自动打包，拖动只改顺序、位置自动让位，不再重叠、瞬移或卡住；桌面不再留空格。旧布局更新后自动迁移，图标顺序和所在页面保留，迁移记录在 Documents/ZCLayoutMigrate.log。",
-      "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
-      "size": 12834037,
-      "versions": [
-        {
-          "version": "2.0.0.46",
-          "date": "2026-12-15T06:55:35Z",
-          "localizedDescription": "桌面放置全量恢复上游顺序模型：图标、小组件和文件夹按顺序自动打包，拖动只改顺序、位置自动让位，不再重叠、瞬移或卡住；桌面不再留空格。旧布局更新后自动迁移，图标顺序和所在页面保留，迁移记录在 Documents/ZCLayoutMigrate.log。",
-          "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
-          "size": 12834037,
-          "minOSVersion": "17.0"
-        }
-      ]
+     "version": "2.0.0.47",
+     "date": "2026-12-15T07:27:40Z",
+     "localizedDescription": "移除桌面小组件，文件夹只保留 1×1：旧布局更新后自动迁移，小组件自动消失、图标和文件夹顺序保留，大文件夹变回 1×1 且里面的应用一个不少，迁移记录在 Documents/ZCLayoutMigrate.log。设置、软件源、应用、文件夹和切换器的打开关闭动画统一为 iOS 式缩放：从图标长大、关闭原路缩回图标。",
+     "downloadURL": "https://raw.githubusercontent.com/Jonny-Labs/zContainer/zc-release/zContainer.ipa",
+     "size": 12358280,
+     "minOSVersion": "17.0"
     }
-  ],
-  "news": []
+   ]
+  }
+ ],
+ "news": []
 }
