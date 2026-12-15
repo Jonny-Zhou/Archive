@@ -5,36 +5,36 @@
 
 <div align="center">
   <h1><b>LiveContainer</b></h1>
-  <p><i>An app launcher that runs iOS apps without actually installing them! </i></p>
+  <p><i>一个无需真正安装即可运行 iOS 应用的启动器！</i></p>
 </div>
 <h6 align="center">
 
-Crowdin Project: [![Crowdin](https://badges.crowdin.net/livecontainer/localized.svg)](https://crowdin.com/project/livecontainer) &nbsp;| &nbsp; Documentation:[livecontainer.github.io](https://livecontainer.github.io/docs/intro)
+Crowdin 项目：[![Crowdin](https://badges.crowdin.net/livecontainer/localized.svg)](https://crowdin.com/project/livecontainer) &nbsp;| &nbsp; 文档：[livecontainer.github.io](https://livecontainer.github.io/docs/intro)
 
 # LiveContainer
 
-- LiveContainer is an app launcher (not emulator or hypervisor) that allows you to run iOS apps inside it.
-- Allows you to install unlimited apps (3 app/10 app id free developer account limit does not apply here) with only one app & app id. You can also have multiple versions of an app installed with multiple data containers.
-- (Below iOS 26) When JIT is available, codesign is entirely bypassed, no need to sign your apps before installing. Otherwise, your app will be signed with the same certificate used by LiveContainer.
+- LiveContainer 是一个应用启动器（不是模拟器或虚拟机监控程序），可以在它内部运行 iOS 应用。
+- 只需一个应用和一个 App ID，即可安装无限个应用（免费开发者账号的 3 个应用 / 10 个 App ID 限制在此不适用）。你还可以为同一个应用安装多个版本，并使用多个数据容器。
+- （iOS 26 以下）当 JIT 可用时，代码签名会被完全绕过，安装前无需签名。否则，应用将使用与 LiveContainer 相同的证书签名。
 
 > [!CAUTION]
-> **Important Notice Regarding Third-Party Builds of LiveContainer**
+> **关于第三方构建的 LiveContainer 的重要通知**
 >
-> We have recently noticed the appearance of certain closed-source third-party builds of LiveContainer. Please be aware that all your apps are installed within LiveContainer, which means these third-party builds **have full access to your data, including sensitive information such as keychain items and login credentials**. 
+> 我们最近注意到某些闭源的第三方 LiveContainer 构建出现。请注意，你的所有应用都安装在 LiveContainer 内部，这意味着这些第三方构建**可以完全访问你的数据，包括钥匙串项目和登录凭据等敏感信息**。
 > 
-> Furthermore, please note that we do not provide any support for issues of these third-party builds.
+> 此外，请注意，我们不为这些第三方构建的问题提供任何支持。
 
 
-# Installation
-**LiveContainer comes with a standalone version and a version with built-in SideStore. [Please read the install guide here](https://livecontainer.github.io/docs/installation)**
+# 安装
+**LiveContainer 提供独立版和内置 SideStore 版。[请在此阅读安装指南](https://livecontainer.github.io/docs/installation)**
 
-If you encounter any issue please [read our FAQ here](https://livecontainer.github.io/docs/faq)
+如遇任何问题，请[在此阅读常见问题](https://livecontainer.github.io/docs/faq)
 
-### Standalone 
+### 独立版
 <table>
 <tr>
 <td>
-Stable
+稳定版
 </td>
 <td>
 <a href="https://stikstore.app/altdirect/?url=https://github.com/LiveContainer/LiveContainer/releases/download/1.0/apps.json&exclude=livecontainer" target="_blank">
@@ -49,7 +49,7 @@ Stable
 </tr>
 <tr>
 <td>
-Nightly
+每夜版
 </td>
 <td>
 <a href="https://stikstore.app/altdirect/?url=https://github.com/LiveContainer/LiveContainer/releases/download/nightly/apps_nightly.json&exclude=livecontainer" target="_blank">
@@ -65,147 +65,147 @@ Nightly
 </table>
 
 ### LiveContainer+SideStore
-|Stable|Nightly|
+|稳定版|每夜版|
 |:-:|:-:|
 |<a href="https://github.com/LiveContainer/LiveContainer/releases/latest/download/LiveContainer+SideStore.ipa" target="_blank"><img src="https://raw.githubusercontent.com/StikStore/altdirect/refs/heads/main/assets/png/Download_Blue.png" alt="Download .ipa" width="200" /></a>|<a href="https://github.com/LiveContainer/LiveContainer/releases/download/nightly/LiveContainer+SideStore.ipa" target="_blank"><img src="https://raw.githubusercontent.com/StikStore/altdirect/refs/heads/main/assets/png/Download_Blue.png" alt="Download .ipa" width="200" /></a>|
 
 
-## Requirements
+## 系统要求
 
 - iOS/iPadOS 15+
-   + Multitasking requires iOS/iPadOS 16.0+
+   + 多任务需要 iOS/iPadOS 16.0+
 - AltStore 2.0+ / SideStore 0.6.0+
 
 
-# Features & Guides
+# 功能与指南
 
-### Installing Apps
-- Open LiveContainer, tap the plus icon in the upper right hand corner and select IPA files to install.
-- Choose the app you want to open in the next launch.
-- You can long-press the app to manage it.
+### 安装应用
+- 打开 LiveContainer，点击右上角的加号图标，选择 IPA 文件进行安装。
+- 选择你想在下次启动时打开的应用。
+- 长按应用可以管理它。
 
-### [Add Apps to Home Screen](https://livecontainer.github.io/docs/guides/add-to-home-screen)
+### [将应用添加到主屏幕](https://livecontainer.github.io/docs/guides/add-to-home-screen)
 
-### [Multiple LiveContainers](https://livecontainer.github.io/docs/guides/multiple-livecontainers)
-Using multiple LiveContainers allows you to run multiples different apps simultaneously, with *almost* seamless data transfer between the LiveContainers.
+### [多个 LiveContainer](https://livecontainer.github.io/docs/guides/multiple-livecontainers)
+使用多个 LiveContainer 可以同时运行多个不同的应用，并且 LiveContainer 之间的数据传输*几乎*无缝。
 
-### [Multitasking](https://livecontainer.github.io/docs/guides/multitask)
-You can now launch multiple apps simultaneously in in-app virtual windows. These windows can be resized, scaled, and even displayed using the native Picture-in-Picture (PiP) feature. On iPads, apps can run in native window mode, displaying each app in a separate system window. And if you wish, you can choose to run apps in multitasking mode by default in settings.
+### [多任务](https://livecontainer.github.io/docs/guides/multitask)
+现在你可以在应用内的虚拟窗口中同时启动多个应用。这些窗口可以调整大小、缩放，甚至可以使用原生的画中画（PiP）功能显示。在 iPad 上，应用可以以原生窗口模式运行，每个应用显示在独立的系统窗口中。如果你愿意，还可以在设置中选择默认以多任务模式运行应用。
 
-To use multitasking, hold its banner and tap **"Multitask"**. You can also make Multitask the default launch mode in settings.
+要使用多任务，长按应用横幅并点击 **“多任务”**。你也可以在设置中将多任务设为默认启动模式。
 
 >[!Note]
->1. To use multitasking, ensure you select **"Keep App Extensions"** when installing via SideStore/AltStore.  
->2. If you want to enable JIT for multitasked apps, you’ll need a JIT enabler that supports attaching by PID. (StikDebug)
+>1. 要使用多任务，请确保在通过 SideStore/AltStore 安装时选择 **“Keep App Extensions”**。  
+>2. 如果你想为多任务应用启用 JIT，你需要一个支持按 PID 附加的 JIT 启用器。（StikDebug）
 
-### [JIT Support](https://livecontainer.github.io/docs/guides/jit-support)
-### [Installing external tweaks](https://livecontainer.github.io/docs/guides/tweaks)
-### [Multiple Containers/External Containers](https://livecontainer.github.io/docs/guides/containers-and-external-data)
-### [Hiding Apps](https://livecontainer.github.io/docs/guides/lock-app)
+### [JIT 支持](https://livecontainer.github.io/docs/guides/jit-support)
+### [安装外部插件](https://livecontainer.github.io/docs/guides/tweaks)
+### [多容器/外部容器](https://livecontainer.github.io/docs/guides/containers-and-external-data)
+### [隐藏应用](https://livecontainer.github.io/docs/guides/lock-app)
 
-### Fix File Picker & Local Notification
-Some apps may experience issues with their file pickers or not be able to apply for notification permission in LiveContainer. To resolve this, enable "Fix File Picker" & "Fix Local Notifications" accordingly in the app-specific settings.
+### 修复文件选择器与本地通知
+某些应用在 LiveContainer 中可能会遇到文件选择器问题，或无法申请通知权限。要解决此问题，请在应用专属设置中相应启用“修复文件选择器”和“修复本地通知”。
 
-### "Open In App" Support
-- You can simply share a URL or a file to app simply by using iOS's native share sheet. In share sheet, select LiveContainer, and LiveContainer will ask you which app you'd like to open that URL/file in.
-- What's more, you also can tap the link icon in the top-right corner of the "Apps" tab and input the URL. LiveContainer will detect the appropriate app and ask if you want to launch it.
+### “在应用中打开”支持
+- 你只需通过 iOS 原生分享菜单将 URL 或文件分享到应用即可。在分享菜单中选择 LiveContainer，LiveContainer 会询问你想在哪个应用中打开该 URL/文件。
+- 此外，你还可以点击“应用”标签页右上角的链接图标并输入 URL。LiveContainer 会检测合适的应用并询问你是否要启动它。
 
-## Compatibility
-Unfortunately, not all apps work in LiveContainer, so we have a [compatibility list](https://github.com/LiveContainer/LiveContainer/labels/compatibility) to tell if there is apps that have issues. If they aren't on this list, then it's likely going run. However, if it doesn't work, please make an [issue](https://github.com/LiveContainer/LiveContainer/issues/new/choose) about it.
+## 兼容性
+遗憾的是，并非所有应用都能在 LiveContainer 中运行，因此我们维护了一个[兼容性列表](https://github.com/LiveContainer/LiveContainer/labels/compatibility)，用于说明哪些应用存在问题。如果应用不在此列表中，它很可能可以运行。但如果它无法运行，请为此提交一个 [issue](https://github.com/LiveContainer/LiveContainer/issues/new/choose)。
 
-## Building
-Open Xcode, edit `DEVELOPMENT_TEAM[config=Debug]` in `xcconfigs/Global.xcconfig` to your team id and compile.
+## 构建
+打开 Xcode，将 `xcconfigs/Global.xcconfig` 中的 `DEVELOPMENT_TEAM[config=Debug]` 修改为你的团队 ID，然后编译。
 
-## Project structure
-### Main executable
-- Core of LiveContainer
-- Contains the logic of setting up guest environment and loading guest app.
-- If no app is selected, it loads LiveContainerSwiftUI.
+## 项目结构
+### 主可执行文件
+- LiveContainer 的核心
+- 包含设置客体环境和加载客体应用的逻辑。
+- 如果未选择应用，则加载 LiveContainerSwiftUI。
 
 ### LiveContainerSwiftUI
-- SwiftUI rewrite of LiveContainerUI (by @hugeBlack)
-- Language file `Localizable.xcstrings` is in here for multilingual support. To help us translate LiveContainer, please visit [our crowdin project](https://crowdin.com/project/livecontainer)
+- LiveContainerUI 的 SwiftUI 重写版（由 @hugeBlack 完成）
+- 语言文件 `Localizable.xcstrings` 位于此处，用于多语言支持。如需帮助翻译 LiveContainer，请访问[我们的 Crowdin 项目](https://crowdin.com/project/livecontainer)
 
 ### MultitaskSupport
-- Contains the implementation of multitasking feature.
-- Based on [FrontBoardAppLauncher](https://github.com/khanhduytran0/FrontBoardAppLauncher)
+- 包含多任务功能的实现。
+- 基于 [FrontBoardAppLauncher](https://github.com/khanhduytran0/FrontBoardAppLauncher)
 
 ### SideStore
-- Supporting code for SideStore's app refreshing integration
+- SideStore 应用刷新集成的支持代码
 
 ### TweakLoader
-- A simple tweak injector, which loads CydiaSubstrate and loads tweaks.
-- Injected to every app you install in LiveContainer.
+- 一个简单的插件注入器，用于加载 CydiaSubstrate 并加载插件。
+- 会被注入到你在 LiveContainer 中安装的每个应用。
 
 ### ZSign
-- The app signer shipped with LiveContainer.
-- Originally made by [zhlynn](https://github.com/zhlynn/zsign).
-- LiveContainer uses [Feather's](https://github.com/khcrysalis/Feather) version of ZSign modified by khcrysalis.
-- Changes are made to meet LiveContainer's needs.
+- LiveContainer 附带的应用签名器。
+- 最初由 [zhlynn](https://github.com/zhlynn/zsign) 制作。
+- LiveContainer 使用 khcrysalis 修改的 [Feather](https://github.com/khcrysalis/Feather) 版 ZSign。
+- 已做修改以满足 LiveContainer 的需求。
 
-## How does it work?
+## 工作原理
 
-### Patching guest executable
-- Patch `__PAGEZERO` segment:
-  + Change `vmaddr` to `0xFFFFC000` (`0x100000000 - 0x4000`)
-  + Change `vmsize` to `0x4000`
-- Change `MH_EXECUTE` to `MH_DYLIB`.
-- Inject a load command to load `TweakLoader.dylib`
+### 修补客体可执行文件
+- 修补 `__PAGEZERO` 段：
+  + 将 `vmaddr` 改为 `0xFFFFC000`（`0x100000000 - 0x4000`）
+  + 将 `vmsize` 改为 `0x4000`
+- 将 `MH_EXECUTE` 改为 `MH_DYLIB`。
+- 注入一个加载命令以加载 `TweakLoader.dylib`
 
-### Patching `@executable_path`
-- Hook `dyld4::APIs::_NSGetExecutablePath`
-- Call `_NSGetExecutablePath`
-- Replace `config.process.mainExecutablePath`
-  - Calculate address of `config.process.mainExecutablePath` using `dyld4::APIs` instance (passed as first parameter)
-  - Use `builtin_vm_protect` or TPRO unlock to make it writable
-  - Replace the address with one we have control of
-- Put the original `dyld4::APIs::_NSGetExecutablePath` back
+### 修补 `@executable_path`
+- 钩住 `dyld4::APIs::_NSGetExecutablePath`
+- 调用 `_NSGetExecutablePath`
+- 替换 `config.process.mainExecutablePath`
+  - 使用 `dyld4::APIs` 实例（作为第一个参数传入）计算 `config.process.mainExecutablePath` 的地址
+  - 使用 `builtin_vm_protect` 或 TPRO 解锁使其可写
+  - 用我们可控的地址替换它
+- 将原始的 `dyld4::APIs::_NSGetExecutablePath` 放回去
 
-> Old Method
->- Call `_NSGetExecutablePath` with an invalid buffer pointer input -> SIGSEGV
->- Do some [magic stuff](https://github.com/khanhduytran0/LiveContainer/blob/5ef1e6a/main.m#L74-L115) to overwrite the contents of executable_path.
+> 旧方法
+>- 以无效的缓冲区指针调用 `_NSGetExecutablePath` -> SIGSEGV
+>- 做一些[神奇的操作](https://github.com/khanhduytran0/LiveContainer/blob/5ef1e6a/main.m#L74-L115)来覆写 executable_path 的内容。
 
-### Patching `NSBundle.mainBundle`
-- This property is overwritten with the guest app's bundle.
+### 修补 `NSBundle.mainBundle`
+- 此属性会被覆写为客体应用的 bundle。
 
-### Bypassing Library Validation
-- JIT is optional to bypass codesigning. In JIT-less mode, all executables are signed so this does not apply.
-- Derived from [Restoring Dyld Memory Loading](https://blog.xpnsec.com/restoring-dyld-memory-loading)
+### 绕过库验证
+- JIT 是绕过代码签名的可选条件。在无 JIT 模式下，所有可执行文件都会被签名，因此不适用此项。
+- 源自 [Restoring Dyld Memory Loading](https://blog.xpnsec.com/restoring-dyld-memory-loading)
 
-### dlopening the executable
-- Call `dlopen` with the guest app's executable
-- TweakLoader loads all tweaks in the selected folder
-- Find the entry point
-- Jump to the entry point
-- The guest app's entry point calls `UIApplicationMain` and start up like any other iOS apps.
+### dlopen 可执行文件
+- 使用客体应用的可执行文件调用 `dlopen`
+- TweakLoader 加载所选文件夹中的所有插件
+- 找到入口点
+- 跳转到入口点
+- 客体应用的入口点调用 `UIApplicationMain` 并像其他 iOS 应用一样启动。
 
-### Multi-Account support & Keychain Semi-Separation
-[128 keychain access groups](./entitlements.xml) are created and LiveContainer allocates them randomly to each container of the same app. So you can create 128 container with different keychain access groups.
+### 多账号支持与钥匙串半分离
+创建了 [128 个钥匙串访问组](./entitlements.xml)，LiveContainer 会将它们随机分配给同一应用的每个容器。因此你可以创建 128 个具有不同钥匙串访问组的容器。
 
-## Limitations
-- Entitlements from the guest app are not applied to the host app. This isn't a big deal since sideloaded apps requires only basic entitlements.
-- App Permissions are globally applied.
-- Guest app containers are not sandboxed. This means one guest app can access other guest apps' data.
-- App extensions aren't supported. they cannot be registered because: LiveContainer is sandboxed, SpringBoard doesn't know what apps are installed in LiveContainer, and they take up App ID.
-- Multitasking can be achieved by using multiple LiveContainer and the multitasking feature. However, while we were able to fix physical keyboard input issue on iPadOS (https://github.com/LiveContainer/LiveContainer/issues/524), iPhone Mirroring uses different checks which still broke it (https://github.com/LiveContainer/LiveContainer/issues/793).
-- Remote push notification will not work
-- Querying custom URL schemes might not work(?)
+## 限制
+- 客体应用的权限（entitlements）不会应用于宿主应用。这不是大问题，因为侧载应用只需要基本权限。
+- 应用权限是全局应用的。
+- 客体应用容器没有沙盒隔离。这意味着一个客体应用可以访问其他客体应用的数据。
+- 不支持应用扩展。它们无法注册，因为：LiveContainer 处于沙盒中、SpringBoard 不知道 LiveContainer 中安装了哪些应用，而且它们会占用 App ID。
+- 多任务可以通过使用多个 LiveContainer 和多任务功能实现。然而，尽管我们修复了 iPadOS 上的物理键盘输入问题（https://github.com/LiveContainer/LiveContainer/issues/524），iPhone 镜像使用了不同的检查，仍然会破坏它（https://github.com/LiveContainer/LiveContainer/issues/793）。
+- 远程推送通知将无法工作
+- 查询自定义 URL 方案可能无法工作（?）
 
-## TODO
-- Use ChOma instead of custom MachO parser
+## 待办
+- 使用 ChOma 代替自定义 MachO 解析器
 
-## License
-[GNU Affero General Public License v3.0](https://github.com/LiveContainer/LiveContainer/blob/main/LICENSE)
+## 许可证
+[GNU Affero 通用公共许可证 v3.0](https://github.com/LiveContainer/LiveContainer/blob/main/LICENSE)
 
-## Credits
-- [xpn's blogpost: Restoring Dyld Memory Loading](https://blog.xpnsec.com/restoring-dyld-memory-loading)
-- [LinusHenze's CFastFind](https://github.com/pinauten/PatchfinderUtils/blob/master/Sources/CFastFind/CFastFind.c): [MIT license](https://github.com/pinauten/PatchfinderUtils/blob/master/LICENSE)
-- [litehook](https://github.com/opa334/litehook): [MIT license](https://github.com/opa334/litehook/blob/main/LICENSE)
-- @haxi0 & @m1337v for icon
-- @Vishram1123 for the initial shortcut implementation.
-- @hugeBlack for SwiftUI contribution
-- @Staubgeborener for automatic AltStore/SideStore source updater
-- @fkunn1326 for improved app hiding
-- @slds1 for dynamic color feature
-- @Vishram1123 for iOS 26+ JIT Script Support
-- @StephenDev0 for AltStore source support
+## 致谢
+- [xpn 的博客文章：Restoring Dyld Memory Loading](https://blog.xpnsec.com/restoring-dyld-memory-loading)
+- [LinusHenze 的 CFastFind](https://github.com/pinauten/PatchfinderUtils/blob/master/Sources/CFastFind/CFastFind.c)：[MIT 许可证](https://github.com/pinauten/PatchfinderUtils/blob/master/LICENSE)
+- [litehook](https://github.com/opa334/litehook)：[MIT 许可证](https://github.com/opa334/litehook/blob/main/LICENSE)
+- @haxi0 与 @m1337v 提供图标
+- @Vishram1123 提供初始快捷指令实现。
+- @hugeBlack 提供 SwiftUI 贡献
+- @Staubgeborener 提供自动 AltStore/SideStore 源更新器
+- @fkunn1326 改进应用隐藏
+- @slds1 提供动态颜色功能
+- @Vishram1123 提供 iOS 26+ JIT 脚本支持
+- @StephenDev0 提供 AltStore 源支持
