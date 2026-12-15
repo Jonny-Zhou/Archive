@@ -219,6 +219,9 @@ struct LCSourcesView: View {
             // animation may crossfade one segment over
             // another (2.0.0.43).
             .transaction { $0.animation = nil }
+            // The scroll-edge gradient in place of the bar's
+            // frosted slab (2.0.0.49), as on Settings' pages.
+            .zcScrollEdgeTop()
             .navigationTitle("lc.tabView.sources".loc)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {

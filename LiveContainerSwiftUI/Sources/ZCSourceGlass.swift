@@ -255,11 +255,81 @@ struct LCGlassFormModifier: ViewModifier {
             .background(colorScheme == .dark
                 ? Color.black.opacity(0.10)
                 : Color.white.opacity(0.16))
+            // The scroll-edge top (2.0.0.49): the first card
+            // rests below the title row instead of half under
+            // the bar, and scrolling carries it under the
+            // gradient rather than into a solid blur wall.
+            .safeAreaInset(edge: .top, spacing: 0) {
+                Color.clear.frame(height: ZCScrollEdgeTop.titleRowHeight - 8)
+            }
+            .zcScrollEdgeTop()
         if #available(iOS 16.0, *) {
             base.scrollContentBackground(.hidden)
         } else {
             base.background(LCScrollBackgroundClearer())
         }
+    }
+}
+
+/// The scroll-edge top of a presented screen (2.0.0.49):
+/// where the navigation bar's solid frosted slab stood —
+/// tall, hard-edged, half-covering the first card at rest —
+/// a backdrop blur masked by a vertical gradient stands
+/// instead, as iOS 27's scroll edge does: full through the
+/// status bar and title row, gone 24pt below it, with a
+/// whisper of darkening behind the title so it stays
+/// readable over bright wallpaper. It takes no touches, so
+/// the bar's buttons work through it, and it sits inside
+/// the page's content, under the bar itself.
+struct ZCScrollEdgeTop: View {
+    /// The title row's height below the status bar.
+    static let titleRowHeight: CGFloat = 52
+    /// How far below the title row the blur takes to fade.
+    static let fadeHeight: CGFloat = 24
+
+    var body: some View {
+        let top = Self.windowSafeTop
+        let height = top + Self.titleRowHeight + Self.fadeHeight
+        let solidEnd = (top + Self.titleRowHeight) / height
+        ZStack(alignment: .top) {
+            Rectangle()
+                .fill(.ultraThinMaterial)
+                .mask {
+                    LinearGradient(
+                        stops: [
+                            .init(color: .black, location: 0),
+                            .init(color: .black, location: solidEnd),
+                            .init(color: .clear, location: 1),
+                        ],
+                        startPoint: .top, endPoint: .bottom)
+                }
+            // The title's legibility: darkening that lives
+            // only behind the title row and is gone with it.
+            LinearGradient(
+                stops: [
+                    .init(color: .black.opacity(0.16), location: 0),
+                    .init(color: .clear, location: solidEnd),
+                ],
+                startPoint: .top, endPoint: .bottom)
+        }
+        .frame(height: height)
+        .ignoresSafeArea(edges: .top)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private static var windowSafeTop: CGFloat {
+        UIApplication.shared.connectedScenes
+            .lazy
+            .compactMap { ($0 as? UIWindowScene)?.keyWindow }
+            .first?.safeAreaInsets.top ?? 54
+    }
+}
+
+extension View {
+    /// Puts the scroll-edge gradient over a page's top.
+    func zcScrollEdgeTop() -> some View {
+        overlay(alignment: .top) { ZCScrollEdgeTop() }
     }
 }
 

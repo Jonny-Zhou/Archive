@@ -1546,6 +1546,10 @@ final class ZCTaskSwitcherController: NSObject {
             still.isUserInteractionEnabled = false
             hostView.insertSubview(still, aboveSubview: placement.view)
             placement.snapshotView = still
+            // The card's picture is also the guest's next
+            // launch cover (2.0.0.49): keep it while it is
+            // on screen to take.
+            placement.decoratedVC.captureLaunchSnapshot(withReason: "switcher")
         }
         ZCSwitcherLog.write("captured card stills")
     }

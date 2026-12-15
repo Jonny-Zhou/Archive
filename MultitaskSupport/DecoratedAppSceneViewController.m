@@ -517,6 +517,10 @@ static NSNotificationName const LCWindowTouchedNotification = @"LCWindowTouchedN
 /// A hidden window can't be pictured reliably, so the picture is
 /// taken while the window is still on screen.
 @property(nonatomic, strong) UIView *dockPicture;
+/// The window's picture taken as it closes (2.0.0.49), so
+/// the close can shrink the guest's interface into its icon
+/// the way the open grew it, instead of fading in place.
+@property(nonatomic, strong) UIView *closingPicture;
 /// Whether the scene's first settings have landed. Until they have, the
 /// window is still arriving: its frame and constraints settle at once,
 /// with no animation, so the app's first frame is already at the size
@@ -722,26 +726,52 @@ static NSNotificationName const LCWindowTouchedNotification = @"LCWindowTouchedN
         cover.backgroundColor = [ZCLaunchCover backgroundColorForBundleId:_appSceneVC.bundleId isDark:dark];
         cover.userInteractionEnabled = NO;
         cover.translatesAutoresizingMaskIntoConstraints = NO;
-        UIImageView *iconView = [[UIImageView alloc] initWithImage:[ZCLaunchCover iconForBundleId:_appSceneVC.bundleId isDark:dark]];
-        iconView.translatesAutoresizingMaskIntoConstraints = NO;
-        iconView.contentMode = UIViewContentModeScaleAspectFill;
-        iconView.layer.cornerRadius = 88.0 * 0.2237;
-        iconView.layer.cornerCurve = kCACornerCurveContinuous;
-        iconView.layer.masksToBounds = YES;
-        [cover addSubview:iconView];
-        [self.view insertSubview:cover aboveSubview:_appSceneVC.view];
-        self.launchCoverView = cover;
-        self.launchCoverIconCenterY = [iconView.centerYAnchor constraintEqualToAnchor:cover.centerYAnchor constant:_isMaximized ? -45 : 0];
-        [NSLayoutConstraint activateConstraints:@[
+        // The guest's last picture, or its launch picture,
+        // fills the cover when one stands (2.0.0.49): the
+        // window opens on the app's own interface, as the
+        // Home Screen zoom card settled. The icon stands
+        // only when there is no picture.
+        UIImage *coverPicture = [ZCSnapshotStore coverImageForBundleId:_appSceneVC.bundleId container:self.dataUUID];
+        NSMutableArray<NSLayoutConstraint *> *coverConstraints = [NSMutableArray arrayWithArray:@[
             [cover.leadingAnchor constraintEqualToAnchor:_appSceneVC.view.leadingAnchor],
             [cover.trailingAnchor constraintEqualToAnchor:_appSceneVC.view.trailingAnchor],
             [cover.topAnchor constraintEqualToAnchor:_appSceneVC.view.topAnchor],
             [cover.bottomAnchor constraintEqualToAnchor:_appSceneVC.view.bottomAnchor],
-            [iconView.widthAnchor constraintEqualToConstant:88],
-            [iconView.heightAnchor constraintEqualToConstant:88],
-            [iconView.centerXAnchor constraintEqualToAnchor:cover.centerXAnchor],
-            self.launchCoverIconCenterY,
         ]];
+        if (coverPicture) {
+            UIImageView *pictureView = [[UIImageView alloc] initWithImage:coverPicture];
+            pictureView.translatesAutoresizingMaskIntoConstraints = NO;
+            pictureView.contentMode = UIViewContentModeScaleAspectFill;
+            pictureView.clipsToBounds = YES;
+            [cover addSubview:pictureView];
+            [coverConstraints addObjectsFromArray:@[
+                [pictureView.leadingAnchor constraintEqualToAnchor:cover.leadingAnchor],
+                [pictureView.trailingAnchor constraintEqualToAnchor:cover.trailingAnchor],
+                [pictureView.topAnchor constraintEqualToAnchor:cover.topAnchor],
+                [pictureView.bottomAnchor constraintEqualToAnchor:cover.bottomAnchor],
+            ]];
+            [ZCLaunchLog record:[NSString stringWithFormat:@"window cover source=%@ bundle=%@",
+                [ZCSnapshotStore coverSourceForBundleId:_appSceneVC.bundleId container:self.dataUUID],
+                _appSceneVC.bundleId]];
+        } else {
+            UIImageView *iconView = [[UIImageView alloc] initWithImage:[ZCLaunchCover iconForBundleId:_appSceneVC.bundleId isDark:dark]];
+            iconView.translatesAutoresizingMaskIntoConstraints = NO;
+            iconView.contentMode = UIViewContentModeScaleAspectFill;
+            iconView.layer.cornerRadius = 88.0 * 0.2237;
+            iconView.layer.cornerCurve = kCACornerCurveContinuous;
+            iconView.layer.masksToBounds = YES;
+            [cover addSubview:iconView];
+            self.launchCoverIconCenterY = [iconView.centerYAnchor constraintEqualToAnchor:cover.centerYAnchor constant:_isMaximized ? -45 : 0];
+            [coverConstraints addObjectsFromArray:@[
+                [iconView.widthAnchor constraintEqualToConstant:88],
+                [iconView.heightAnchor constraintEqualToConstant:88],
+                [iconView.centerXAnchor constraintEqualToAnchor:cover.centerXAnchor],
+                self.launchCoverIconCenterY,
+            ]];
+        }
+        [self.view insertSubview:cover aboveSubview:_appSceneVC.view];
+        self.launchCoverView = cover;
+        [NSLayoutConstraint activateConstraints:coverConstraints];
         __weak typeof(self) weakSelf = self;
         _appSceneVC.firstFrameHandler = ^{
             [weakSelf dismissLaunchCover];
@@ -816,8 +846,12 @@ static NSNotificationName const LCWindowTouchedNotification = @"LCWindowTouchedN
     }
     self.launchCoverView = nil;
     self.launchCoverIconCenterY = nil;
-    [ZCLaunchLog record:[NSString stringWithFormat:@"cover dismissed bundle=%@", _appSceneVC.bundleId]];
-    [UIView animateWithDuration:0.25 animations:^{
+    // A kept picture already looks like the guest, so its
+    // handoff crossfades quicker (2.0.0.49).
+    NSString *source = [ZCSnapshotStore coverSourceForBundleId:_appSceneVC.bundleId container:self.dataUUID];
+    NSTimeInterval fade = [source isEqualToString:@"snapshot"] ? 0.15 : 0.25;
+    [ZCLaunchLog record:[NSString stringWithFormat:@"cover dismissed crossfade=%.2f source=%@ bundle=%@", fade, source, _appSceneVC.bundleId]];
+    [UIView animateWithDuration:fade animations:^{
         cover.alpha = 0;
     } completion:^(BOOL finished) {
         [cover removeFromSuperview];
@@ -892,14 +926,26 @@ static NSNotificationName const LCWindowTouchedNotification = @"LCWindowTouchedN
 - (void)closeWindow {
     _isAppTerminationRequested = true;
     if([_appSceneVC isAppRunning]) {
+        // The picture goes first, while the guest still
+        // shows one: the close shrinks it into the icon
+        // (2.0.0.49), and the snapshot store keeps it for
+        // the next launch cover (in terminate).
+        self.closingPicture = [self pictureOfWindow];
         [_appSceneVC terminate];
     } else {
         [self appSceneVCAppDidExit:self.appSceneVC];
     }
 }
 
+/// Keeps the guest's picture for its next launch cover
+/// (2.0.0.49), for the switcher and the window's own exits.
+- (void)captureLaunchSnapshotWithReason:(NSString *)reason {
+    [_appSceneVC captureLaunchSnapshotWithReason:reason];
+}
+
 - (void)minimizeWindow {
     if (self.view.hidden) return;
+    [self captureLaunchSnapshotWithReason:@"minimize"];
     // A picture of the window goes into the dock in its place, and the
     // window itself hides at once, untouched: nothing that moves or resizes
     // the window meanwhile can throw the animation off, and the app isn't
@@ -1287,18 +1333,56 @@ static NSNotificationName const LCWindowTouchedNotification = @"LCWindowTouchedN
         [dock removeRunningApp:self.dataUUID];
         [LCWindowSnapManager.shared releaseWindow:self];
         [self stopListeningForAppTouches];
-        
-        // Closing shrinks and fades the window away, as iPadOS does.
-        [UIView animateWithDuration:0.25 delay:0 options:UIViewAnimationOptionCurveEaseIn animations:^{
-            self.view.transform = CGAffineTransformMakeScale(0.85, 0.85);
-            self.view.alpha = 0;
-        } completion:^(BOOL b){
+
+        void (^letGo)(void) = ^{
             [self.view removeFromSuperview];
             // Let the closed window go: nothing else lays it out or holds it
             [self stopObservingWindowBar];
             [self willMoveToParentViewController:nil];
             [self removeFromParentViewController];
-        }];
+        };
+
+        // Closing shrinks the guest's picture into its icon
+        // (2.0.0.49) — the open's reverse, on the shared
+        // close spring, as minimizing flies into the dock.
+        // With no picture or no icon to land in, the window
+        // shrinks and fades away where it stands, as before.
+        UIView *hostView = self.view.superview;
+        UIView *flyer = self.closingPicture;
+        self.closingPicture = nil;
+        CGRect icon = hostView ? [dock iconFrameForAppUUID:self.dataUUID in:hostView] : CGRectNull;
+        BOOL reduceMotion = UIAccessibilityIsReduceMotionEnabled();
+        if (flyer && hostView && !CGRectIsNull(icon) && !reduceMotion) {
+            flyer.frame = self.view.frame;
+            [hostView addSubview:flyer];
+            self.view.hidden = YES;
+            CGFloat scale = [self scaleIntoRect:icon];
+            CGFloat iconRadius = MIN(icon.size.width, icon.size.height) * 0.26;
+            CABasicAnimation *radiusAnimation = [CABasicAnimation animationWithKeyPath:@"cornerRadius"];
+            radiusAnimation.fromValue = @(flyer.layer.cornerRadius);
+            radiusAnimation.toValue = @(scale > 0 ? iconRadius / scale : iconRadius);
+            radiusAnimation.duration = LCDockAnimationDuration;
+            radiusAnimation.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+            [flyer.layer addAnimation:radiusAnimation forKey:@"closeRadius"];
+            flyer.layer.cornerRadius = scale > 0 ? iconRadius / scale : iconRadius;
+            [UIView animateWithDuration:LCDockAnimationDuration delay:0 usingSpringWithDamping:0.88 initialSpringVelocity:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
+                flyer.center = CGPointMake(CGRectGetMidX(icon), CGRectGetMidY(icon));
+                flyer.transform = CGAffineTransformMakeScale(scale, scale);
+            } completion:^(BOOL finished) {
+                [flyer removeFromSuperview];
+                letGo();
+            }];
+            [UIView animateWithDuration:LCDockAnimationDuration * LCDockFadeShare delay:LCDockAnimationDuration * (1 - LCDockFadeShare) options:UIViewAnimationOptionCurveEaseIn animations:^{
+                flyer.alpha = 0;
+            } completion:nil];
+        } else {
+            [UIView animateWithDuration:0.25 delay:0 options:UIViewAnimationOptionCurveEaseIn animations:^{
+                self.view.transform = CGAffineTransformMakeScale(0.85, 0.85);
+                self.view.alpha = 0;
+            } completion:^(BOOL b){
+                letGo();
+            }];
+        }
         
         if(skipTerminationScreen) {
             [MultitaskRelaunchManager scheduleRelaunchIfNeededWithBundleId:self.appSceneVC.bundleId dataUUID:self.dataUUID isManualTermination:isManual];

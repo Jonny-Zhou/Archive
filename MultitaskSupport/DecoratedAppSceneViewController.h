@@ -36,6 +36,8 @@ API_AVAILABLE(ios(16.0))
 /// Closes the window, ending its app, as its red dot does.
 - (void)closeWindow;
 - (void)minimizeWindow;
+/// Keeps the guest's picture for its next launch cover (2.0.0.49).
+- (void)captureLaunchSnapshotWithReason:(NSString *)reason;
 /// Brings a minimized window back out of its app's icon in the multitask
 /// dock, the way it went in.
 - (void)restoreFromDock;
