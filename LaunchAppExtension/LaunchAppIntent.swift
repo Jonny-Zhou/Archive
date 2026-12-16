@@ -70,7 +70,7 @@ struct LaunchAppIntent: AppIntent {
                 Self.ext = ext
             } catch {
                 NSLog("Failed to start extension \(error)")
-                throw LaunchAppExtensionError("lc.launchApp.extensionStartFailed %@".localizeWithFormat(String(describing: error)))
+                throw LaunchAppExtensionError(String.localizedStringWithFormat("lc.launchApp.extensionStartFailed %@".loc, String(describing: error)))
             }
             
         }
