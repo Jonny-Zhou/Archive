@@ -1,0 +1,103 @@
+{
+  "name": "LiveContainer（Jonny）",
+  "identifier": "com.livecontainer.source.nightly",
+  "website": "https://github.com/Jonny-Zhou/LiveContainer",
+  "subtitle": "Jonny 的 LiveContainer 独立版自更新源，只提供 LiveContainer 独立版的更新。",
+  "description": "这是 Jonny 的 LiveContainer 独立版专用源，只提供这一个应用的更新。\n\n无需真正安装即可运行 iOS 应用！",
+  "tintColor": "#0784FC",
+  "iconURL": "https://raw.githubusercontent.com/Jonny-Zhou/LiveContainer/main/screenshots/AppIcon1024.png",
+  "headerURL": "https://raw.githubusercontent.com/Jonny-Zhou/LiveContainer/main/screenshots/header.png",
+  "apps": [
+    {
+      "beta": false,
+      "name": "LiveContainer（Jonny）",
+      "bundleIdentifier": "com.kdt.livecontainer",
+      "developerName": "Jonny",
+      "subtitle": "无需真正安装即可运行 iOS 应用！",
+      "version": "3.8.15.4",
+      "versionDate": "2026-12-16T22:11:35Z",
+      "versionDescription": "更新时间：2026-12-17 06:11\n\n修复：\n- 切换标签卡顿、标签栏按压效果异常（源页排序占用主线程）\n\n优化：\n- 源页列表改为后台计算并缓存，切换更流畅",
+      "downloadURL": "https://github.com/Jonny-Zhou/LiveContainer/releases/download/nightly/LiveContainer.ipa",
+      "localizedDescription": "更新时间：2026-12-17 06:11\n\n修复：\n- 切换标签卡顿、标签栏按压效果异常（源页排序占用主线程）\n\n优化：\n- 源页列表改为后台计算并缓存，切换更流畅",
+      "iconURL": "https://raw.githubusercontent.com/Jonny-Zhou/LiveContainer/main/screenshots/AppIcon1024.png",
+      "tintColor": "#0784FC",
+      "category": "utilities",
+      "size": 3419157,
+      "screenshotURLs": [
+        "https://raw.githubusercontent.com/Jonny-Zhou/LiveContainer/main/screenshots/1.png"
+      ],
+      "appPermissions": {
+        "entitlements": [
+          "application-identifier",
+          "com.apple.security.application-groups",
+          "get-task-allow",
+          "keychain-access-groups",
+          "com.apple.developer.kernel.extended-virtual-addressing",
+          "com.apple.developer.kernel.increased-memory-limit",
+          "com.apple.developer.healthkit.background-delivery",
+          "com.apple.developer.healthkit",
+          "com.apple.developer.healthkit.access"
+        ],
+        "privacy": {
+          "NFCReaderUsageDescription": "The guest app is requesting for this permission.",
+          "NSAlarmKitUsageDescription": "The guest app is requesting for this permission.",
+          "NSAppleMusicUsageDescription": "The guest app is requesting for this permission.",
+          "NSBluetoothAlwaysUsageDescription": "The guest app is requesting for this permission.",
+          "NSBluetoothPeripheralUsageDescription": "The guest app is requesting for this permission.",
+          "NSCalendarsFullAccessUsageDescription": "The guest app is requesting for this permission.",
+          "NSCalendarsWriteOnlyAccessUsageDescription": "The guest app is requesting for this permission.",
+          "NSCameraUsageDescription": "The guest app is requesting for this permission.",
+          "NSContactsUsageDescription": "The guest app is requesting for this permission.",
+          "NSFaceIDUsageDescription": "The guest app is requesting for this permission.",
+          "NSFallDetectionUsageDescription": "The guest app is requesting for this permission.",
+          "NSGKFriendListUsageDescription": "The guest app is requesting for this permission.",
+          "NSHealthClinicalHealthRecordsShareUsageDescription": "The guest app is requesting for this permission.",
+          "NSHealthShareUsageDescription": "The guest app is requesting for this permission.",
+          "NSHealthUpdateUsageDescription": "The guest app is requesting for this permission.",
+          "NSHomeKitUsageDescription": "The guest app is requesting for this permission.",
+          "NSIdentityUsageDescription": "The guest app is requesting for this permission.",
+          "NSLocalNetworkUsageDescription": "The guest app is requesting for this permission.",
+          "NSLocationAlwaysAndWhenInUseUsageDescription": "The guest app is requesting for this permission.",
+          "NSLocationTemporaryUsageDescriptionDictionary": "The guest app is requesting for this permission.",
+          "NSLocationUsageDescription": "The guest app is requesting for this permission.",
+          "NSLocationWhenInUseUsageDescription": "The guest app is requesting for this permission.",
+          "NSMicrophoneUsageDescription": "The guest app is requesting for this permission.",
+          "NSMotionUsageDescription": "The guest app is requesting for this permission.",
+          "NSNearbyInteractionAllowOnceUsageDescription": "The guest app is requesting for this permission.",
+          "NSNearbyInteractionUsageDescription": "The guest app is requesting for this permission.",
+          "NSPhotoLibraryAddUsageDescription": "The guest app is requesting for this permission.",
+          "NSPhotoLibraryUsageDescription": "The guest app is requesting for this permission.",
+          "NSRemindersFullAccessUsageDescription": "The guest app is requesting for this permission.",
+          "NSSensorKitUsageDescription": "The guest app is requesting for this permission.",
+          "NSSiriUsageDescription": "The guest app is requesting for this permission.",
+          "NSSpeechRecognitionUsageDescription": "The guest app is requesting for this permission.",
+          "NSUserTrackingUsageDescription": "The guest app is requesting for this permission."
+        }
+      },
+      "versions": [
+        {
+          "version": "3.8.15.4",
+          "date": "2026-12-16T22:11:35Z",
+          "localizedDescription": "更新时间：2026-12-17 06:11\n\n修复：\n- 切换标签卡顿、标签栏按压效果异常（源页排序占用主线程）\n\n优化：\n- 源页列表改为后台计算并缓存，切换更流畅",
+          "downloadURL": "https://github.com/Jonny-Zhou/LiveContainer/releases/download/nightly/LiveContainer.ipa",
+          "size": 3419157
+        }
+      ],
+      "releaseChannels": [
+        {
+          "track": "nightly",
+          "releases": [
+            {
+              "version": "3.8.15.4",
+              "date": "2026-12-16T22:11:35Z",
+              "localizedDescription": "更新时间：2026-12-17 06:11\n\n修复：\n- 切换标签卡顿、标签栏按压效果异常（源页排序占用主线程）\n\n优化：\n- 源页列表改为后台计算并缓存，切换更流畅",
+              "downloadURL": "https://github.com/Jonny-Zhou/LiveContainer/releases/download/nightly/LiveContainer.ipa",
+              "size": 3410431
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "news": []
+}
