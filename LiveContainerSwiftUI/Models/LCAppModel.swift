@@ -313,7 +313,7 @@ class LCAppModel: ObservableObject, Hashable {
                     if let url = launchURLComp.url {
                         await UIApplication.shared.open(url)
                     } else {
-                        throw "Unable to build URL from launchURLComp???"
+                        throw "lc.appList.unableToBuildLaunchURL".loc
                     }
                     return
                 }
@@ -360,7 +360,7 @@ class LCAppModel: ObservableObject, Hashable {
                             return
                         }
                         guard let pidNumber = pidNumber else {
-                            continuation.resume(throwing: "Failed to obtain PID from LiveProcess")
+                            continuation.resume(throwing: "lc.appList.failedToObtainPID".loc)
                             return
                         }
                         Task {
@@ -446,6 +446,13 @@ class LCAppModel: ObservableObject, Hashable {
             }
         }
         
+        // sign global tweak first: it must not be skipped when the app has no tweak folder of its own
+        try await LCUtils.signTweaks(tweakFolderUrl: LCPath.tweakPath, force: force) { p in
+            Task{ await MainActor.run {
+                self.isSigningInProgress = true
+            }}
+        }
+
         // sign its tweak
         guard let tweakFolder = appInfo.tweakFolder else {
             return
@@ -458,13 +465,6 @@ class LCAppModel: ObservableObject, Hashable {
             tweakFolderUrl = LCPath.tweakPath.appendingPathComponent(tweakFolder)
         }
         try await LCUtils.signTweaks(tweakFolderUrl: tweakFolderUrl, force: force) { p in
-            Task{ await MainActor.run {
-                self.isSigningInProgress = true
-            }}
-        }
-        
-        // sign global tweak
-        try await LCUtils.signTweaks(tweakFolderUrl: LCPath.tweakPath, force: force) { p in
             Task{ await MainActor.run {
                 self.isSigningInProgress = true
             }}
