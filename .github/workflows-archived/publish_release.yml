@@ -47,8 +47,8 @@ jobs:
         run: |
           NOTES=$(python3 -c "import json; print(json.load(open('apps_nightly.json'))['apps'][0].get('versionDescription',''))")
           gh release create "v$VERSION" \
-            --title "LiveContainer $VERSION（原版）" \
-            --notes "原版 LiveContainer $VERSION：$NOTES" \
+            --title "LiveContainer $VERSION（独立版 + 二合一）" \
+            --notes "LiveContainer $VERSION（独立版与二合一）：$NOTES" \
             LiveContainer.ipa "LiveContainer+SideStore.ipa" \
           || gh release upload "v$VERSION" LiveContainer.ipa "LiveContainer+SideStore.ipa" --clobber
       - name: Publish nightly source release
@@ -58,7 +58,7 @@ jobs:
         run: |
           gh release create nightly \
             --title "LiveContainer Nightly" \
-            --notes "AltStore/SideStore 源：apps_nightly.json（原版 LC $VERSION）。" \
+            --notes "AltStore/SideStore 独立版源：apps_nightly.json（LiveContainer 独立版 $VERSION）。" \
             apps_nightly.json LiveContainer.ipa "LiveContainer+SideStore.ipa" \
           || gh release upload nightly apps_nightly.json LiveContainer.ipa "LiveContainer+SideStore.ipa" --clobber
       - name: Publish 1.0 source release
@@ -68,6 +68,6 @@ jobs:
         run: |
           gh release create 1.0 \
             --title "LiveContainer + SideStore 源" \
-            --notes "AltStore/SideStore 二合一源：apps_ss_lc.json（原版 LC $VERSION）。" \
+            --notes "AltStore/SideStore 二合一源：apps_ss_lc.json（LiveContainer + SideStore 二合一 $VERSION）。" \
             apps_ss_lc.json \
           || gh release upload 1.0 apps_ss_lc.json --clobber
