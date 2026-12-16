@@ -7,6 +7,7 @@
 #import "PlugInKitPrivate.h"
 #import "PrivateXPC.h"
 #import "LCSharedUtils.h"
+#import "Localization.h"
 #import "utils.h"
 #import <dlfcn.h>
 #import <signal.h>
@@ -215,7 +216,7 @@ static NSError *LCProcessError(NSString *description) {
 }
 
 - (void)failWithError:(NSError *)error {
-    [NSUserDefaults.lcUserDefaults setObject:[NSString stringWithFormat:@"LivePlugIn encountered an error: %@", error.localizedDescription] forKey:@"error"];
+    [NSUserDefaults.lcUserDefaults setObject:[@"lc.livePlugin.error %@" localizeWithFormat:error.localizedDescription] forKey:@"error"];
 }
 
 @end

@@ -22,11 +22,11 @@ enum JITEnablerType : Int, CaseIterable, Identifiable {
     var displayName: String {
         switch self {
         case .StikJIT: "StikDebug"
-        case .StikJITLC: "StikDebug (Another LiveContainer/Multitask)"
+        case .StikJITLC: "lc.settings.jitEnabler.stikJITLC".loc
         case .StosDebug: "StosDebug"
-        case .StosDebugLC: "StosDebug (Another LiveContainer/Multitask)"
+        case .StosDebugLC: "lc.settings.jitEnabler.stosJITLC".loc
         case .SideStore: "SideStore"
-        case .JITStreamerEBLegacy: "JitStreamer-EB (Relaunch)"
+        case .JITStreamerEBLegacy: "lc.settings.jitEnabler.jitStreamerEBLegacy".loc
         case .SideJITServer: "SideJITServer/JITStreamer 2.0"
         }
     }
@@ -39,6 +39,16 @@ struct LCSettingsView: View {
     @State var successInfo = ""
 
     @State private var certificateDataFound = false
+    @State private var downloadsHeldBytes: Int64 = 0
+
+    private var downloadsHeldText: String {
+        ByteCountFormatter.string(fromByteCount: downloadsHeldBytes, countStyle: .file)
+    }
+
+    private func clearDownloads() {
+        LCDownloadEngine.shared.discardAllPartials()
+        downloadsHeldBytes = LCDownloadEngine.shared.heldBytes()
+    }
     
     @StateObject private var certificateImportAlert = YesNoHelper()
     @StateObject private var certificateImportFromBuiltInSideStoreAlert = YesNoHelper()
@@ -319,59 +329,77 @@ struct LCSettingsView: View {
                     .background(Color(UIColor.systemGroupedBackground))
                     .listRowInsets(EdgeInsets())
                 
+                Section {
+                    HStack {
+                        Text("lc.settings.downloads.held".loc)
+                        Spacer()
+                        Text(downloadsHeldText)
+                            .foregroundStyle(.secondary)
+                    }
+                    Button(role: .destructive) {
+                        clearDownloads()
+                    } label: {
+                        Text("lc.settings.downloads.clear".loc)
+                    }
+                } header: {
+                    Text("lc.settings.downloads.title".loc)
+                } footer: {
+                    Text("lc.settings.downloads.desc".loc)
+                }
+
                 if sharedModel.developerMode {
                     Section {
                         Toggle(isOn: $injectToLCItelf) {
                             Text("lc.settings.injectLCItself".loc)
                         }
                         Toggle(isOn: $ignoreJITOnLaunch) {
-                            Text("Ignore JIT on Launching App")
+                            Text("lc.settings.dev.ignoreJITOnLaunch".loc)
                         }
                         Toggle(isOn: $keepSelectedWhenQuit) {
-                            Text("Keep Selected App when Quit")
+                            Text("lc.settings.dev.keepSelectedWhenQuit".loc)
                         }
                         Toggle(isOn: $waitForDebugger) {
-                            Text("Wait For Debugger")
+                            Text("lc.settings.dev.waitForDebugger".loc)
                         }
                         Toggle(isOn: $sharePrivateDataWithLiveProcess) {
-                            Text("Allow Private Data access from LiveProcess")
+                            Text("lc.settings.dev.allowPrivateData".loc)
                         }
                         Toggle(isOn: $disableLiveProcessWatchdog) {
-                            Text("Disable LiveProcess watchdog termination")
+                            Text("lc.settings.dev.disableWatchdog".loc)
                         }
                         Button {
                             export()
                         } label: {
-                            Text("Export Cert")
+                            Text("lc.settings.dev.exportCert".loc)
                         }
                         Button {
                             exportDyld()
                         } label: {
-                            Text("Export Dyld")
+                            Text("lc.settings.dev.exportDyld".loc)
                         }
                         Button {
                             Task { await nukeSideStore() }
                         } label: {
-                            Text("Nuke SideStore")
+                            Text("lc.settings.dev.nukeSideStore".loc)
                         }
                         Button {
                             exportMainBundle()
                         } label: {
-                            Text("Export Main Bundle")
+                            Text("lc.settings.dev.exportMainBundle".loc)
                         }
                         Button {
                             resetSymbolOffsets()
                         } label: {
-                            Text("Reset Symbol Offsets")
+                            Text("lc.settings.dev.resetSymbolOffsets".loc)
                         }
                         Button {
                             presentFLEXOverlay()
                         } label: {
-                            Text("Show FLEX Overlay")
+                            Text("lc.settings.dev.showFlexOverlay".loc)
                         }
                         .disabled(NSClassFromString("FLEXManager") == nil)
                     } header: {
-                        Text("Developer Settings")
+                        Text("lc.settings.dev.title".loc)
                     } footer: {
                         Text("lc.settings.injectLCItselfDesc".loc)
                     }
@@ -445,15 +473,18 @@ struct LCSettingsView: View {
         }
         .navigationViewStyle(StackNavigationViewStyle())
         .onAppear() {
-            if !isViewAppeared {
-                guard sharedModel.selectedTab == .settings, let link = sharedModel.deepLink else { return }
+            downloadsHeldBytes = LCDownloadEngine.shared.heldBytes()
+            // Deep links are consumed whenever this view
+            // mounts or observes one, regardless of which
+            // tab was selected when the link arrived.
+            if let link = sharedModel.deepLink, link.host?.lowercased() == "certificate" {
                 sharedModel.deepLink = nil
                 handleURL(url: link)
-                isViewAppeared = true
             }
+            isViewAppeared = true
         }
         .onChange(of: sharedModel.deepLink) { link in
-            guard sharedModel.selectedTab == .settings, let link else { return }
+            guard let link, link.host?.lowercased() == "certificate" else { return }
             sharedModel.deepLink = nil
             handleURL(url: link)
         }
@@ -610,7 +641,7 @@ struct LCSettingsView: View {
                 }
                 
                 guard let data = item as? Data else {
-                    errorInfo = "Failed to decode certificate data"
+                    errorInfo = "lc.settings.certDecodeFailed".loc
                     errorShow = true
                     return
                 }
@@ -647,7 +678,7 @@ struct LCSettingsView: View {
         }
         
         guard let url = URL(string: "\(storeScheme.lowercased())://certificate?callback_template=livecontainer%3A%2F%2Fcertificate%3Fcert%3D%24%28BASE64_CERT%29%26password%3D%24%28PASSWORD%29") else {
-            errorInfo = "Failed to initialize certificate import URL."
+            errorInfo = "lc.settings.certImportURLFailed".loc
             errorShow = true
             return
         }

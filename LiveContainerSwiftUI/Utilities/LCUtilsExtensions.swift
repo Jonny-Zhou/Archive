@@ -164,7 +164,7 @@ extension LCUtils {
         case .ADP:
             return "ADP"
         default:
-            return "Unknown Store"
+            return "lc.sources.unknownStore".loc
         }
     }
     
@@ -228,7 +228,7 @@ extension LCUtils {
                 return false
             }
             
-            onServerMessage?("Please make sure the VPN is connected if the server is not in your local network.")
+            onServerMessage?("lc.utils.vpnReminder".loc)
             
             do {
                 let launchJITUrlStr = "\(sideJITServerAddress)/\(deviceUDID)/\(Bundle.main.bundleIdentifier ?? "")"
@@ -251,7 +251,7 @@ extension LCUtils {
                 JITStresmerEBAddress = "http://[fd00::]:9172"
             }
             
-            onServerMessage?("Please make sure the VPN is connected if the server is not in your local network.")
+            onServerMessage?("lc.utils.vpnReminder".loc)
             
             do {
                 
@@ -265,11 +265,11 @@ extension LCUtils {
                 let mountRequest = URLRequest(url: mountStatusUrl)
                 
                 // check mount status
-                onServerMessage?("Checking mount status...")
+                onServerMessage?("lc.utils.checkingMountStatus".loc)
                 let (mountData, _) = try await session.data(for: mountRequest)
                 let mountResponseObj = try decoder.decode(JITStreamerEBMountResponse.self, from: mountData)
                 guard mountResponseObj.ok else {
-                    onServerMessage?(mountResponseObj.error ?? "Mounting failed with unknown error.")
+                    onServerMessage?(mountResponseObj.error ?? "lc.utils.mountingFailed".loc)
                     return false
                 }
                 if mountResponseObj.mounting {
@@ -283,7 +283,7 @@ extension LCUtils {
                 
                 // open safari to use /launch_app api
                 if let mountStatusUrl = URL(string: "\(JITStresmerEBAddress)/launch_app/\(Bundle.main.bundleIdentifier!)") {
-                    onServerMessage?("JIT acquisition will continue in the default browser.")
+                    onServerMessage?("lc.utils.jitContinueInBrowser".loc)
                     await UIApplication.shared.open(mountStatusUrl)
                 }
                 return false
@@ -293,7 +293,7 @@ extension LCUtils {
                 onServerMessage?("Failed to contact JitStreamer-EB server: \(error)")
             }
         } else if jitEnabler == .StosDebug || jitEnabler == .StosDebugLC {
-            guard let appName else { onServerMessage?("Unable to get App Name, Please try again."); return false }
+            guard let appName else { onServerMessage?("lc.utils.unableToGetAppName".loc); return false }
             var launchURLStr = "stosdebug://enableJIT?bundleId=\(Bundle.main.bundleIdentifier!)&appName=\(appName)"
             
             if let script = script, !script.isEmpty {
@@ -318,7 +318,7 @@ extension LCUtils {
                     }
                 }
                 guard let appToLaunch else {
-                    onServerMessage?("StosDebug is not installed in LiveContainer.")
+                    onServerMessage?("lc.utils.stosDebugNotInstalled".loc)
                     return false
                 }
                 
@@ -345,11 +345,11 @@ extension LCUtils {
                 LCUtils.appGroupUserDefault.set(freeScheme, forKey: "LCLaunchExtensionScheme")
                 LCUtils.appGroupUserDefault.set(appToLaunch.appInfo.relativeBundlePath, forKey: "LCLaunchExtensionBundleID")
                 LCUtils.appGroupUserDefault.set(Date.now, forKey: "LCLaunchExtensionLaunchDate")
-                onServerMessage?("JIT acquisition will continue in another LiveContainer.")
+                onServerMessage?("lc.utils.jitContinueInAnotherLC".loc)
                 
                 await UIApplication.shared.open(launchURL)
             } else {
-                onServerMessage?("JIT acquisition will continue in StosDebug.")
+                onServerMessage?("lc.utils.jitContinueInStosDebug".loc)
                 
                 await UIApplication.shared.open(URL(string: launchURLStr)!)
             }
@@ -379,7 +379,7 @@ extension LCUtils {
                     }
                 }
                 guard let appToLaunch else {
-                    onServerMessage?("StikDebug is not installed in LiveContainer.")
+                    onServerMessage?("lc.utils.stikDebugNotInstalled".loc)
                     return false
                 }
                 
@@ -406,15 +406,15 @@ extension LCUtils {
                 LCUtils.appGroupUserDefault.set(freeScheme, forKey: "LCLaunchExtensionScheme")
                 LCUtils.appGroupUserDefault.set(appToLaunch.appInfo.relativeBundlePath, forKey: "LCLaunchExtensionBundleID")
                 LCUtils.appGroupUserDefault.set(Date.now, forKey: "LCLaunchExtensionLaunchDate")
-                onServerMessage?("JIT acquisition will continue in another LiveContainer.")
+                onServerMessage?("lc.utils.jitContinueInAnotherLC".loc)
                 
             } else {
                 launchURL = URL(string: launchURLStr)!
-                onServerMessage?("JIT acquisition will continue in StikDebug.")
+                onServerMessage?("lc.utils.jitContinueInStikDebug".loc)
             }
             await UIApplication.shared.open(launchURL)
         } else if jitEnabler == .SideStore {
-            onServerMessage?("JIT acquisition will continue in SideStore.")
+            onServerMessage?("lc.utils.jitContinueInSideStore".loc)
             let launchURL = URL(string: "sidestore://enable-jit?bundle-id=\(Bundle.main.bundleIdentifier!)")!
             await UIApplication.shared.open(launchURL)
         }

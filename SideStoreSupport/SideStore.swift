@@ -80,12 +80,12 @@ class RefreshHandler: NSObject, RefreshServer {
     
     func startRefresh(identifier: String, mangledName: String) async throws {
         if sideStorePid <= 0 || getpgid(sideStorePid) <= 0, let c {
-            c.resume(throwing: NSError(domain: "SideStore", code: 1, userInfo: [NSLocalizedDescriptionKey: "Built-in SideStore quit unexpectedly"]))
+            c.resume(throwing: NSError(domain: "SideStore", code: 1, userInfo: [NSLocalizedDescriptionKey: NSLocalizedString("lc.sidestore.quitUnexpectedly", comment: "")]))
             self.c = nil
         }
         
         if c != nil {
-            throw NSError(domain: "SideStore", code: 1, userInfo: [NSLocalizedDescriptionKey: "Another refresh task is in progress."])
+            throw NSError(domain: "SideStore", code: 1, userInfo: [NSLocalizedDescriptionKey: NSLocalizedString("lc.sidestore.refreshInProgress", comment: "")])
         }
         
         if listener == nil {
@@ -116,7 +116,7 @@ class RefreshHandler: NSObject, RefreshServer {
                   let liveProcessBundle = Bundle(url: liveProcessURL)
             else {
                 NSLog("Unable to locate LiveProcess bundle")
-                throw NSError(domain: "SideStore", code: 1, userInfo: [NSLocalizedDescriptionKey: "Unable to locate LiveProcess bundle. To use the Refresh All Apps shortcut, reinstall LiveContainer+SideStore with LiveProcess installed. If you use SideStore, choose \"Keep App Extensions (Use Main Profile)\". If you use PlumeImpactor, choose \"Only Register Main Bundle\". For other sideloaders, select keep all extensions, i.e. DO NOT Remove any extension."])
+                throw NSError(domain: "SideStore", code: 1, userInfo: [NSLocalizedDescriptionKey: NSLocalizedString("lc.sidestore.liveProcessMissing", comment: "")])
             }
             
             var ext : NSExtension?
@@ -124,7 +124,7 @@ class RefreshHandler: NSObject, RefreshServer {
                 ext = try NSExtension(identifier: liveProcessBundle.bundleIdentifier)
             } catch {
                 NSLog("Failed to start extension \(error)")
-                throw NSError(domain: "SideStore", code: 1, userInfo: [NSLocalizedDescriptionKey: "Failed to start extension \(error). To use the Refresh All Apps shortcut, reinstall LiveContainer+SideStore with LiveProcess installed. If you use SideStore, choose \"Keep App Extensions (Use Main Profile)\". If you use Impactor, choose \"Only Register Main Bundle\". For other sideloaders, select keep all extensions, i.e. DO NOT Remove any extension."])
+                throw NSError(domain: "SideStore", code: 1, userInfo: [NSLocalizedDescriptionKey: String.localizedStringWithFormat(NSLocalizedString("lc.sidestore.extensionStartFailed %@", comment: ""), String(describing: error))])
             }
             guard let ext else {
                 return
@@ -132,7 +132,7 @@ class RefreshHandler: NSObject, RefreshServer {
             self.ext = ext
             
             ext.setRequestInterruptionBlock { uuid in
-                self.c?.resume(throwing: NSError(domain: "SideStore", code: 1, userInfo: [NSLocalizedDescriptionKey: "Built-in SideStore quit unexpectedly"]))
+                self.c?.resume(throwing: NSError(domain: "SideStore", code: 1, userInfo: [NSLocalizedDescriptionKey: NSLocalizedString("lc.sidestore.quitUnexpectedly", comment: "")]))
                 self.c = nil
                 self.sideStorePid = 0
                 self.launchContinuation = nil
@@ -145,7 +145,7 @@ class RefreshHandler: NSObject, RefreshServer {
                 self.launchContinuation = c
                 DispatchQueue.main.asyncAfter(deadline: .now() + 300) {
                     if let c = self.launchContinuation {
-                        c.resume(throwing: NSError(domain: "SideStore", code: 1, userInfo: [NSLocalizedDescriptionKey: "Built-in SideStore failed to start in reasonable time"]))
+                        c.resume(throwing: NSError(domain: "SideStore", code: 1, userInfo: [NSLocalizedDescriptionKey: NSLocalizedString("lc.sidestore.startTimeout", comment: "")]))
                         self.launchContinuation = nil
                         ext._kill(9)
                     }

@@ -148,11 +148,11 @@ enum PKCS12Error: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .invalidStructure: return "Invalid PKCS#12 structure."
-        case .unsupportedFormat: return "Unsupported PKCS#12 format or encryption algorithm."
-        case .authenticationFailed: return "The PKCS#12 password is incorrect or the file is damaged."
-        case .noMatchingIdentity: return "No certificate matches a supported private key in the PKCS#12 file."
-        case .cryptoFailure(let status): return "PKCS#12 cryptographic operation failed (status \(status))."
+        case .invalidStructure: return "lc.signer.pkcs12InvalidStructure".loc
+        case .unsupportedFormat: return "lc.signer.pkcs12Unsupported".loc
+        case .authenticationFailed: return "lc.signer.pkcs12WrongPassword".loc
+        case .noMatchingIdentity: return "lc.signer.pkcs12NoMatchingCert".loc
+        case .cryptoFailure(let status): return "lc.signer.pkcs12CryptoFailed %lld".localizeWithFormat(status)
         }
     }
 }

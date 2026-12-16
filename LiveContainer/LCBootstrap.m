@@ -1,6 +1,7 @@
 #import "FoundationPrivate.h"
 #import "LCMachOUtils.h"
 #import "LCSharedUtils.h"
+#import "Localization.h"
 #import "UIKitPrivate.h"
 #import "utils.h"
 
@@ -266,7 +267,7 @@ NSString *LCRunGuestExtension(NSDictionary *request, int argc, char *argv[], cha
         BOOL stale = NO;
         NSURL *url = [NSURL URLByResolvingBookmarkData:bookmark options:0 relativeToURL:nil bookmarkDataIsStale:&stale error:&error];
         if (!url || ![url startAccessingSecurityScopedResource]) {
-            return error.localizedDescription ?: @"Unable to access the guest extension or its container";
+            return error.localizedDescription ?: @"lc.bootstrap.guestContainerAccessFailed".loc;
         }
         [accessedURLs addObject:url];
     }
@@ -483,13 +484,13 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
                 NSData* bookmarkData = container[@"bookmarkData"];
                 if(bookmarkData && [bookmarkData isKindOfClass:NSData.class]) {
                     // we will be killed by watchdog before timedout, so we set this error beforehand.
-                    [lcUserDefaults setObject:@"Bookmark resolution timed out. Is the data storage offline?" forKey:@"error"];
+                    [lcUserDefaults setObject:@"lc.bootstrap.bookmarkTimeout".loc forKey:@"error"];
                     NSError* err = nil;
                     BOOL isStale = false;
                     bookmarkURL = [NSURL URLByResolvingBookmarkData:bookmarkData options:0 relativeToURL:nil bookmarkDataIsStale:&isStale error:&err];
                     bool access = [bookmarkURL startAccessingSecurityScopedResource];
                     if(!bookmarkURL || !access) {
-                        return [@"Bookmark resolution failed or unable to access the container. You might need to readd the data storage. %@" stringByAppendingString:err.localizedDescription];
+                        return [@"lc.bootstrap.bookmarkFailed %@" localizeWithFormat:err.localizedDescription];
                     }
                     [lcUserDefaults removeObjectForKey:@"error"];
                 }

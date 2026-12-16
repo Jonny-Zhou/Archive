@@ -70,7 +70,7 @@ struct LaunchAppIntent: AppIntent {
                 Self.ext = ext
             } catch {
                 NSLog("Failed to start extension \(error)")
-                throw LaunchAppExtensionError("Failed to start extension \(error). To use the Launch App shortcut, reinstall LiveContainer with LaunchAppExtension and ShareExtension installed. If you use SideStore, choose \"Keep App Extensions (Use Main Profile)\". If you use Impactor, choose \"Only Register Main Bundle\". For other sideloaders, select keep all extensions, i.e. DO NOT Remove any extension.")
+                throw LaunchAppExtensionError("lc.launchApp.extensionStartFailed %@".localizeWithFormat(String(describing: error)))
             }
             
         }
@@ -90,14 +90,14 @@ struct LaunchAppIntent: AppIntent {
         }
         
         if !isLiveContainerURL && normalizedLaunchScheme != "sidestore" {
-            throw LaunchAppExtensionError("Not a livecontainer URL!")
+            throw LaunchAppExtensionError("lc.launchApp.notLiveContainerURL".loc)
         }
         
         guard
             let appGroupId = LCSharedUtils.appGroupID(),
             let lcSharedDefaults = UserDefaults(suiteName: appGroupId)
         else {
-            throw LaunchAppExtensionError("lcSharedDefaults failed to initialize, because no app group was found. Did you sign LiveContainer correctly?")
+            throw LaunchAppExtensionError("lc.launchApp.sharedDefaultsFailed".loc)
         }
         
         if normalizedLaunchScheme == "sidestore" {
@@ -109,7 +109,7 @@ struct LaunchAppIntent: AppIntent {
         }
         
         if launchURL.host != "livecontainer-launch" {
-            throw LaunchAppExtensionError("Not a livecontainer launch URL!")
+            throw LaunchAppExtensionError("lc.launchApp.notLaunchURL".loc)
         }
 
         var bundleId: String? = nil
@@ -117,7 +117,7 @@ struct LaunchAppIntent: AppIntent {
         var URLtoOpen: String? = nil
         var forceJIT: Bool = false
         guard var components = URLComponents(url: launchURL, resolvingAgainstBaseURL: false) else {
-            throw LaunchAppExtensionError("URLComponents failed to initialize.")
+            throw LaunchAppExtensionError("lc.launchApp.urlComponentsFailed".loc)
         }
         
         for queryItem in components.queryItems ?? [] {
@@ -139,7 +139,7 @@ struct LaunchAppIntent: AppIntent {
             }
         }
         guard let bundleId else {
-            throw LaunchAppExtensionError("No bundle-name parameter found.")
+            throw LaunchAppExtensionError("lc.launchApp.noBundleName".loc)
         }
                 
         // resolve private Documents bookmark
@@ -174,12 +174,12 @@ struct LaunchAppIntent: AppIntent {
         // check if the app is locked/hidden/require JIT, if so we don't directly set keys in lcSharedDefaults
         let appInfoURL = appBundle.url(forResource: "LCAppInfo", withExtension: "plist")
         guard let appInfoURL else {
-            throw LaunchAppExtensionError("Failed to find AppInfo!")
+            throw LaunchAppExtensionError("lc.launchApp.appInfoNotFound".loc)
         }
 
         let appInfo = try PropertyListSerialization.propertyList(from: try Data(contentsOf: appInfoURL), format: nil)
         guard let appInfo = appInfo as? [String:Any] else {
-            throw LaunchAppExtensionError("Failed to load AppInfo!")
+            throw LaunchAppExtensionError("lc.launchApp.appInfoLoadFailed".loc)
         }
         let isHiden = appInfo["isHidden"] as? Bool ?? false
         let isLocked = appInfo["isLocked"] as? Bool ?? false
@@ -228,7 +228,7 @@ struct LaunchAppIntent: AppIntent {
 
         components.scheme = schemeToLaunch
         guard let newURL = components.url else {
-            throw LaunchAppExtensionError("unable to construct new url")
+            throw LaunchAppExtensionError("lc.launchApp.urlConstructFailed".loc)
         }
 
         var launchOptions: [String: Any] = ["url": newURL]
