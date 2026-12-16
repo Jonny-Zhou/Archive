@@ -132,6 +132,29 @@ struct AltStoreSourceApp: Identifiable, Hashable {
         latestVersion?.size ?? fallbackSize
     }
 
+    /// Name shown in lists and detail titles.
+    /// Aggregated sources append version info after a
+    /// fullwidth "｜" (e.g. "抖音-多开｜🆕41.6.0",
+    /// "Surge｜6.1.0"); when the suffix after the
+    /// first "｜" starts with 🆕 or a digit, only the
+    /// part before it is displayed. Anything else
+    /// keeps the original name, and `name` itself is
+    /// untouched for matching, search and sorting.
+    var displayName: String {
+        guard let separator = name.firstIndex(of: "｜") else {
+            return name
+        }
+        let suffix = name[name.index(after: separator)...]
+            .drop(while: { $0 == " " || $0 == "\u{3000}" })
+        guard let first = suffix.first,
+              first == "🆕" || ("0"..."9").contains(first) else {
+            return name
+        }
+        let trimmed = name[..<separator]
+            .trimmingCharacters(in: .whitespaces)
+        return trimmed.isEmpty ? name : trimmed
+    }
+
     /// Whether the bundle ID was synthesized for a
     /// source entry that carried none: such IDs are
     /// internal plumbing and never shown to the user.
@@ -3005,7 +3028,7 @@ private struct LCSourceAppGridCard: View {
                 .frame(width: 56, height: 56)
                 .clipShape(RoundedRectangle(cornerRadius: 12))
             HStack(spacing: 6) {
-                Text(app.name)
+                Text(app.displayName)
                     .font(.system(size: 15)).bold()
                     .lineLimit(2)
                 if app.isBeta {
@@ -3212,7 +3235,7 @@ private struct LCSourceAppBanner: View {
                     .clipShape(RoundedRectangle(cornerRadius: 12))
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 6) {
-                        Text(app.name)
+                        Text(app.displayName)
                             .font(.system(size: 16)).bold()
                             .lineLimit(1)
                         if app.isBeta {

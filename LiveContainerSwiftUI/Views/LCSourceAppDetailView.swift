@@ -141,7 +141,7 @@ struct LCSourceAppDetailView: View {
             }
             .padding()
         }
-        .navigationTitle(app.name)
+        .navigationTitle(app.displayName)
         .navigationBarTitleDisplayMode(.inline)
         .fullScreenCover(isPresented: $isScreenshotPreviewPresented) {
             screenshotPreview
@@ -157,7 +157,7 @@ struct LCSourceAppDetailView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 22))
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
-                    Text(app.name)
+                    Text(app.displayName)
                         .font(.title2).bold()
                         .lineLimit(2)
                     if app.isBeta {
@@ -648,7 +648,7 @@ struct LCSourceAppVersionDetailView: View {
                         .frame(width: 64, height: 64)
                         .clipShape(RoundedRectangle(cornerRadius: 14))
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(app.name)
+                        Text(app.displayName)
                             .font(.headline)
                             .lineLimit(2)
                         HStack(spacing: 6) {
