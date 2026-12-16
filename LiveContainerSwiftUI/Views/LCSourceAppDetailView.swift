@@ -39,6 +39,29 @@ struct LCSourceAppDetailView: View {
         ))
     }
 
+    /// The merged entry's install target — the
+    /// highest-version installable listing, latest
+    /// date breaking ties — when this page was opened
+    /// from a merged entry. The header button
+    /// installs it (not whichever listing happens to
+    /// be newest by date), and the 来源版本 section
+    /// marks it 最新. Nil from grouped mode, where
+    /// the page's own listing is the only candidate.
+    private var mergedTargetVariant: LCSourceAppVariant? {
+        guard variants.count > 1 else {
+            return nil
+        }
+        return LCSourceAppVariant.installTarget(in: variants)
+    }
+
+    /// Merged listings in install-target order
+    /// (highest version first), so the section reads
+    /// in the same order the list representative was
+    /// chosen by.
+    private var orderedVariants: [LCSourceAppVariant] {
+        LCSourceAppVariant.mergedOrder(variants)
+    }
+
     /// Installs one merged listing's latest version
     /// under that listing's own name/icon/bundle ID.
     private func install(variant: LCSourceAppVariant) {
@@ -265,6 +288,13 @@ struct LCSourceAppDetailView: View {
                     onShowQueued()
                 } else if case .open(let model) = installState {
                     onOpen(model)
+                } else if let mergedTargetVariant, mergedTargetVariant.app.latestVersion != nil {
+                    // Merged entry: the header installs
+                    // the install target (highest
+                    // version), matching the list row
+                    // and the update judgement, which
+                    // was computed against that target.
+                    install(variant: mergedTargetVariant)
                 } else {
                     install(version: latestVersion)
                 }
@@ -369,21 +399,23 @@ struct LCSourceAppDetailView: View {
 
     // MARK: - Source variants
 
-    /// One row per merged listing: its source (aliased
-    /// name), version · size · date, bundle ID, and an
-    /// install button for that listing's latest
-    /// version. The row text opens the version's own
-    /// page, like the version history rows.
+    /// One row per merged listing, highest version
+    /// first: its source (aliased name), version ·
+    /// size · date, bundle ID, and an install button
+    /// for that listing's latest version. The install
+    /// target carries the 最新 badge. The row text
+    /// opens the version's own page, like the version
+    /// history rows.
     private var variantsSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             sectionTitle("lc.sources.detail.sourceVersions".loc)
-            ForEach(variants.indices, id: \.self) { index in
-                let variant = variants[index]
+            ForEach(orderedVariants.indices, id: \.self) { index in
+                let variant = orderedVariants[index]
                 HStack(alignment: .top, spacing: 12) {
                     variantRowText(variant)
                     variantInstallButton(variant)
                 }
-                if index < variants.count - 1 {
+                if index < orderedVariants.count - 1 {
                     Divider()
                 }
             }
@@ -398,7 +430,7 @@ struct LCSourceAppDetailView: View {
                     .font(.subheadline).bold()
                     .foregroundStyle(.primary)
                     .lineLimit(1)
-                if variant.id == app.id {
+                if variant.id == (mergedTargetVariant?.id ?? app.id) {
                     Text("lc.sources.detail.latest".loc)
                         .font(.system(size: 9, weight: .heavy))
                         .foregroundColor(.white)
@@ -444,7 +476,14 @@ struct LCSourceAppDetailView: View {
     private func variantMetadata(_ variant: LCSourceAppVariant) -> String? {
         var parts: [String] = []
         if let version = variant.app.displayVersion, !version.isEmpty {
-            parts.append(version)
+            // Build number included so two listings of
+            // one version read as the distinct builds
+            // the merged ordering ranked.
+            if let build = variant.app.latestVersion?.buildVersion, !build.isEmpty {
+                parts.append("\(version) (\(build))")
+            } else {
+                parts.append(version)
+            }
         }
         if let size = variant.app.displaySize {
             parts.append(ByteCountFormatter.string(fromByteCount: size, countStyle: .file))

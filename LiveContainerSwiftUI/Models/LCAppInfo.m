@@ -9,7 +9,14 @@
 #import "../../LiveContainer/Localization.h"
 
 
-@interface LCAppInfo ()
+@interface LCAppInfo () {
+    // Unarchived banner colors, memoized: the
+    // getters below used to run NSKeyedUnarchiver
+    // on every banner update. Invalidated by the
+    // setters (clearIconCache goes through them).
+    UIColor *_memoizedColor;
+    UIColor *_memoizedColorDark;
+}
 - (bool)applyGameModePlistKeys;
 @end
 
@@ -739,11 +746,15 @@
 }
 
 - (UIColor*)cachedColor {
+    if(_memoizedColor) {
+        return _memoizedColor;
+    }
     if(_info[@"cachedColor"] != nil) {
         NSData *colorData = _info[@"cachedColor"];
         NSError* error;
         UIColor *color = [NSKeyedUnarchiver unarchivedObjectOfClass:UIColor.class fromData:colorData error:&error];
         if (!error) {
+            _memoizedColor = color;
             return color;
         } else {
             NSLog(@"[LC] failed to get color %@", error);
@@ -755,6 +766,7 @@
 }
 
 - (void)setCachedColor:(UIColor*) color {
+    _memoizedColor = color;
     if(color == nil) {
         _info[@"cachedColor"] = nil;
     } else {
@@ -770,11 +782,15 @@
 }
 
 - (UIColor*)cachedColorDark {
+    if(_memoizedColorDark) {
+        return _memoizedColorDark;
+    }
     if(_info[@"cachedColorDark"] != nil) {
         NSData *colorData = _info[@"cachedColorDark"];
         NSError* error;
         UIColor *color = [NSKeyedUnarchiver unarchivedObjectOfClass:UIColor.class fromData:colorData error:&error];
         if (!error) {
+            _memoizedColorDark = color;
             return color;
         } else {
             NSLog(@"[LC] failed to get color %@", error);
@@ -786,6 +802,7 @@
 }
 
 - (void)setCachedColorDark:(UIColor*)color {
+    _memoizedColorDark = color;
     if(color == nil) {
         _info[@"cachedColorDark"] = nil;
     } else {

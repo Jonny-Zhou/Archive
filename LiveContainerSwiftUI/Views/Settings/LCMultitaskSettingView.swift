@@ -17,6 +17,7 @@ struct LCMultitaskSettingView: View {
     @AppStorage("LCSkipTerminatedScreen", store: LCUtils.appGroupUserDefault) var skipTerminatedScreen = false
     @AppStorage("LCRestartTerminatedApp", store: LCUtils.appGroupUserDefault) var restartTerminatedApp = false
     @AppStorage("LCMaxOneAppOnStage", store: LCUtils.appGroupUserDefault) var onlyOneAppOnStage = false
+    @AppStorage("LCMultitaskDockEnabled", store: LCUtils.appGroupUserDefault) var dockEnabled = true
     @AppStorage("LCDockWidth", store: LCUtils.appGroupUserDefault) var dockWidth: Double = 80
     @AppStorage("LCHideCollapsedDock", store: LCUtils.appGroupUserDefault) var hideCollapsedDock: Bool = false
     @AppStorage("LCRedirectURLToHost", store: LCUtils.appGroupUserDefault) var redirectURLToHost = false
@@ -70,6 +71,9 @@ struct LCMultitaskSettingView: View {
             }
             
             Section {
+                Toggle(isOn: $dockEnabled) {
+                    Text("lc.settings.dockEnabled".loc)
+                }
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {
                         Text("lc.settings.dockWidth".loc)

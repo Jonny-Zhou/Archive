@@ -9,6 +9,16 @@ import UIKit
 final class LCAppBannerRootView: UIView {
     static let bannerHeight: CGFloat = 88
 
+    // Named colors are dynamic proxies that resolve
+    // per trait collection at draw time, so hoisting
+    // them out of update() changes nothing visually
+    // and skips five catalog lookups per update.
+    private static let fontColor = UIColor(named: "FontColor") ?? .systemBlue
+    private static let badgeColor = UIColor(named: "BadgeColor") ?? .systemOrange
+    private static let jitBadgeColor = UIColor(named: "JITBadgeColor") ?? .systemPurple
+    private static let bit32BadgeColor = UIColor(named: "32BitBadgeColor") ?? .systemBlue
+    private static let bannerBackground = UIColor(named: "AppBannerBG") ?? .secondarySystemBackground
+
     let runControl = LCAppBannerRunControl()
 
     private let visualBackgroundView = UIView()
@@ -133,7 +143,7 @@ final class LCAppBannerRootView: UIView {
     ) {
         let icon = appInfo.iconIsDarkIcon(darkModeIcon) ?? UIImage()
         let mainColor = Self.extractMainHueColor(appInfo: appInfo, icon: icon, darkModeIcon: darkModeIcon)
-        let accentColor = dynamicColors ? mainColor : (UIColor(named: "FontColor") ?? .systemBlue)
+        let accentColor = dynamicColors ? mainColor : Self.fontColor
         let textColor = Self.readableTextColor(for: accentColor, traitCollection: traitCollection)
 
         iconImageView.image = icon
@@ -148,17 +158,17 @@ final class LCAppBannerRootView: UIView {
         containerLabel.textColor = textColor
 
         sharedBadge.isHidden = !model.uiIsShared
-        sharedBadge.backgroundColor = UIColor(named: "BadgeColor") ?? .systemOrange
+        sharedBadge.backgroundColor = Self.badgeColor
         jitBadge.isHidden = !model.uiIsJITNeeded || model.uiIs32bit
-        jitBadge.backgroundColor = UIColor(named: "JITBadgeColor") ?? .systemPurple
+        jitBadge.backgroundColor = Self.jitBadgeColor
         lockBadge.isHidden = !model.uiIsLocked || model.uiIsHidden
-        lockBadge.backgroundColor = UIColor(named: "BadgeColor") ?? .systemOrange
+        lockBadge.backgroundColor = Self.badgeColor
         bit32Badge.isHidden = !model.uiIs32bit
-        bit32Badge.backgroundColor = UIColor(named: "32BitBadgeColor") ?? .systemBlue
+        bit32Badge.backgroundColor = Self.bit32BadgeColor
 
         visualBackgroundView.backgroundColor = dynamicColors
             ? mainColor.withAlphaComponent(0.5)
-            : (UIColor(named: "AppBannerBG") ?? .secondarySystemBackground)
+            : Self.bannerBackground
         runControl.update(
             color: accentColor,
             isSigning: model.isSigningInProgress,

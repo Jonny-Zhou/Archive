@@ -93,22 +93,6 @@
 #pragma mark Code signing
 
 
-+ (NSURL *)storeBundlePath {
-    if ([self store] == SideStore) {
-        return [LCSharedUtils.appGroupPath URLByAppendingPathComponent:@"Apps/com.SideStore.SideStore/App.app"];
-    } else {
-        return [LCSharedUtils.appGroupPath URLByAppendingPathComponent:@"Apps/com.rileytestut.AltStore/App.app"];
-    }
-}
-
-+ (NSString *)storeInstallURLScheme {
-    if ([self store] == SideStore) {
-        return @"sidestore://install?url=%@";
-    } else {
-        return @"altstore://install?url=%@";
-    }
-}
-
 + (NSProgress *)signAppBundleWithURL:(NSURL *)url completionHandler:(void (^)(BOOL success, NSError *error))completionHandler {
     return [SecuritySigner signWithAppURL:url key:self.certificateData pass:LCSharedUtils.certificatePassword completionHandler:completionHandler];
 }

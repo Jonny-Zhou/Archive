@@ -906,6 +906,11 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         if fm.fileExists(atPath: payloadPath.path) {
             try fm.removeItem(at: payloadPath)
         }
+        // The extracted Payload is scratch space: it
+        // used to survive failed installs (and the
+        // empty husk after successful ones) until the
+        // next install or a manual tmp cleanup.
+        defer { try? fm.removeItem(at: payloadPath) }
         
         // decompress
         guard await decompress(url.path, fm.temporaryDirectory.path, decompressProgress) == 0 else {

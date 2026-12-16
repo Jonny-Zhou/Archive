@@ -8,6 +8,190 @@
 #import "../../LiveContainer/Localization.h"
 #import "utils.h"
 
+#pragma mark - Traffic lights (红绿灯)
+
+/// The traffic lights' measurements, ported from zContainer's
+/// LCWindowControlsCapsule (itself iPadOS 26.5's WindowControlsView):
+/// where the capsule goes from the window's top-leading corner, its
+/// size, and its dots' size, pitch and inset from its leading end.
+/// zContainer has a small closed state that a tap expands; LC's
+/// lights are always in the open state while shown (one tap acts),
+/// and hide whole after the auto-hide delay instead.
+typedef struct {
+    CGPoint origin;
+    CGSize size;
+    CGFloat dot, pitch, inset;
+} LCTrafficLightsMetrics;
+/// iPad: a capsule 116 by 44 points, 10 points in from the corner,
+/// with dots of 26 points 35.5 apart from 9.5 in.
+static const LCTrafficLightsMetrics LCTrafficLightsPadMetrics = {
+    {10.0, 10.0}, {116.0, 44.0}, 26.0, 35.5, 9.5,
+};
+/// iPhone: 80 by 32 points, 12 points in, with dots of 18 points
+/// 24 apart from 7 in — the open controls would otherwise take a
+/// third of the small screen's width.
+static const LCTrafficLightsMetrics LCTrafficLightsPhoneMetrics = {
+    {12.0, 10.0}, {80.0, 32.0}, 18.0, 24.0, 7.0,
+};
+static LCTrafficLightsMetrics LCTrafficLightsCurrentMetrics(void) {
+    return UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone ? LCTrafficLightsPhoneMetrics : LCTrafficLightsPadMetrics;
+}
+/// How far beyond the capsule a touch still counts, as the dots are
+/// small and close together. Outside that, touches pass through to
+/// the window below untouched.
+static const CGFloat LCTrafficLightsTouchSlop = 12.0;
+/// How much less than the status bar's height the lights move down
+/// over a window at the top of the screen: SpringBoard puts its
+/// controls 22 points lower under its 24-point status bar.
+static const CGFloat LCTrafficLightsStatusBarClearance = 2.0;
+/// How long the lights stay up after being shown or touched.
+static const NSTimeInterval LCTrafficLightsAutoHideDelay = 5.0;
+
+/// The traffic lights: a Liquid Glass capsule holding three dots —
+/// close, minimize, and a green light that only answers the press.
+/// The controller places it and owns showing and hiding it.
+@interface LCTrafficLightsView : UIView
+@property(nonatomic, copy) void (^closeAction)(void);
+@property(nonatomic, copy) void (^minimizeAction)(void);
+/// Fired when a dot is touched down, so the auto-hide timer can
+/// restart. The green dot's whole behavior is this plus its press
+/// feedback: it deliberately does nothing to the window.
+@property(nonatomic, copy) void (^interactionAction)(void);
+@end
+
+@implementation LCTrafficLightsView {
+    UIVisualEffectView *_glass;
+    NSArray<UIButton *> *_dots;
+}
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    UIVisualEffect *effect;
+    if (@available(iOS 26.0, *)) {
+        effect = [UIGlassEffect effectWithStyle:UIGlassEffectStyleRegular];
+    } else {
+        effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterial];
+    }
+    _glass = [[UIVisualEffectView alloc] initWithEffect:effect];
+    _glass.userInteractionEnabled = NO;
+    if (@available(iOS 26.0, *)) {
+        _glass.cornerConfiguration = [UICornerConfiguration capsuleConfiguration];
+    } else {
+        _glass.clipsToBounds = YES;
+        _glass.layer.cornerCurve = kCACornerCurveContinuous;
+    }
+    [self addSubview:_glass];
+
+    // iPadOS's bright open-state colors.
+    NSArray<UIColor *> *colors = @[
+        [UIColor colorWithRed:1.000 green:0.045 blue:0.096 alpha:1],
+        [UIColor colorWithRed:1.000 green:0.790 blue:0.000 alpha:1],
+        [UIColor colorWithRed:0.000 green:0.794 blue:0.281 alpha:1],
+    ];
+    NSArray<NSString *> *labels = @[
+        @"lc.common.close".loc,
+        @"lc.multitask.trafficLights.minimize".loc,
+        @"lc.multitask.trafficLights.green".loc,
+    ];
+    NSMutableArray<UIButton *> *dots = [NSMutableArray array];
+    for (NSInteger index = 0; index < 3; index++) {
+        UIButton *dot = [UIButton buttonWithType:UIButtonTypeCustom];
+        dot.tag = index;
+        dot.accessibilityLabel = labels[index];
+        dot.backgroundColor = colors[index];
+        dot.layer.cornerCurve = kCACornerCurveContinuous;
+        [dot addTarget:self action:@selector(dotTouchDown:) forControlEvents:UIControlEventTouchDown];
+        [dot addTarget:self action:@selector(dotTapped:) forControlEvents:UIControlEventTouchUpInside];
+        [dot addTarget:self action:@selector(dotTouchEnded:) forControlEvents:UIControlEventTouchUpOutside | UIControlEventTouchCancel];
+        [self addSubview:dot];
+        [dots addObject:dot];
+    }
+    _dots = dots;
+    self.accessibilityLabel = @"lc.multitask.trafficLights".loc;
+    self.alpha = 0;
+    self.hidden = YES;
+    return self;
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    _glass.frame = self.bounds;
+    if (@available(iOS 26.0, *)) {
+    } else {
+        _glass.layer.cornerRadius = self.bounds.size.height / 2;
+    }
+    LCTrafficLightsMetrics metrics = LCTrafficLightsCurrentMetrics();
+    BOOL rightToLeft = self.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
+    for (UIButton *dot in _dots) {
+        CGFloat x = metrics.inset + dot.tag * metrics.pitch;
+        if (rightToLeft) {
+            x = self.bounds.size.width - x - metrics.dot;
+        }
+        dot.frame = CGRectMake(x, (self.bounds.size.height - metrics.dot) / 2, metrics.dot, metrics.dot);
+        dot.layer.cornerRadius = metrics.dot / 2;
+    }
+}
+
+/// Takes touches a little past its edges, as the dots are small.
+- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
+    return CGRectContainsPoint(CGRectInset(self.bounds, -LCTrafficLightsTouchSlop, -LCTrafficLightsTouchSlop), point);
+}
+
+/// A touch anywhere on or near the capsule goes to the nearest dot,
+/// as the dots are small and close together. Anything farther out
+/// never reaches this view at all: hit testing falls through to
+/// the window below.
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    if (self.hidden || self.alpha < 0.01 || !self.userInteractionEnabled || ![self pointInside:point withEvent:event]) {
+        return [super hitTest:point withEvent:event];
+    }
+    UIButton *nearest = nil;
+    CGFloat nearestDistance = CGFLOAT_MAX;
+    for (UIButton *dot in _dots) {
+        CGFloat distance = hypot(point.x - dot.center.x, point.y - dot.center.y);
+        if (distance < nearestDistance) {
+            nearestDistance = distance;
+            nearest = dot;
+        }
+    }
+    return nearest ?: [super hitTest:point withEvent:event];
+}
+
+- (void)dotTouchDown:(UIButton *)dot {
+    if (self.interactionAction) {
+        self.interactionAction();
+    }
+    [UIView animateWithDuration:0.1 animations:^{
+        dot.alpha = 0.65;
+        dot.transform = CGAffineTransformMakeScale(0.88, 0.88);
+    }];
+}
+
+- (void)dotTouchEnded:(UIButton *)dot {
+    [UIView animateWithDuration:0.1 animations:^{
+        dot.alpha = 1;
+        dot.transform = CGAffineTransformIdentity;
+    }];
+}
+
+- (void)dotTapped:(UIButton *)dot {
+    [self dotTouchEnded:dot];
+    if (dot.tag == 0) {
+        if (self.closeAction) {
+            self.closeAction();
+        }
+    } else if (dot.tag == 1) {
+        if (self.minimizeAction) {
+            self.minimizeAction();
+        }
+    }
+    // The green light (tag 2) has no action by design: the press
+    // feedback above and the restarted auto-hide timer are all it
+    // does.
+}
+
+@end
+
 @interface DecoratedAppSceneViewController()
 @property(nonatomic) NSArray* activatedVerticalConstraints;
 @property(nonatomic) NSString* dataUUID;
@@ -15,6 +199,14 @@
 @property(nonatomic) CGRect originalFrame;
 @property(nonatomic) UIBarButtonItem *maximizeButton;
 @property(nonatomic) bool isAppTerminationRequested;
+/// The traffic lights over this window's top-leading corner. Only
+/// the frontmost visible window's lights are ever up: they are the
+/// focused window's close/minimize chrome, and a replacement for
+/// the window bar when 隐藏窗口栏 hides it.
+@property(nonatomic) LCTrafficLightsView *trafficLights;
+/// Counts reveals of the traffic lights, so only the latest one's
+/// auto-hide timer hides them.
+@property(nonatomic) NSUInteger trafficLightsReveal;
 @end
 
 @implementation DecoratedAppSceneViewController
@@ -91,7 +283,16 @@
         [self adjustNavigationBarButtonSpacingWithNegativeSpacing:-8.0 rightMargin:-4.0];
     });
 
+    // A new window opens frontmost: its traffic lights show, and
+    // the window it covered loses its own.
+    [DecoratedAppSceneViewController refreshTrafficLightsForFocusChange];
+
     return self;
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    [self placeTrafficLights];
 }
 
 - (void)setupDecoratedView {
@@ -169,8 +370,25 @@
         [_appSceneVC.view.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
         [_appSceneVC.view.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor]
     ]];
-    
-    
+
+    // The traffic lights, over the window's top-leading corner.
+    // Red and yellow take the same paths as the window bar's close
+    // and minimize buttons; green only answers the press.
+    LCTrafficLightsView *trafficLights = [[LCTrafficLightsView alloc] initWithFrame:CGRectZero];
+    __weak typeof(self) weakSelf = self;
+    trafficLights.closeAction = ^{
+        [weakSelf closeWindow];
+    };
+    trafficLights.minimizeAction = ^{
+        [weakSelf minimizeWindow];
+    };
+    trafficLights.interactionAction = ^{
+        [weakSelf revealTrafficLights];
+    };
+    [self.view addSubview:trafficLights];
+    self.trafficLights = trafficLights;
+    [self placeTrafficLights];
+
     NSUserDefaults *defaults = NSUserDefaults.lcSharedDefaults;
 
     [defaults addObserver:self forKeyPath:@"LCMultitaskBottomWindowBar" options:NSKeyValueObservingOptionNew context:NULL];
@@ -259,6 +477,8 @@
         self.view.hidden = YES;
         self.view.transform = CGAffineTransformIdentity;
         [self.view.superview sendSubviewToBack:self.view];
+        // Focus passes to the window underneath: its lights show.
+        [DecoratedAppSceneViewController refreshTrafficLightsForFocusChange];
     }];
 }
 
@@ -267,6 +487,7 @@
         self.view.alpha = 0;
     } completion:^(BOOL finished) {
         self.view.hidden = YES;
+        [DecoratedAppSceneViewController refreshTrafficLightsForFocusChange];
     }];
 }
 
@@ -275,6 +496,7 @@
         self.view.hidden = NO;
         self.view.alpha = 1;
     } completion:nil];
+    [DecoratedAppSceneViewController refreshTrafficLightsForFocusChange];
 }
 
 - (void)maximizeWindow {
@@ -300,6 +522,7 @@
             UIImage *maximizeImage = [UIImage systemImageNamed:@"arrow.up.left.and.arrow.down.right.circle"];
             UIImageConfiguration *maximizeConfig = [UIImageSymbolConfiguration configurationWithPointSize:16.0 weight:UIImageSymbolWeightMedium];
             self.maximizeButton.image = [maximizeImage imageWithConfiguration:maximizeConfig];
+            [DecoratedAppSceneViewController refreshTrafficLightsForFocusChange];
         }];
     } else {
         updateSettingsBlock = ^(UIMutableApplicationSceneSettings *settings) {
@@ -320,8 +543,142 @@
             UIImage *restoreImage = [UIImage systemImageNamed:@"arrow.down.right.and.arrow.up.left.circle"];
             UIImageConfiguration *restoreConfig = [UIImageSymbolConfiguration configurationWithPointSize:16.0 weight:UIImageSymbolWeightMedium];
             self.maximizeButton.image = [restoreImage imageWithConfiguration:restoreConfig];
+            [DecoratedAppSceneViewController refreshTrafficLightsForFocusChange];
         }];
     }
+}
+
+#pragma mark - Traffic lights
+
+/// The frontmost window still on screen, or nil when every window
+/// is minimized or closed. The host view's subview order is the
+/// windows' stacking order, so the last visible one is focused.
++ (DecoratedAppSceneViewController *)frontmostVisibleWindow {
+    for (UIView *view in MultitaskDockManager.shared.windowHostingView.subviews.reverseObjectEnumerator) {
+        DecoratedAppSceneViewController *window = (id)view._viewDelegate;
+        if (!view.hidden && [window isKindOfClass:DecoratedAppSceneViewController.class]) {
+            return window;
+        }
+    }
+    return nil;
+}
+
+/// After a focus change, the frontmost window's lights show with a
+/// fresh auto-hide timer and every other window's hide: there is
+/// one set of lights, belonging to the focused window. Runs on the
+/// main queue so a burst of changes (minimize-all's completions)
+/// settles into a single evaluation.
++ (void)refreshTrafficLightsForFocusChange {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        DecoratedAppSceneViewController *frontmost = [self frontmostVisibleWindow];
+        for (UIView *view in MultitaskDockManager.shared.windowHostingView.subviews) {
+            DecoratedAppSceneViewController *window = (id)view._viewDelegate;
+            if (![window isKindOfClass:DecoratedAppSceneViewController.class]) {
+                continue;
+            }
+            if (window == frontmost) {
+                [window revealTrafficLights];
+            } else {
+                [window hideTrafficLights];
+            }
+        }
+    });
+}
+
+/// Shows the lights, then hides them again after
+/// LCTrafficLightsAutoHideDelay, unless another reveal came in
+/// meanwhile. Every reveal — a status-bar tap, a touch on the
+/// lights, a focus change — restarts the delay.
+- (void)revealTrafficLights {
+    if (self.view.hidden) {
+        [self hideTrafficLights];
+        return;
+    }
+    NSUInteger reveal = ++self.trafficLightsReveal;
+    [self.view bringSubviewToFront:self.trafficLights];
+    // Placed for where the window stands now, before it shows, so
+    // it never travels to its place in view.
+    [self placeTrafficLights];
+    self.trafficLights.hidden = NO;
+    [UIView animateWithDuration:0.2 animations:^{
+        self.trafficLights.alpha = 1;
+    }];
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(LCTrafficLightsAutoHideDelay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        typeof(self) self = weakSelf;
+        if (!self || reveal != self.trafficLightsReveal) return;
+        if ([DecoratedAppSceneViewController frontmostVisibleWindow] != self) return;
+        [self hideTrafficLights];
+    });
+}
+
+/// Hides the lights. Hidden, they take no touches at all.
+- (void)hideTrafficLights {
+    NSUInteger reveal = ++self.trafficLightsReveal;
+    [UIView animateWithDuration:0.3 animations:^{
+        self.trafficLights.alpha = 0;
+    } completion:^(BOOL finished) {
+        if (reveal == self.trafficLightsReveal) {
+            self.trafficLights.hidden = YES;
+        }
+    }];
+}
+
+/// Puts the lights in the window's top-leading corner, where
+/// LCTrafficLightsCurrentMetrics says. Over a window filling the
+/// screen they go as far in from the screen's leading safe area,
+/// and 2 points less than the status bar's height lower, as
+/// SpringBoard moves its controls for a window at the top of the
+/// screen — so a maximized window's lights sit at the screen's
+/// top-left, under the clock.
+- (void)placeTrafficLights {
+    LCTrafficLightsView *lights = self.trafficLights;
+    if (!lights) {
+        return;
+    }
+    LCTrafficLightsMetrics metrics = LCTrafficLightsCurrentMetrics();
+    BOOL rightToLeft = self.view.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
+    CGFloat width = self.view.bounds.size.width;
+    CGFloat height = self.view.bounds.size.height;
+    // A window filling the screen keeps them clear of the parts of
+    // the screen it covers.
+    UIEdgeInsets safeArea = self.isMaximized ? self.view.safeAreaInsets : UIEdgeInsetsZero;
+    CGFloat x = (rightToLeft ? safeArea.right : safeArea.left) + metrics.origin.x;
+    if (rightToLeft) {
+        x = width - x - metrics.size.width;
+    }
+    CGFloat statusBarClearance = 0;
+    UIStatusBarManager *statusBar = self.view.window.windowScene.statusBarManager;
+    BOOL reachesTop = CGRectGetMinY([self.view convertRect:self.view.bounds toView:nil]) < 1;
+    if (self.isMaximized && reachesTop && statusBar && !statusBar.isStatusBarHidden) {
+        statusBarClearance = MAX(CGRectGetHeight(statusBar.statusBarFrame) - LCTrafficLightsStatusBarClearance, 0);
+    }
+    CGFloat y = statusBarClearance + metrics.origin.y;
+    // LC windows can shrink far below zContainer's minimum size;
+    // keep the capsule inside the window rather than clipped away
+    // by its rounded corners.
+    x = MAX(0, MIN(x, MAX(0, width - metrics.size.width)));
+    y = MAX(0, MIN(y, MAX(0, height - metrics.size.height)));
+    lights.frame = CGRectMake(x, y, metrics.size.width, metrics.size.height);
+}
+
+/// A tap on the status bar's leading half — the clock's — brings
+/// the lights back; a tap on the other half still reaches the
+/// guest as its scroll-to-top, as zContainer divides it. Without a
+/// position, any tap shows them.
+- (BOOL)revealTrafficLightsForStatusBarTap:(UIAction *)action {
+    if ([DecoratedAppSceneViewController frontmostVisibleWindow] != self) {
+        return NO;
+    }
+    SEL xPosition = NSSelectorFromString(@"xPosition");
+    if ([action respondsToSelector:xPosition]) {
+        CGFloat x = [[action valueForKey:@"xPosition"] doubleValue];
+        CGFloat width = self.view.window ? self.view.window.bounds.size.width : UIScreen.mainScreen.bounds.size.width;
+        BOOL leading = self.view.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft ? x > width / 2 : x < width / 2;
+        if (!leading) return NO;
+    }
+    [self revealTrafficLights];
+    return YES;
 }
 
 - (void)appSceneVCAppDidExit:(AppSceneViewController*)vc {
@@ -337,6 +694,8 @@
             self.view.hidden = YES;
         } completion:^(BOOL b){
             [self.view removeFromSuperview];
+            // Focus passes to the window underneath: its lights show.
+            [DecoratedAppSceneViewController refreshTrafficLightsForFocusChange];
         }];
         
         if(skipTerminationScreen) {
@@ -465,7 +824,12 @@
 
 - (void)moveWindow:(UIPanGestureRecognizer*)sender {
     if(_isMaximized) return;
-    
+    if(sender.state == UIGestureRecognizerStateBegan || sender.state == UIGestureRecognizerStateEnded) {
+        // Handling the window is an interaction with the focused
+        // window: its lights show and their timer restarts.
+        [DecoratedAppSceneViewController refreshTrafficLightsForFocusChange];
+    }
+
     CGPoint point = [sender translationInView:self.view];
     [sender setTranslation:CGPointZero inView:self.view];
 
@@ -475,7 +839,10 @@
 
 - (void)resizeWindow:(UIPanGestureRecognizer*)sender {
     if(_isMaximized) return;
-    
+    if(sender.state == UIGestureRecognizerStateBegan || sender.state == UIGestureRecognizerStateEnded) {
+        [DecoratedAppSceneViewController refreshTrafficLightsForFocusChange];
+    }
+
     CGPoint point = [sender translationInView:self.view];
     [sender setTranslation:CGPointZero inView:self.view];
 
@@ -490,6 +857,9 @@
     [super touchesBegan:touches withEvent:event];
     // FIXME: how to bring view to front when touching the passthrough view?
     [self.view.superview bringSubviewToFront:self.view];
+    // This window is now focused: its lights show, the previously
+    // frontmost window's hide.
+    [DecoratedAppSceneViewController refreshTrafficLightsForFocusChange];
 }
 
 - (void)updateVerticalConstraints {

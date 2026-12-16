@@ -3,13 +3,14 @@
 //  LiveContainerSwiftUI
 //
 //  Settings > Wallpaper: the app list's wallpaper, with a
-//  way to choose a photo for it, dim it in Dark Mode, or
-//  go back to the default look. Ported from zContainer's
-//  WallpaperSettingsView / WallpaperPreview /
-//  WallpaperPicker (Settings/Wallpaper, Home/Wallpaper),
-//  in LC's Form style.
+//  way to choose a photo, a Live Photo, or a video for
+//  it, dim it in Dark Mode, or go back to the default
+//  look. Ported from zContainer's WallpaperSettingsView /
+//  WallpaperPreview / WallpaperPicker (Settings/Wallpaper,
+//  Home/Wallpaper), in LC's Form style.
 //
 
+import Photos
 import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
@@ -19,7 +20,7 @@ struct LCWallpaperSettingsView: View {
     @State private var isChoosing = false
 
     var body: some View {
-        let hasPhoto = wallpaper.isCustom
+        let hasWallpaper = wallpaper.isCustom
 
         Form {
             Section {
@@ -33,16 +34,18 @@ struct LCWallpaperSettingsView: View {
                     isChoosing = true
                 }
                 .disabled(wallpaper.isPreparing)
-                if hasPhoto {
+                if hasWallpaper {
                     Toggle("lc.settings.wallpaper.dim".loc, isOn: $wallpaper.dimsInDarkMode)
                 }
             } footer: {
-                if hasPhoto {
+                if hasWallpaper {
                     Text("lc.settings.wallpaper.dimDesc".loc)
+                } else {
+                    Text("lc.settings.wallpaper.mediaDesc".loc)
                 }
             }
 
-            if hasPhoto {
+            if hasWallpaper {
                 Section {
                     Button("lc.settings.wallpaper.useDefault".loc) {
                         wallpaper.useDefault()
@@ -52,15 +55,18 @@ struct LCWallpaperSettingsView: View {
         }
         .navigationTitle("lc.settings.wallpaper".loc)
         .navigationBarTitleDisplayMode(.inline)
-        .animation(.default, value: hasPhoto)
+        .animation(.default, value: hasWallpaper)
         .lcWallpaperPicker(isPresented: $isChoosing)
     }
 }
 
 /// The wallpaper as the app list shows it, small and in
 /// the screen's shape, with a spinner while a new one is
-/// being made. With no photo set it shows the default
-/// look: a plain grouped background.
+/// being made. A video wallpaper shows its poster frame
+/// here (playing it in the preview would cost a second
+/// player for a thumbnail), marked with a play badge.
+/// With no wallpaper set it shows the default look: a
+/// plain grouped background.
 struct LCWallpaperPreview: View {
     @ObservedObject private var wallpaper = LCWallpaperStore.shared
     @Environment(\.colorScheme) private var colorScheme
@@ -91,9 +97,24 @@ struct LCWallpaperPreview: View {
             }
         }
         .frame(width: width, height: height)
+        .overlay(alignment: .bottomTrailing) {
+            if wallpaper.mediaType == .video, wallpaper.isCustom {
+                Image(systemName: "play.fill")
+                    .font(.caption)
+                    .foregroundStyle(.white)
+                    .padding(6)
+                    .background(Circle().fill(Color.black.opacity(0.45)))
+                    .padding(8)
+            }
+        }
         .overlay {
             if wallpaper.isPreparing {
-                ProgressView()
+                if let progress = wallpaper.prepareProgress {
+                    ProgressView(value: progress)
+                        .progressViewStyle(.circular)
+                } else {
+                    ProgressView()
+                }
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: height * Self.cornerFraction))
@@ -119,7 +140,16 @@ struct LCWallpaperPreview: View {
     private static let cornerFraction = SharedModel.isPhone ? 0.058 : 0.025
 }
 
-/// Lets a photo from the library become the wallpaper, and
+/// What a pick from the photo library turned into: a
+/// photo's data, or a video file (the picker's temporary
+/// copy, for the store to consume and delete) with a
+/// Live Photo's still picture when there is one.
+enum LCWallpaperPick {
+    case image(Data)
+    case video(URL, stillData: Data?)
+}
+
+/// Lets media from the library become the wallpaper, and
 /// says so when it can't. The wallpaper is made after the
 /// picker closes, in a task of its own, so it's set even
 /// if the view that asked goes away. The SwiftUI
@@ -130,17 +160,17 @@ struct LCWallpaperPicker: ViewModifier {
     @Binding var isPresented: Bool
 
     @ObservedObject private var wallpaper = LCWallpaperStore.shared
-    /// Why the last photo couldn't become the wallpaper.
+    /// Why the last pick couldn't become the wallpaper.
     @State private var failure: String?
     @State private var isShowingFailure = false
 
     func body(content: Content) -> some View {
         Group {
             if #available(iOS 16.0, *) {
-                content.modifier(LCWallpaperPhotosPicker(isPresented: $isPresented, onData: setWallpaper))
+                content.modifier(LCWallpaperPhotosPicker(isPresented: $isPresented, onPick: setWallpaper))
             } else {
                 content.sheet(isPresented: $isPresented) {
-                    LCWallpaperPHPicker(onData: setWallpaper)
+                    LCWallpaperPHPicker(onPick: setWallpaper)
                 }
             }
         }
@@ -151,13 +181,18 @@ struct LCWallpaperPicker: ViewModifier {
         }
     }
 
-    private func setWallpaper(_ data: Data?) {
+    private func setWallpaper(_ pick: LCWallpaperPick?) {
         Task { @MainActor in
             do {
-                guard let data else {
-                    throw LCWallpaperError.unreadable
+                guard let pick else {
+                    throw LCWallpaperError.unreadableMedia
                 }
-                try await wallpaper.set(data)
+                switch pick {
+                case .image(let data):
+                    try await wallpaper.set(data)
+                case .video(let url, let stillData):
+                    try await wallpaper.setVideo(from: url, stillData: stillData)
+                }
             } catch {
                 failure = error.localizedDescription
                 isShowingFailure = true
@@ -168,7 +203,7 @@ struct LCWallpaperPicker: ViewModifier {
 
 extension View {
     /// Shows the photo picker while `isPresented` is true,
-    /// and makes the photo picked the wallpaper.
+    /// and makes the media picked the wallpaper.
     func lcWallpaperPicker(isPresented: Binding<Bool>) -> some View {
         modifier(LCWallpaperPicker(isPresented: isPresented))
     }
@@ -178,13 +213,18 @@ extension View {
 @available(iOS 16.0, *)
 struct LCWallpaperPhotosPicker: ViewModifier {
     @Binding var isPresented: Bool
-    let onData: (Data?) -> Void
+    let onPick: (LCWallpaperPick?) -> Void
 
     @State private var selection: PhotosPickerItem?
 
     func body(content: Content) -> some View {
         content
-            .photosPicker(isPresented: $isPresented, selection: $selection, matching: .images, preferredItemEncoding: .current)
+            .photosPicker(
+                isPresented: $isPresented,
+                selection: $selection,
+                matching: .any(of: [.images, .livePhotos, .videos]),
+                preferredItemEncoding: .current
+            )
             .onChange(of: selection) { _ in
                 selectionChanged()
             }
@@ -196,21 +236,27 @@ struct LCWallpaperPhotosPicker: ViewModifier {
         }
         selection = nil
         Task {
-            onData(try? await item.loadTransferable(type: Data.self))
+            let pick = await LCWallpaperPickLoader.load(item)
+            await MainActor.run {
+                onPick(pick)
+            }
         }
     }
 }
 
 /// The iOS 15 picker: PHPickerViewController in a sheet.
 struct LCWallpaperPHPicker: UIViewControllerRepresentable {
-    let onData: (Data?) -> Void
+    let onPick: (LCWallpaperPick?) -> Void
 
     @Environment(\.dismiss) private var dismiss
 
     func makeUIViewController(context: Context) -> PHPickerViewController {
         var configuration = PHPickerConfiguration()
-        configuration.filter = .images
+        configuration.filter = .any(of: [.images, .livePhotos, .videos])
         configuration.selectionLimit = 1
+        // The original media, not a transcoded copy: the
+        // store bounds videos itself.
+        configuration.preferredAssetRepresentationMode = .current
         let picker = PHPickerViewController(configuration: configuration)
         picker.delegate = context.coordinator
         return picker
@@ -220,15 +266,15 @@ struct LCWallpaperPHPicker: UIViewControllerRepresentable {
     }
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(onData: onData, dismiss: { dismiss() })
+        Coordinator(onPick: onPick, dismiss: { dismiss() })
     }
 
     final class Coordinator: NSObject, PHPickerViewControllerDelegate {
-        private let onData: (Data?) -> Void
+        private let onPick: (LCWallpaperPick?) -> Void
         private let dismiss: () -> Void
 
-        init(onData: @escaping (Data?) -> Void, dismiss: @escaping () -> Void) {
-            self.onData = onData
+        init(onPick: @escaping (LCWallpaperPick?) -> Void, dismiss: @escaping () -> Void) {
+            self.onPick = onPick
             self.dismiss = dismiss
         }
 
@@ -237,11 +283,174 @@ struct LCWallpaperPHPicker: UIViewControllerRepresentable {
             guard let provider = results.first?.itemProvider else {
                 return
             }
-            provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { [onData] data, _ in
-                DispatchQueue.main.async {
-                    onData(data)
+            Task { [onPick] in
+                let pick = await LCWallpaperPickLoader.load(provider)
+                await MainActor.run {
+                    onPick(pick)
                 }
             }
+        }
+    }
+}
+
+/// Turning a picked item into a wallpaper pick. A Live
+/// Photo becomes its paired video plus its still
+/// picture; a video becomes its file; anything else is
+/// loaded as a photo's data. Files are copied out of the
+/// picker's temporary locations as part of loading, since
+/// the picker deletes its own copies when loading ends.
+/// Nil means the item can't be read.
+enum LCWallpaperPickLoader {
+    // MARK: - PhotosPicker (iOS 16 and later)
+
+    @available(iOS 16.0, *)
+    static func load(_ item: PhotosPickerItem) async -> LCWallpaperPick? {
+        if item.supportedContentTypes.contains(.livePhoto) {
+            if let livePhoto = try? await item.loadTransferable(type: PHLivePhoto.self),
+               let pick = await extract(livePhoto) {
+                return pick
+            }
+            // The paired video couldn't be read; the item
+            // as a plain video or picture still can be.
+        }
+        if item.supportedContentTypes.contains(where: { $0.conforms(to: .movie) }) {
+            if let movie = try? await item.loadTransferable(type: LCWallpaperMovieFile.self) {
+                return .video(movie.url, stillData: nil)
+            }
+            return nil
+        }
+        if let data = try? await item.loadTransferable(type: Data.self) {
+            return .image(data)
+        }
+        return nil
+    }
+
+    // MARK: - PHPicker (iOS 15)
+
+    static func load(_ provider: NSItemProvider) async -> LCWallpaperPick? {
+        if provider.hasItemConformingToTypeIdentifier(UTType.livePhoto.identifier) {
+            if let livePhoto = await loadLivePhoto(provider),
+               let pick = await extract(livePhoto) {
+                return pick
+            }
+            // The paired video couldn't be read; the item
+            // as a plain video or picture still can be.
+        }
+        if let movie = typeIdentifier(in: provider, conformingTo: .movie) {
+            return await loadVideo(provider, typeIdentifier: movie)
+        }
+        return await loadImage(provider)
+    }
+
+    private static func loadLivePhoto(_ provider: NSItemProvider) async -> PHLivePhoto? {
+        await withCheckedContinuation { continuation in
+            provider.loadObject(ofClass: PHLivePhoto.self) { object, _ in
+                continuation.resume(returning: object as? PHLivePhoto)
+            }
+        }
+    }
+
+    private static func loadVideo(_ provider: NSItemProvider, typeIdentifier: String) async -> LCWallpaperPick? {
+        await withCheckedContinuation { continuation in
+            provider.loadFileRepresentation(forTypeIdentifier: typeIdentifier) { url, _ in
+                guard let url else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                // The picker's file is deleted when this
+                // handler returns, so copy it out first.
+                let ext = url.pathExtension.lowercased()
+                let copy = temporaryFile(extension: ext.isEmpty ? "mov" : ext)
+                do {
+                    try FileManager.default.copyItem(at: url, to: copy)
+                    continuation.resume(returning: .video(copy, stillData: nil))
+                } catch {
+                    continuation.resume(returning: nil)
+                }
+            }
+        }
+    }
+
+    private static func loadImage(_ provider: NSItemProvider) async -> LCWallpaperPick? {
+        let identifier = typeIdentifier(in: provider, conformingTo: .image) ?? UTType.image.identifier
+        return await withCheckedContinuation { continuation in
+            provider.loadDataRepresentation(forTypeIdentifier: identifier) { data, _ in
+                continuation.resume(returning: data.map(LCWallpaperPick.image))
+            }
+        }
+    }
+
+    /// The first of the provider's types that conforms to
+    /// `type` (a movie's own type, say, rather than the
+    /// abstract `UTType.movie`).
+    private static func typeIdentifier(in provider: NSItemProvider, conformingTo type: UTType) -> String? {
+        provider.registeredTypeIdentifiers.first { identifier in
+            UTType(identifier)?.conforms(to: type) == true
+        }
+    }
+
+    // MARK: - Live Photos
+
+    /// A Live Photo as a wallpaper pick: its paired video
+    /// written to a file, and its still picture's data
+    /// beside it (nil when the still can't be read; the
+    /// video's own frame becomes the poster instead). Nil
+    /// when the paired video can't be read.
+    private static func extract(_ livePhoto: PHLivePhoto) async -> LCWallpaperPick? {
+        let resources = PHAssetResource.assetResources(for: livePhoto)
+        guard let paired = resources.first(where: { $0.type == .pairedVideo }) else {
+            return nil
+        }
+        let ext = (paired.originalFilename as NSString).pathExtension.lowercased()
+        let destination = temporaryFile(extension: ext.isEmpty ? "mov" : ext)
+        let written = await withCheckedContinuation { continuation in
+            PHAssetResourceManager.default().writeData(for: paired, toFile: destination, options: nil) { error in
+                continuation.resume(returning: error == nil)
+            }
+        }
+        guard written else {
+            try? FileManager.default.removeItem(at: destination)
+            return nil
+        }
+        return .video(destination, stillData: await loadStill(resources: resources))
+    }
+
+    private static func loadStill(resources: [PHAssetResource]) async -> Data? {
+        guard let photo = resources.first(where: { $0.type == .photo }) else {
+            return nil
+        }
+        return await withCheckedContinuation { continuation in
+            var data = Data()
+            PHAssetResourceManager.default().requestData(for: photo, options: nil, dataReceivedHandler: { chunk in
+                data.append(chunk)
+            }, completionHandler: { error in
+                continuation.resume(returning: error == nil && !data.isEmpty ? data : nil)
+            })
+        }
+    }
+
+    private static func temporaryFile(extension ext: String) -> URL {
+        FileManager.default.temporaryDirectory
+            .appendingPathComponent("LCWallpaperPick-\(UUID().uuidString).\(ext)")
+    }
+}
+
+/// A picked video's file, for PhotosPicker: copied out
+/// of the picker's temporary location as it's received,
+/// since that copy is deleted when loading ends.
+@available(iOS 16.0, *)
+struct LCWallpaperMovieFile: Transferable {
+    let url: URL
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(contentType: .movie) { file in
+            SentTransferredFile(file.url)
+        } importing: { received in
+            let ext = received.file.pathExtension.lowercased()
+            let copy = FileManager.default.temporaryDirectory
+                .appendingPathComponent("LCWallpaperPick-\(UUID().uuidString).\(ext.isEmpty ? "mov" : ext)")
+            try FileManager.default.copyItem(at: received.file, to: copy)
+            return Self(url: copy)
         }
     }
 }

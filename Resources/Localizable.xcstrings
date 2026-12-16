@@ -29977,6 +29977,23 @@
         }
       }
     },
+    "lc.settings.wallpaper.mediaDesc": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Photos, Live Photos and videos can be used as wallpaper."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "照片、实况照片和视频都可以设为壁纸。"
+          }
+        }
+      }
+    },
     "lc.settings.wallpaper.preview": {
       "extractionState": "manual",
       "localizations": {
@@ -29994,6 +30011,23 @@
         }
       }
     },
+    "lc.settings.wallpaper.tooLarge": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This video is too large to use as wallpaper."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个视频太大了，无法用作壁纸。"
+          }
+        }
+      }
+    },
     "lc.settings.wallpaper.unreadable": {
       "extractionState": "manual",
       "localizations": {
@@ -30007,6 +30041,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "这张照片无法用作壁纸。"
+          }
+        }
+      }
+    },
+    "lc.settings.wallpaper.unreadableMedia": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This media can't be used as wallpaper."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个媒体文件无法用作壁纸。"
           }
         }
       }
@@ -36475,6 +36526,78 @@
           "stringUnit": {
             "state": "translated",
             "value": "執行程式"
+          }
+        }
+      }
+    },
+    "lc.settings.dockEnabled": {
+      "comment": "lc.settings.dockEnabled",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quick Bar"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "快捷栏开关"
+          }
+        }
+      }
+    },
+    "lc.multitask.trafficLights": {
+      "comment": "lc.multitask.trafficLights",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Window Controls"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "窗口控制"
+          }
+        }
+      }
+    },
+    "lc.multitask.trafficLights.minimize": {
+      "comment": "lc.multitask.trafficLights.minimize",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Minimize"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最小化"
+          }
+        }
+      }
+    },
+    "lc.multitask.trafficLights.green": {
+      "comment": "lc.multitask.trafficLights.green",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Green Light"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "绿灯"
           }
         }
       }

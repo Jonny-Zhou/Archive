@@ -280,6 +280,451 @@ struct LCSourceAppVariant: Identifiable {
     }
 }
 
+/// Version ordering for merged source entries: dotted
+/// numeric core first ("1.10" > "1.9", "1.2" == "1.2.0"),
+/// then prerelease rank (alpha < beta < rc < release),
+/// then build number. Build numbers come from the
+/// version record's buildVersion field, a parenthetical
+/// suffix ("1.7.3 (464)"), "+464" build metadata, or a
+/// purely numeric suffix ("1.7.3-464"). A build number
+/// only breaks a tie when both sides carry one: the
+/// installed copy reports only its short version, so
+/// treating its missing build as zero would show
+/// "update" forever after installing that very build.
+/// Parsing mirrors `LCVersionCompare` (tag prefixes,
+/// prerelease markers, commit-hash rejection) and adds
+/// the build tie-break it deliberately omits, so
+/// installed-version comparisons agree with it while
+/// variant-vs-variant ordering can tell two builds of
+/// one version apart. `parse` returns nil when the
+/// version has no numeric core (commit hash,
+/// "Unknown"); callers order uncomparable versions by
+/// date instead.
+enum LCSourceVersionOrder {
+    struct Parsed {
+        let core: [Int]
+        let prereleaseRank: Int?
+        let prereleaseNumber: Int
+        let build: [Int]?
+    }
+
+    static func parse(version: String, buildVersion: String?) -> Parsed? {
+        var text = version.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !text.isEmpty else {
+            return nil
+        }
+        // A bare commit hash has no ordering; without
+        // this guard extracting the core would invent
+        // one from its digits.
+        if text.count >= 7, text.count <= 64,
+           text.allSatisfy({ $0.isHexDigit }),
+           text.contains(where: { $0.isLetter }) {
+            return nil
+        }
+        var embeddedBuild: [Int]?
+        while let open = text.firstIndex(of: "("),
+              let close = text[open...].firstIndex(of: ")") {
+            if embeddedBuild == nil {
+                embeddedBuild = parseBuild(String(text[text.index(after: open)..<close]))
+            }
+            text.removeSubrange(open...close)
+        }
+        if let plusIndex = text.firstIndex(of: "+") {
+            if embeddedBuild == nil {
+                embeddedBuild = parseBuild(String(text[text.index(after: plusIndex)...]))
+            }
+            text = String(text[..<plusIndex])
+        }
+        text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // The numeric core may sit behind a tag prefix
+        // ("v3.0.10", "release-3.0.10"); start parsing
+        // at its first digit. A lone number glued to a
+        // word ("app3") is not a version, so a prefixed
+        // core must be dotted.
+        guard let firstDigit = text.firstIndex(where: { $0.isNumber }) else {
+            return nil
+        }
+        let hasPrefix = firstDigit != text.startIndex
+        let body = String(text[firstDigit...])
+        var core: [Int] = []
+        var suffix = ""
+        for component in body.split(separator: ".", omittingEmptySubsequences: false) {
+            let digits = component.prefix(while: { $0.isNumber })
+            if suffix.isEmpty, !digits.isEmpty, let number = Int(digits) {
+                // "1.2beta" / "1.2-rc1": numeric part
+                // joins the core, the rest is suffix.
+                core.append(number)
+                suffix = String(component.dropFirst(digits.count))
+            } else {
+                suffix += (suffix.isEmpty ? "" : ".") + component
+            }
+        }
+        guard !core.isEmpty, !hasPrefix || core.count > 1 else {
+            return nil
+        }
+        suffix = suffix.trimmingCharacters(in: CharacterSet(charactersIn: "-._ "))
+        // A purely numeric (possibly dotted) suffix is
+        // a build/revision number ("3.0.10-464").
+        if embeddedBuild == nil, !suffix.isEmpty,
+           suffix.allSatisfy({ $0.isNumber || $0 == "." }) {
+            embeddedBuild = parseBuild(suffix)
+            suffix = ""
+        }
+        let rank: Int?
+        if suffix.contains("alpha") {
+            rank = 0
+        } else if suffix.contains("beta") {
+            rank = 1
+        } else if suffix.contains("rc") || suffix.contains("preview") {
+            rank = 2
+        } else if ["pre", "dev", "nightly", "snapshot", "canary", "testflight"]
+            .contains(where: { suffix.contains($0) }) {
+            rank = 1
+        } else {
+            rank = nil
+        }
+        let suffixDigits = suffix.drop(while: { !$0.isNumber }).prefix(while: { $0.isNumber })
+        return Parsed(
+            core: core,
+            prereleaseRank: rank,
+            prereleaseNumber: Int(suffixDigits) ?? 0,
+            build: parseBuild(buildVersion) ?? embeddedBuild
+        )
+    }
+
+    static func compare(_ lhs: Parsed, _ rhs: Parsed) -> ComparisonResult {
+        let coreCount = max(lhs.core.count, rhs.core.count)
+        for index in 0..<coreCount {
+            let left = index < lhs.core.count ? lhs.core[index] : 0
+            let right = index < rhs.core.count ? rhs.core[index] : 0
+            if left != right {
+                return left < right ? .orderedAscending : .orderedDescending
+            }
+        }
+        switch (lhs.prereleaseRank, rhs.prereleaseRank) {
+        case (nil, nil):
+            break
+        case (_?, nil):
+            return .orderedAscending
+        case (nil, _?):
+            return .orderedDescending
+        case let (leftRank?, rightRank?):
+            if leftRank != rightRank {
+                return leftRank < rightRank ? .orderedAscending : .orderedDescending
+            }
+            if lhs.prereleaseNumber != rhs.prereleaseNumber {
+                return lhs.prereleaseNumber < rhs.prereleaseNumber ? .orderedAscending : .orderedDescending
+            }
+        }
+        // Build numbers decide only when both sides
+        // carry one (see the type comment).
+        if let leftBuild = lhs.build, let rightBuild = rhs.build {
+            let buildCount = max(leftBuild.count, rightBuild.count)
+            for index in 0..<buildCount {
+                let left = index < leftBuild.count ? leftBuild[index] : 0
+                let right = index < rightBuild.count ? rightBuild[index] : 0
+                if left != right {
+                    return left < right ? .orderedAscending : .orderedDescending
+                }
+            }
+        }
+        return .orderedSame
+    }
+
+    /// Dotted numeric build ("464", "2024.01.5") as
+    /// components; nil when the text carries no
+    /// leading number ("unknown", "a464").
+    private static func parseBuild(_ raw: String?) -> [Int]? {
+        guard let raw else {
+            return nil
+        }
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard let first = text.first, first.isNumber else {
+            return nil
+        }
+        var components: [Int] = []
+        for part in text.split(separator: ".", omittingEmptySubsequences: false) {
+            let digits = part.prefix(while: { $0.isNumber })
+            guard !digits.isEmpty, let number = Int(digits) else {
+                break
+            }
+            components.append(number)
+            if digits.count != part.count {
+                break
+            }
+        }
+        return components.isEmpty ? nil : components
+    }
+}
+
+extension LCSourceAppVariant {
+    /// The version this listing contributes to merged
+    /// ordering: its latest version record, or the
+    /// app-level version string for locked listings.
+    var effectiveVersion: String? {
+        app.displayVersion
+    }
+
+    var effectiveBuildVersion: String? {
+        app.latestVersion?.buildVersion
+    }
+
+    var parsedEffectiveVersion: LCSourceVersionOrder.Parsed? {
+        guard let effectiveVersion else {
+            return nil
+        }
+        return LCSourceVersionOrder.parse(version: effectiveVersion, buildVersion: effectiveBuildVersion)
+    }
+
+    /// Merged-entry order: installable listings first,
+    /// then highest version (`LCSourceVersionOrder`;
+    /// uncomparable versions rank below comparable
+    /// ones), then latest release date, then size,
+    /// source name, source URL and identity, so the
+    /// representative never depends on dictionary
+    /// iteration order. The first variant in this
+    /// order is the entry's representative listing and
+    /// its install target: choosing by date alone let
+    /// a newer-dated listing carrying an older version
+    /// become the target, so 更新 installed a
+    /// downgrade and the entry stayed updatable
+    /// forever.
+    static func precedesInMergedOrder(_ lhs: LCSourceAppVariant, _ rhs: LCSourceAppVariant) -> Bool {
+        if lhs.app.isInstallable != rhs.app.isInstallable {
+            return lhs.app.isInstallable
+        }
+        switch (lhs.parsedEffectiveVersion, rhs.parsedEffectiveVersion) {
+        case let (left?, right?):
+            let result = LCSourceVersionOrder.compare(left, right)
+            if result != .orderedSame {
+                return result == .orderedDescending
+            }
+        case (_?, nil):
+            return true
+        case (nil, _?):
+            return false
+        case (nil, nil):
+            break
+        }
+        switch (lhs.latestReleaseDate, rhs.latestReleaseDate) {
+        case let (left?, right?):
+            if left != right { return left > right }
+        case (_?, nil):
+            return true
+        case (nil, _?):
+            return false
+        case (nil, nil):
+            break
+        }
+        let lhsSize = lhs.app.displaySize ?? 0
+        let rhsSize = rhs.app.displaySize ?? 0
+        if lhsSize != rhsSize {
+            return lhsSize > rhsSize
+        }
+        if lhs.sourceDisplayName != rhs.sourceDisplayName {
+            return lhs.sourceDisplayName < rhs.sourceDisplayName
+        }
+        let lhsURL = lhs.sourceURL?.absoluteString ?? ""
+        let rhsURL = rhs.sourceURL?.absoluteString ?? ""
+        if lhsURL != rhsURL {
+            return lhsURL < rhsURL
+        }
+        return lhs.app.id.uuidString < rhs.app.id.uuidString
+    }
+
+    static func mergedOrder(_ variants: [LCSourceAppVariant]) -> [LCSourceAppVariant] {
+        variants.sorted(by: precedesInMergedOrder)
+    }
+
+    /// The variant a merged entry's install/update
+    /// action installs: the highest-version
+    /// installable listing, latest date breaking
+    /// ties. A locked-only entry returns its
+    /// representative, whose install action routes to
+    /// the source's unlock page. Nil only for an
+    /// empty variant list.
+    static func installTarget(in variants: [LCSourceAppVariant]) -> LCSourceAppVariant? {
+        mergedOrder(variants).first
+    }
+}
+
+/// One installed app, reduced to the fields merged
+/// install-state matching needs, with the normalized
+/// forms computed once.
+struct LCInstalledAppRecord {
+    let bundleIdentifier: String
+    let displayName: String
+    let version: String
+    let bidLowercased: String
+    let bidLastComponentNormalized: String
+    let displayNameNormalized: String
+
+    init(bundleIdentifier: String, displayName: String, version: String) {
+        self.bundleIdentifier = bundleIdentifier
+        self.displayName = displayName
+        self.version = version
+        self.bidLowercased = bundleIdentifier.lowercased()
+        self.bidLastComponentNormalized = Self.normalized(
+            bundleIdentifier.components(separatedBy: ".").last ?? ""
+        )
+        self.displayNameNormalized = Self.normalized(displayName)
+    }
+
+    static func normalized(_ value: String) -> String {
+        value.lowercased().filter { $0.isLetter || $0.isNumber }
+    }
+}
+
+enum LCMergedInstallVerdict {
+    case install
+    case update
+    /// Index into the installed array passed to the
+    /// evaluator: the copy to launch.
+    case open(Int)
+}
+
+/// Install state for a merged entry, shared by the
+/// flat list's background 可更新 computation and the
+/// row/detail buttons so they can never disagree.
+/// Matching mirrors `SharedModel`'s two steps —
+/// bundle identifier (plus its vendor-prefix
+/// fallback), then name — widened to every variant's
+/// identifiers, but the version comparison runs
+/// once, against the install target's version with
+/// `LCSourceVersionOrder`: an update is shown exactly
+/// when installing the target would move the
+/// installed copy forward. The previous any-variant
+/// judgement could show 更新 for a listing the
+/// button did not install, looping forever.
+enum LCMergedInstallEvaluator {
+    static func verdict(variants: [LCSourceAppVariant], installed: [LCInstalledAppRecord]) -> LCMergedInstallVerdict {
+        guard let target = LCSourceAppVariant.installTarget(in: variants) else {
+            return .install
+        }
+        let targetVersion = target.app.latestVersion
+        let targetVersionText = targetVersion?.version
+        let targetParsed = targetVersion.flatMap {
+            LCSourceVersionOrder.parse(version: $0.version, buildVersion: $0.buildVersion)
+        }
+
+        // Step 1: bundle-identifier matches across
+        // every variant, exact matches first (the copy
+        // the target's download actually is), then the
+        // vendor-prefix fallback.
+        var exactMatches: [Int] = []
+        var fallbackMatches: [Int] = []
+        for variant in variants {
+            let bid = variant.app.bundleIdentifier.lowercased()
+            let lastComponent = LCInstalledAppRecord.normalized(
+                variant.app.bundleIdentifier.components(separatedBy: ".").last ?? ""
+            )
+            let name = LCInstalledAppRecord.normalized(variant.app.name)
+            for (index, record) in installed.enumerated() {
+                if record.bidLowercased == bid {
+                    if !exactMatches.contains(index) {
+                        exactMatches.append(index)
+                    }
+                } else if lastComponent.count >= 4,
+                          record.bidLastComponentNormalized == lastComponent,
+                          prefixMatches(record.displayNameNormalized, name) {
+                    if !fallbackMatches.contains(index) {
+                        fallbackMatches.append(index)
+                    }
+                }
+            }
+        }
+        exactMatches.sort()
+        fallbackMatches.sort()
+        fallbackMatches.removeAll { exactMatches.contains($0) }
+
+        if !exactMatches.isEmpty || !fallbackMatches.isEmpty {
+            guard let targetVersionText, !targetVersionText.isEmpty else {
+                return exactMatches.isEmpty
+                    ? nameVerdict(variants: variants, installed: installed, targetVersionText: targetVersionText, targetParsed: targetParsed)
+                    : .update
+            }
+            // Unorderable target version (commit hash):
+            // installed means open, never update.
+            guard let targetParsed else {
+                return .open(exactMatches.first ?? fallbackMatches[0])
+            }
+            for index in exactMatches + fallbackMatches {
+                if isAtOrPast(installed[index], targetParsed) {
+                    return .open(index)
+                }
+            }
+            if !exactMatches.isEmpty {
+                return .update
+            }
+            // Fallback-only matches older than the
+            // target never produce "update" on their
+            // own; the name step decides, mirroring
+            // SharedModel.
+            return nameVerdict(variants: variants, installed: installed, targetVersionText: targetVersionText, targetParsed: targetParsed)
+        }
+        return nameVerdict(variants: variants, installed: installed, targetVersionText: targetVersionText, targetParsed: targetParsed)
+    }
+
+    /// Step 2: name matching across every variant's
+    /// name, mirroring `SharedModel.nameMatchedInstallState`.
+    private static func nameVerdict(
+        variants: [LCSourceAppVariant],
+        installed: [LCInstalledAppRecord],
+        targetVersionText: String?,
+        targetParsed: LCSourceVersionOrder.Parsed?
+    ) -> LCMergedInstallVerdict {
+        let targetNames = variants
+            .map { LCInstalledAppRecord.normalized($0.app.name) }
+            .filter { !$0.isEmpty }
+        guard !targetNames.isEmpty else {
+            return .install
+        }
+        var matches: [Int] = []
+        for (index, record) in installed.enumerated() {
+            let candidates = [record.displayNameNormalized, record.bidLastComponentNormalized]
+            let matched = candidates.contains { candidate in
+                !candidate.isEmpty && targetNames.contains { target in
+                    candidate == target || prefixMatches(candidate, target)
+                }
+            }
+            if matched {
+                matches.append(index)
+            }
+        }
+        guard !matches.isEmpty else {
+            return .install
+        }
+        guard let targetVersionText, !targetVersionText.isEmpty else {
+            return .update
+        }
+        guard let targetParsed else {
+            return .open(matches[0])
+        }
+        for index in matches {
+            if isAtOrPast(installed[index], targetParsed) {
+                return .open(index)
+            }
+        }
+        return .update
+    }
+
+    private static func isAtOrPast(_ record: LCInstalledAppRecord, _ target: LCSourceVersionOrder.Parsed) -> Bool {
+        guard let installedParsed = LCSourceVersionOrder.parse(version: record.version, buildVersion: nil) else {
+            return false
+        }
+        let result = LCSourceVersionOrder.compare(installedParsed, target)
+        return result == .orderedSame || result == .orderedDescending
+    }
+
+    private static func prefixMatches(_ lhs: String, _ rhs: String) -> Bool {
+        let shorter = min(lhs.count, rhs.count)
+        guard shorter >= 4 else {
+            return false
+        }
+        return lhs.hasPrefix(rhs) || rhs.hasPrefix(lhs)
+    }
+}
+
 private struct AltStoreSourceResponse: Decodable {
     let name: String?
     let identifier: String?
@@ -421,24 +866,6 @@ private struct FlexibleString: Decodable {
             value = String(double)
         } else {
             value = nil
-        }
-    }
-}
-
-/// Screenshot lists that arrive as an array in most
-/// sources and as a single string in a few; malformed
-/// elements are dropped, never fatal.
-private struct FlexibleStringArray: Decodable {
-    let value: [String]
-
-    init(from decoder: Decoder) throws {
-        let container = try decoder.singleValueContainer()
-        if let array = try? container.decode([FlexibleString].self) {
-            value = array.compactMap { $0.value }
-        } else if let single = try? container.decode(String.self) {
-            value = single.isEmpty ? [] : [single]
-        } else {
-            value = []
         }
     }
 }
@@ -604,45 +1031,108 @@ private struct AltStoreSourceAppVersionResponse: Decodable {
 }
 
 @MainActor
-/// Display-name aliases for sources whose own names read badly in a
-/// list, keyed by source URL. Display only: the stored source name
-/// and URL never change.
+/// Display-name aliases for sources whose own names
+/// read badly in a list. Display only: the stored
+/// source name and URL never change. The 91 source
+/// (its own name is the sentence
+/// "91Sign官方源-解锁更多好玩的app") is recognized by
+/// its URL host, never by its name: a renamed payload
+/// keeps the alias, and an unrelated source that
+/// happens to start its name with "91Sign" does not
+/// take it.
 enum LCSourceDisplayAlias {
-    static let byURL: [String: String] = [
-        "https://apt.91ios.fun/appstore": "91Sign官方源",
-    ]
+    private static let official91Name = "91Sign官方源"
+    /// The 91 source's registrable domain: the
+    /// canonical host apt.91ios.fun and any subdomain
+    /// mirror of it (apt2.91ios.fun, www.91ios.fun…)
+    /// alias; the bare domain does too.
+    private static let host91Domain = "91ios.fun"
 
     nonisolated static func name(for url: URL) -> String? {
-        byURL[normalized(url.absoluteString)]
+        is91Source(url) ? official91Name : nil
     }
 
-    /// The name to show for a source: the URL alias
-    /// when one applies, else the 91 source's short
-    /// official name (its own name is the sentence
-    /// "91Sign官方源-解锁更多好玩的app", and mirror
-    /// URLs carry it too), else the source's own name.
+    /// The name to show for a source: the host alias
+    /// when one applies, else the source's own name.
     nonisolated static func displayName(sourceName: String, url: URL?) -> String {
         if let url, let alias = name(for: url) {
             return alias
         }
-        if sourceName.hasPrefix("91Sign") {
-            return "91Sign官方源"
-        }
         return sourceName
     }
 
-    nonisolated private static func normalized(_ urlString: String) -> String {
-        var value = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
-        if value.hasSuffix("/") {
-            value = String(value.dropLast())
+    /// Whether a source URL serves the 91 source:
+    /// directly (host is 91ios.fun or a subdomain of
+    /// it, any path/scheme/port), or through a proxy
+    /// or mirror URL embedding the origin host in its
+    /// path or query ("https://proxy.example/https://
+    /// apt.91ios.fun/appstore", "?url=…", percent-
+    /// encoded forms included). The embedded form is
+    /// matched as a host token with boundary checks,
+    /// so lookalike hosts ("x91ios.fun",
+    /// "91ios.fun.evil.example", "91ios.funny") and
+    /// userinfo tricks ("apt.91ios.fun@evil.example",
+    /// whose real host is evil.example) never match;
+    /// the fragment is not scanned.
+    nonisolated static func is91Source(_ url: URL) -> Bool {
+        if var host = url.host?.lowercased(), !host.isEmpty {
+            if host.hasSuffix(".") {
+                host = String(host.dropLast())
+            }
+            if host == host91Domain || host.hasSuffix("." + host91Domain) {
+                return true
+            }
         }
-        if let range = value.range(of: "://") {
-            let scheme = value[..<range.lowerBound].lowercased()
-            let rest = value[range.upperBound...]
-            let hostEnd = rest.firstIndex(of: "/") ?? rest.endIndex
-            value = scheme + "://" + rest[..<hostEnd].lowercased() + rest[hostEnd...]
+        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+            return false
         }
-        return value
+        var embedded = components.percentEncodedPath
+        if let query = components.percentEncodedQuery {
+            embedded += "?" + query
+        }
+        // Decode twice so double-encoded proxy URLs
+        // ("https%253A%252F%252Fapt.91ios.fun…") match
+        // as well.
+        var decoded = embedded
+        for _ in 0..<2 {
+            guard let next = decoded.removingPercentEncoding, next != decoded else {
+                break
+            }
+            decoded = next
+        }
+        return contains91HostToken(decoded.lowercased())
+    }
+
+    /// Whether `text` (already lowercased) contains
+    /// the 91 domain as a host token: preceded by a
+    /// subdomain separator or a non-host boundary
+    /// (start, "/", ":", "?", "=", "&"…), never glued
+    /// to a longer label, and followed by a boundary
+    /// that cannot extend the host (not a letter,
+    /// digit, "-", "." or "@").
+    nonisolated private static func contains91HostToken(_ text: String) -> Bool {
+        var searchStart = text.startIndex
+        while let range = text.range(of: host91Domain, range: searchStart..<text.endIndex) {
+            let beforeOK: Bool
+            if range.lowerBound == text.startIndex {
+                beforeOK = true
+            } else {
+                let before = text[text.index(before: range.lowerBound)]
+                beforeOK = before == "." || !(before.isLetter || before.isNumber || before == "-")
+            }
+            let afterOK: Bool
+            if range.upperBound == text.endIndex {
+                afterOK = true
+            } else {
+                let after = text[range.upperBound]
+                afterOK = !(after.isLetter || after.isNumber || after == "-" || after == "." || after == "@")
+            }
+            if beforeOK && afterOK {
+                return true
+            }
+            searchStart = range.upperBound
+        }
+        return false
     }
 }
 
@@ -2032,11 +2522,17 @@ struct LCSourcesView: View {
     /// ScrollView) so source rows get native swipe actions:
     /// hide from "all" and delete.
     private var groupedList: some View {
-        List {
-            ForEach(viewModel.sources, id: \.id) { item in
+        // Filter once per render: the section rows and
+        // the empty-state total share these arrays
+        // instead of each re-filtering every source
+        // (tens of thousands of apps while searching).
+        let filteredBySource = viewModel.sources.map { filteredApps(for: $0) }
+        let totalFiltered = filteredBySource.reduce(0) { $0 + $1.count }
+        return List {
+            ForEach(Array(viewModel.sources.enumerated()), id: \.element.id) { index, item in
                 AltStoreSourceSectionView(
                     item: item,
-                    filteredApps: filteredApps(for: item),
+                    filteredApps: filteredBySource[index],
                     isFiltering: isFiltering,
                     layoutMode: layoutMode,
                     isExpanded: expandedSources.contains(item.id),
@@ -2061,7 +2557,7 @@ struct LCSourcesView: View {
                 )
             }
 
-            if totalFilteredAppCount == 0 {
+            if totalFiltered == 0 {
                 noAppsView
                     .listRowInsets(EdgeInsets())
                     .listRowSeparator(.hidden)
@@ -2083,10 +2579,19 @@ struct LCSourcesView: View {
 
     /// One flat-list entry: an app merged across every
     /// source that lists it. `app`/`source` are the
-    /// representative listing (installable first, then
-    /// newest); `variants` keeps every listing for the
-    /// detail page. All display strings are resolved
-    /// when the entry is built, off the main thread.
+    /// representative listing — the install target,
+    /// the highest-version installable variant (latest
+    /// date breaking ties; see
+    /// `LCSourceAppVariant.precedesInMergedOrder`) —
+    /// so the version the row displays is the version
+    /// its install/update button installs. `variants`
+    /// keeps every listing, in the same order, for the
+    /// detail page. `latestReleaseDate` stays the
+    /// newest date across variants: it only orders
+    /// 最近更新 and labels the row's date, never the
+    /// install decision. All display strings are
+    /// resolved when the entry is built, off the main
+    /// thread.
     private struct FlatSourceApp: Identifiable {
         let app: AltStoreSourceApp
         let source: AltStoreSource
@@ -2101,7 +2606,8 @@ struct LCSourcesView: View {
         /// noting the merged count when several sources
         /// list the app.
         var sourceName: String {
-            let primary = variants.first?.sourceDisplayName ?? source.name
+            let primary = variants.first?.sourceDisplayName
+                ?? LCSourceDisplayAlias.displayName(sourceName: source.name, url: sourceURL)
             if variants.count > 1 {
                 return "lc.sources.mergedSourceCount".localizeWithFormat(primary, variants.count)
             }
@@ -2109,25 +2615,7 @@ struct LCSourcesView: View {
         }
 
         init(variants: [LCSourceAppVariant], shortDateFormatter: DateFormatter) {
-            let sorted = variants.sorted { lhs, rhs in
-                if lhs.app.isInstallable != rhs.app.isInstallable {
-                    return lhs.app.isInstallable
-                }
-                switch (lhs.latestReleaseDate, rhs.latestReleaseDate) {
-                case let (left?, right?):
-                    if left != right { return left > right }
-                case (_?, nil):
-                    return true
-                case (nil, _?):
-                    return false
-                case (nil, nil):
-                    break
-                }
-                let lhsSize = lhs.app.displaySize ?? 0
-                let rhsSize = rhs.app.displaySize ?? 0
-                if lhsSize != rhsSize { return lhsSize > rhsSize }
-                return lhs.sourceDisplayName < rhs.sourceDisplayName
-            }
+            let sorted = LCSourceAppVariant.mergedOrder(variants)
             self.variants = sorted
             let primary = sorted[0]
             self.app = primary.app
@@ -2256,7 +2744,7 @@ struct LCSourcesView: View {
         case .updatable:
             let index = InstalledIndex(installed: installed)
             return sortedByRecentUpdate(entries.filter { entry in
-                entry.variants.contains { index.isUpdatable(app: $0.app) }
+                index.isUpdatable(variants: entry.variants)
             })
         case .grouped:
             return []
@@ -2287,136 +2775,32 @@ struct LCSourcesView: View {
             .map { $0.entry }
     }
 
-    /// Installed-app matching for the 可更新 category,
-    /// mirroring `installState(for:)` (bundle-identifier
-    /// match, then the name fallback) with the
-    /// normalized names computed once instead of per
-    /// source app.
+    /// Installed-app matching for the 可更新 category:
+    /// the same merged-entry verdict the row button
+    /// uses (`LCMergedInstallEvaluator`, against the
+    /// install target's version), with the installed
+    /// records' normalized forms computed once instead
+    /// of per source app.
     private struct InstalledIndex {
-        private struct Installed {
-            let bundleIdentifier: String
-            let lastComponent: String
-            let normalizedNames: [String]
-            let version: String
-        }
-
-        private let installed: [Installed]
+        private let records: [LCInstalledAppRecord]
 
         init(installed: [InstalledAppSnapshot]) {
-            self.installed = installed.map { snapshot in
-                Installed(
-                    bundleIdentifier: snapshot.bundleIdentifier.lowercased(),
-                    lastComponent: Self.normalized(
-                        snapshot.bundleIdentifier.components(separatedBy: ".").last ?? ""
-                    ),
-                    normalizedNames: [
-                        Self.normalized(snapshot.displayName),
-                        Self.normalized(
-                            snapshot.bundleIdentifier.components(separatedBy: ".").last ?? ""
-                        ),
-                    ],
+            self.records = installed.map { snapshot in
+                LCInstalledAppRecord(
+                    bundleIdentifier: snapshot.bundleIdentifier,
+                    displayName: snapshot.displayName,
                     version: snapshot.version
                 )
             }
         }
 
-        private static func normalized(_ name: String) -> String {
-            name.lowercased().filter { $0.isLetter || $0.isNumber }
-        }
-
-        private static func prefixMatches(_ lhs: String, _ rhs: String) -> Bool {
-            let shorter = min(lhs.count, rhs.count)
-            guard shorter >= 4 else { return false }
-            return lhs.hasPrefix(rhs) || rhs.hasPrefix(lhs)
-        }
-
-        private enum MatchState {
-            case install
-            case update
-            case open
-        }
-
-        /// True when the row button would show "update",
-        /// following the same two-step judgement as
-        /// `installState(for:)`: bundle-identifier state
-        /// first, and only an "install" verdict falls
-        /// through to the name-matched state.
-        func isUpdatable(app: AltStoreSourceApp) -> Bool {
-            switch bundleIdentifierState(app: app) {
-            case .update:
+        /// True when the merged entry's button would
+        /// show "update".
+        func isUpdatable(variants: [LCSourceAppVariant]) -> Bool {
+            if case .update = LCMergedInstallEvaluator.verdict(variants: variants, installed: records) {
                 return true
-            case .open:
-                return false
-            case .install:
-                return nameMatchedState(app: app) == .update
             }
-        }
-
-        /// Mirrors `SharedModel.sourceInstallState`.
-        private func bundleIdentifierState(app: AltStoreSourceApp) -> MatchState {
-            let latestVersion = app.latestVersion?.version
-            let target = app.bundleIdentifier.lowercased()
-            let matches = installed.filter { $0.bundleIdentifier == target }
-            let targetLastComponent = Self.normalized(
-                app.bundleIdentifier.components(separatedBy: ".").last ?? ""
-            )
-            let targetName = Self.normalized(app.name)
-            let fallbackMatches = installed.filter { candidate in
-                guard candidate.bundleIdentifier != target,
-                      targetLastComponent.count >= 4,
-                      candidate.lastComponent == targetLastComponent else {
-                    return false
-                }
-                return Self.prefixMatches(candidate.normalizedNames[0], targetName)
-            }
-            guard !matches.isEmpty || !fallbackMatches.isEmpty else {
-                return .install
-            }
-            guard let latestVersion, !latestVersion.isEmpty else {
-                return matches.isEmpty ? .install : .update
-            }
-            // Unorderable latest version (commit hash):
-            // installed means open, never update.
-            guard LCVersionCompare.hasComparableCore(latestVersion) else {
-                return .open
-            }
-            for match in matches + fallbackMatches {
-                guard let result = LCVersionCompare.compare(match.version, latestVersion) else {
-                    continue
-                }
-                if result == .orderedSame || result == .orderedDescending {
-                    return .open
-                }
-            }
-            return matches.isEmpty ? .install : .update
-        }
-
-        /// Mirrors `SharedModel.nameMatchedInstallState`.
-        private func nameMatchedState(app: AltStoreSourceApp) -> MatchState {
-            let latestVersion = app.latestVersion?.version
-            let targetName = Self.normalized(app.name)
-            guard !targetName.isEmpty else { return .install }
-            let matches = installed.filter { candidate in
-                candidate.normalizedNames.contains { name in
-                    !name.isEmpty && (name == targetName || Self.prefixMatches(name, targetName))
-                }
-            }
-            guard !matches.isEmpty else { return .install }
-            guard let latestVersion, !latestVersion.isEmpty else {
-                return .update
-            }
-            guard LCVersionCompare.hasComparableCore(latestVersion) else {
-                return .open
-            }
-            for match in matches {
-                guard let result = LCVersionCompare.compare(match.version, latestVersion) else {
-                    continue
-                }
-                if result == .orderedSame || result == .orderedDescending {
-                    return .open
-                }
-            }
-            return .update
+            return false
         }
     }
 
@@ -2444,12 +2828,6 @@ struct LCSourcesView: View {
 
     private var isFiltering: Bool {
         !searchContext.debouncedQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    private var totalFilteredAppCount: Int {
-        viewModel.sources.reduce(0) { partialResult, item in
-            partialResult + filteredApps(for: item).count
-        }
     }
 
     private func filteredApps(for item: AltStoreSourcesViewModel.SourceItem) -> [AltStoreSourceApp] {
@@ -2511,12 +2889,14 @@ struct LCSourcesView: View {
         return state
     }
 
-    /// Install state for a merged entry: an update in
-    /// any listing wins, then an installed copy, then
-    /// plain install. The representative listing is
-    /// the newest, so its state normally decides; the
-    /// other listings only matter when the installed
-    /// copy matches one of them by name.
+    /// Install state for a merged entry, from the
+    /// shared evaluator: matching considers every
+    /// variant's identifiers, but the version
+    /// comparison runs against the install target
+    /// (the highest-version installable variant) —
+    /// the same listing the button installs — so
+    /// 更新 appears exactly when installing the
+    /// target moves the installed copy forward.
     private func installState(for entry: FlatSourceApp) -> LCSourceInstallState {
         installState(forVariants: entry.variants)
     }
@@ -2529,18 +2909,22 @@ struct LCSourcesView: View {
     }
 
     private func installState(forVariants variants: [LCSourceAppVariant]) -> LCSourceInstallState {
-        var openState: LCSourceInstallState?
-        for variant in variants {
-            switch installState(for: variant.app) {
-            case .update:
-                return .update
-            case .open(let model):
-                openState = .open(model)
-            case .install:
-                break
-            }
+        let models = sharedModel.apps + sharedModel.hiddenApps + sharedModel.arm32EmuApps
+        let records = models.map { model in
+            LCInstalledAppRecord(
+                bundleIdentifier: model.bundleIdentifier,
+                displayName: model.displayName,
+                version: model.version
+            )
         }
-        return openState ?? .install
+        switch LCMergedInstallEvaluator.verdict(variants: variants, installed: records) {
+        case .install:
+            return .install
+        case .update:
+            return .update
+        case .open(let index):
+            return .open(models[index])
+        }
     }
 
     private func queuedInstall(for entry: FlatSourceApp) -> PendingInstall? {
@@ -3489,7 +3873,7 @@ private actor LCSourceCardColorCache {
             return nil
         }
         guard let image = await LCSourceIconCache.shared.image(for: iconURL) else {
-            negative.insert(key)
+            noteNegative(key)
             return nil
         }
         let colors = await Task.detached(priority: .utility) {
@@ -3501,9 +3885,20 @@ private actor LCSourceCardColorCache {
             }
             cache[key] = colors
         } else {
-            negative.insert(key)
+            noteNegative(key)
         }
         return colors
+    }
+
+    /// The negative set is capped like the cache
+    /// itself: a session scrolling a huge source
+    /// must not accumulate one entry per dead icon
+    /// forever.
+    private func noteNegative(_ key: String) {
+        if negative.count > 3000 {
+            negative.removeAll()
+        }
+        negative.insert(key)
     }
 
     /// Average color of the icon's saturated pixels:
@@ -3569,6 +3964,11 @@ private final class LCSourceIconThumbnailCache: @unchecked Sendable {
 
     private init() {
         cache.countLimit = 600
+        // Costs are decoded bytes (~100–190 KB per
+        // thumbnail), so the byte cap binds first at
+        // roughly 200 thumbnails; the count cap is
+        // the backstop for small slots.
+        cache.totalCostLimit = 32 * 1024 * 1024
     }
 
     private func key(for url: URL, targetPointSize: CGFloat) -> NSString {

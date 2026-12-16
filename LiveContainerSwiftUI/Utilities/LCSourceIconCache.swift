@@ -98,6 +98,10 @@ final class LCSourceIconCache {
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         session = URLSession(configuration: config)
         memory.countLimit = 400
+        // Costs below are decoded bytes, so this
+        // binds at roughly 200 icons; NSCache still
+        // evicts under memory pressure on top.
+        memory.totalCostLimit = 24 * 1024 * 1024
         queue.async { [weak self] in
             self?.loadIndex()
         }
@@ -126,7 +130,7 @@ final class LCSourceIconCache {
         queue.async { [weak self] in
             guard let self else { return }
             if let entry = entries[key], let image = loadFromDisk(entry) {
-                memory.setObject(image, forKey: key as NSString, cost: entry.byteCount)
+                memory.setObject(image, forKey: key as NSString, cost: Self.decodedCost(image))
                 noteAccess(key: key, sourceURL: sourceURL, hit: true)
                 DispatchQueue.main.async { completion(image) }
                 maybeRevalidate(key: key, url: url)
@@ -357,7 +361,7 @@ final class LCSourceIconCache {
             entries[key] = entry
             totalBytes += data.count
             negativeUntil[key] = nil
-            memory.setObject(scaled, forKey: key as NSString, cost: data.count)
+            memory.setObject(scaled, forKey: key as NSString, cost: Self.decodedCost(scaled))
             indexDirty = true
             evictIfNeeded()
             saveIndexIfNeeded()
@@ -463,6 +467,13 @@ final class LCSourceIconCache {
     }
 
     // MARK: - Helpers
+
+    /// Decoded RGBA bytes — what the memory tier
+    /// actually holds. (The file's byte count
+    /// understates it by an order of magnitude.)
+    private static func decodedCost(_ image: UIImage) -> Int {
+        Int(image.size.width * image.scale * image.size.height * image.scale) * 4
+    }
 
     private static func key(for url: URL) -> String {
         let digest = SHA256.hash(data: Data(url.absoluteString.utf8))

@@ -318,8 +318,22 @@ class AppInfoProvider {
     @objc private func userDefaultsDidChange() {
         DispatchQueue.main.async {
             self.settingsChanged.toggle()
+            if !self.isDockToggleOn() {
+                // 快捷栏开关 off: hide now and drop the edge-swipe
+                // recognizers, so no gesture can bring the dock back
+                // while the toggle is off. Running apps stay tracked,
+                // so turning it back on restores the dock as it was.
+                if self.isVisible || self.isDockHidden {
+                    self.hideDock()
+                    self.isDockHidden = false
+                    self.setupEdgeGestureRecognizers()
+                }
+                return
+            }
             if self.isVisible {
                 self.updateDockFrame()
+            } else if !self.apps.isEmpty {
+                self.showDock()
             }
         }
     }
@@ -447,7 +461,7 @@ class AppInfoProvider {
     }
     
     @objc public func showDock() {
-        guard isDockEnabled() else { return }
+        guard isDockEnabled(), isDockToggleOn() else { return }
         guard !isVisible, let hostingController = hostingController else { return }
         
         guard let keyWindow = self.keyWindow else { return }
@@ -597,6 +611,9 @@ class AppInfoProvider {
             if let targetView = findMultitaskView(in: window, withUUID: uuid) {
                 passURLSchemeToView(targetView)
                 animateViewAppearance(targetView, from: center, in: window)
+                // Focus changed: the traffic lights move to the new
+                // frontmost window and their auto-hide timer restarts.
+                DecoratedAppSceneViewController.refreshTrafficLightsForFocusChange()
                 return true
             }
         }
@@ -749,13 +766,15 @@ class AppInfoProvider {
     // Toggle dock hide/show state
     @objc public func toggleDockVisibility() {
         DispatchQueue.main.async {
+            guard self.isDockToggleOn() else { return }
             self.isDockHidden.toggle()
             self.updateDockFrame()
         }
     }
-    
+
     @objc public func showDockFromHidden() {
         DispatchQueue.main.async {
+            guard self.isDockToggleOn() else { return }
             self.isDockHidden = false
             self.updateDockFrame()
             self.setupEdgeGestureRecognizers()
@@ -791,7 +810,7 @@ class AppInfoProvider {
     }
     
     @objc private func handleEdgeSwipe(_ gesture: UIScreenEdgePanGestureRecognizer) {
-        guard isDockHidden, gesture.state == .began || gesture.state == .changed else {
+        guard isDockToggleOn(), isDockHidden, gesture.state == .began || gesture.state == .changed else {
             return
         }
         
@@ -807,6 +826,16 @@ class AppInfoProvider {
     private func isDockEnabled() -> Bool {
         let multitaskMode = MultitaskMode(rawValue: LCUtils.appGroupUserDefault.integer(forKey: "LCMultitaskMode")) ?? .virtualWindow
         return multitaskMode == .virtualWindow
+    }
+
+    // 快捷栏开关 (Settings → 多任务). Unset means on, matching the
+    // setting's default. Checked at show time in showDock() and in
+    // every path that can reveal the dock, never only once. App
+    // tracking (add/removeRunningApp) deliberately ignores it, so
+    // turning the dock back on restores the running apps.
+    private func isDockToggleOn() -> Bool {
+        let defaults = LCUtils.appGroupUserDefault
+        return defaults.object(forKey: "LCMultitaskDockEnabled") == nil || defaults.bool(forKey: "LCMultitaskDockEnabled")
     }
 }
 

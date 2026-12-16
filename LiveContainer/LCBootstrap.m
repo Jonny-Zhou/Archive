@@ -102,11 +102,6 @@ static BOOL checkJITEnabled() {
 #endif
 }
 
-static uint64_t rnd64(uint64_t v, uint64_t r) {
-    r--;
-    return (v + r) & ~r;
-}
-
 void overwriteMainCFBundle(void) {
     // Overwrite CFBundleGetMainBundle
     uint32_t *pc = (uint32_t *)CFBundleGetMainBundle;

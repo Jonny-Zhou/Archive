@@ -107,6 +107,7 @@ final class LCDownloadEngine: NSObject {
         var isActive = false
         var isCancelled = false
         var lastPersistAt: Date = .distantPast
+        var lastProgressReportAt: Date = .distantPast
         /// Set when a segment response proves the server will
         /// not honor ranges for this job; the job restarts as
         /// a single stream.
@@ -623,7 +624,17 @@ final class LCDownloadEngine: NSObject {
         pumpLocked()
     }
 
-    private func reportProgressLocked(_ job: Job) {
+    /// Progress reaches the UI through the shared
+    /// install queue, so every report re-renders
+    /// every view observing it. Reporting per data
+    /// chunk turned a fast download into a render
+    /// storm; chunk reports are throttled to 10/s
+    /// and segment finishes always report, so the
+    /// final 100% still lands.
+    private func reportProgressLocked(_ job: Job, force: Bool = false) {
+        let now = Date()
+        guard force || now.timeIntervalSince(job.lastProgressReportAt) >= 0.1 else { return }
+        job.lastProgressReportAt = now
         let received = job.receivedBytes
         let total = job.record.totalBytes
         for handler in job.progressHandlers {
@@ -877,7 +888,7 @@ extension LCDownloadEngine: URLSessionDataDelegate {
             }
         }
         persistLocked()
-        reportProgressLocked(job)
+        reportProgressLocked(job, force: true)
         if job.record.segments.allSatisfy({ $0.isComplete }) {
             assembleLocked(job)
         } else {
