@@ -1,0 +1,73 @@
+name: Publish Release Assets
+
+on:
+  push:
+    branches:
+      - 'publish-*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Derive version from branch name
+        id: ver
+        run: |
+          BRANCH="${GITHUB_REF_NAME}"
+          VERSION="${BRANCH#publish-}"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Publishing version $VERSION from $BRANCH"
+      - name: Verify IPA version matches source JSON
+        run: |
+          python3 - <<'PYEOF'
+          import json, os, plistlib, sys, zipfile
+          ok = True
+          for ipa, src in [("LiveContainer.ipa", "apps_nightly.json"),
+                           ("LiveContainer+SideStore.ipa", "apps_ss_lc.json")]:
+              want = json.load(open(src))["apps"][0]["versions"][0]
+              z = zipfile.ZipFile(ipa)
+              info = plistlib.loads(z.read("Payload/LiveContainer.app/Info.plist"))
+              got = (info.get("CFBundleShortVersionString"), info.get("CFBundleVersion"))
+              size = os.path.getsize(ipa)
+              print(ipa, "plist", got, "| source", want["version"], "| size", size, "vs json", want["size"])
+              if got != (want["version"], want["version"]) or size != want["size"]:
+                  ok = False
+          if not ok:
+              print("::error::IPA version/size does not match source JSON; refusing to publish")
+          sys.exit(0 if ok else 1)
+          PYEOF
+      - name: Publish version release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          NOTES=$(python3 -c "import json; print(json.load(open('apps_nightly.json'))['apps'][0].get('versionDescription',''))")
+          gh release create "v$VERSION" \
+            --title "LiveContainer $VERSION（原版）" \
+            --notes "原版 LiveContainer $VERSION：$NOTES" \
+            LiveContainer.ipa "LiveContainer+SideStore.ipa" \
+          || gh release upload "v$VERSION" LiveContainer.ipa "LiveContainer+SideStore.ipa" --clobber
+      - name: Publish nightly source release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          gh release create nightly \
+            --title "LiveContainer Nightly" \
+            --notes "AltStore/SideStore 源：apps_nightly.json（原版 LC $VERSION）。" \
+            apps_nightly.json LiveContainer.ipa "LiveContainer+SideStore.ipa" \
+          || gh release upload nightly apps_nightly.json LiveContainer.ipa "LiveContainer+SideStore.ipa" --clobber
+      - name: Publish 1.0 source release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          gh release create 1.0 \
+            --title "LiveContainer + SideStore 源" \
+            --notes "AltStore/SideStore 二合一源：apps_ss_lc.json（原版 LC $VERSION）。" \
+            apps_ss_lc.json \
+          || gh release upload 1.0 apps_ss_lc.json --clobber
