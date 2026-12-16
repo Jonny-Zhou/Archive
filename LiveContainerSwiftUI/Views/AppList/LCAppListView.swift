@@ -783,6 +783,14 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                     errorShow = true
                 }
             }
+            if installed {
+                // The entry must leave the queue before its
+                // file is consumed, or the next loop turn
+                // would process the same head again against
+                // a deleted file. Idempotent with the
+                // removal inside installIpaFile.
+                sharedModel.removeInstall(id: head.id)
+            }
             if let jobId = head.downloadJobId {
                 LCDownloadEngine.shared.consume(jobId: jobId)
             } else if fileURL.isFileURL {
@@ -871,8 +879,9 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     }
     
     /// Returns true only when the app was appended (the
-    /// queue entry is removed in that same main-queue
-    /// block, so placeholder and icon swap atomically).
+    /// queue entry is removed synchronously in the same
+    /// main-actor turn, so placeholder and icon swap
+    /// atomically and the queue never re-reads the head).
     /// False means the user cancelled a choice or an error
     /// was already shown; the caller removes the entry.
     func installIpaFile(_ url:URL, pendingId: UUID) async throws -> Bool {
@@ -1051,33 +1060,37 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         }
         finalNewApp.installationDate = Date.now
         
-        DispatchQueue.main.async {
-            if let appToReplace {
-                let newAppModel = LCAppModel(appInfo: finalNewApp, delegate: self)
-                
-                if appToReplace.uiIsHidden {
-                    sharedModel.hiddenApps.removeAll { $0 == appToReplace }
-                    sharedModel.hiddenApps.append(newAppModel)
-                } else {
-                    sharedModel.apps.removeAll { $0 == appToReplace }
-                    sharedModel.apps.append(newAppModel)
-                }
+        // Append the app and remove the queue entry
+        // synchronously on the main actor (this function
+        // already runs there): deferring to a later
+        // main-queue turn would let processInstallQueue
+        // re-read the same head entry after its IPA file
+        // was deleted and falsely report "cannot read
+        // IPA". SwiftUI still coalesces both mutations
+        // into one render.
+        if let appToReplace {
+            let newAppModel = LCAppModel(appInfo: finalNewApp, delegate: self)
 
+            if appToReplace.uiIsHidden {
+                sharedModel.hiddenApps.removeAll { $0 == appToReplace }
+                sharedModel.hiddenApps.append(newAppModel)
             } else {
-                let newAppModel = LCAppModel(appInfo: finalNewApp, delegate: self)
+                sharedModel.apps.removeAll { $0 == appToReplace }
                 sharedModel.apps.append(newAppModel)
-                
-                // add url schemes
-                if let urlSchemes = finalNewApp.urlSchemes(), urlSchemes.count > 0 {
-                    UserDefaults.lcShared().mutableArrayValue(forKey: "LCGuestURLSchemes")
-                        .addObjects(from: urlSchemes as! [Any])
-                }
             }
 
-            // Remove the queue entry in the same block that
-            // appends the app, so the two swap in one render.
-            self.sharedModel.removeInstall(id: pendingId)
+        } else {
+            let newAppModel = LCAppModel(appInfo: finalNewApp, delegate: self)
+            sharedModel.apps.append(newAppModel)
+
+            // add url schemes
+            if let urlSchemes = finalNewApp.urlSchemes(), urlSchemes.count > 0 {
+                UserDefaults.lcShared().mutableArrayValue(forKey: "LCGuestURLSchemes")
+                    .addObjects(from: urlSchemes as! [Any])
+            }
         }
+
+        sharedModel.removeInstall(id: pendingId)
         return true
     }
     
