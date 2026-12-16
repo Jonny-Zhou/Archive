@@ -9,7 +9,7 @@
 </div>
 <h6 align="center">
 
-Crowdin 项目：[![Crowdin](https://badges.crowdin.net/livecontainer/localized.svg)](https://crowdin.com/project/livecontainer) &nbsp;| &nbsp; 文档：[livecontainer.github.io](https://livecontainer.github.io/docs/intro)
+仓库：[Jonny-Zhou/LiveContainer](https://github.com/Jonny-Zhou/LiveContainer) &nbsp;| &nbsp; 发布：[Releases](https://github.com/Jonny-Zhou/LiveContainer/releases)
 
 # LiveContainer
 
@@ -26,9 +26,9 @@ Crowdin 项目：[![Crowdin](https://badges.crowdin.net/livecontainer/localized.
 
 
 # 安装
-**LiveContainer 分为独立版和内置 SideStore 版。[请在此阅读安装指南](https://livecontainer.github.io/docs/installation)**
+**LiveContainer 分为独立版和内置 SideStore 版，安装方式见下方。**
 
-如果遇到问题，请[在此阅读常见问题](https://livecontainer.github.io/docs/faq)
+如果遇到问题，请[提交 issue](https://github.com/Jonny-Zhou/LiveContainer/issues/new/choose)
 
 ### 独立版
 <table>
@@ -68,12 +68,12 @@ Crowdin 项目：[![Crowdin](https://badges.crowdin.net/livecontainer/localized.
 - 选择你想在下次启动时打开的应用。
 - 长按应用可以管理它。
 
-### [将应用添加到主屏幕](https://livecontainer.github.io/docs/guides/add-to-home-screen)
+### 将应用添加到主屏幕
 
-### [多个 LiveContainer](https://livecontainer.github.io/docs/guides/multiple-livecontainers)
+### 多个 LiveContainer
 使用多个 LiveContainer 可以同时运行多个不同的应用，并且多个 LiveContainer 之间的数据传输*几乎*无缝。
 
-### [多任务](https://livecontainer.github.io/docs/guides/multitask)
+### 多任务
 你现在可以在应用内的虚拟窗口中同时启动多个应用。这些窗口可以调整大小、缩放，甚至可以使用原生画中画（PiP）功能显示。在 iPad 上，应用可以在原生窗口模式下运行，每个应用显示在独立的系统窗口中。如果你愿意，还可以在设置中选择默认以多任务模式运行应用。
 
 要使用多任务，按住应用横幅并点击**「多任务」**。你也可以在设置中将多任务设为默认启动模式。
@@ -82,10 +82,10 @@ Crowdin 项目：[![Crowdin](https://badges.crowdin.net/livecontainer/localized.
 >1. 要使用多任务，请确保通过 SideStore/AltStore 安装时选择**「保留应用扩展」**。  
 >2. 如果想为多任务应用启用 JIT，你需要一个支持按 PID 附加的 JIT 启用工具。（StikDebug）
 
-### [JIT 支持](https://livecontainer.github.io/docs/guides/jit-support)
-### [安装外部模块](https://livecontainer.github.io/docs/guides/tweaks)
-### [多个容器/外部容器](https://livecontainer.github.io/docs/guides/containers-and-external-data)
-### [隐藏应用](https://livecontainer.github.io/docs/guides/lock-app)
+### JIT 支持
+### 安装外部模块
+### 多个容器/外部容器
+### 隐藏应用
 
 ### 修复文件选择器与本地通知
 某些应用在 LiveContainer 中可能会遇到文件选择器问题，或无法申请通知权限。要解决这些问题，请在应用专属设置中相应启用「修复文件选择器」和「修复本地通知」。
@@ -95,7 +95,7 @@ Crowdin 项目：[![Crowdin](https://badges.crowdin.net/livecontainer/localized.
 - 此外，你还可以点击「应用」标签页右上角的链接图标并输入链接。LiveContainer 会检测合适的应用，并询问你是否要启动它。
 
 ## 兼容性
-遗憾的是，并非所有应用都能在 LiveContainer 中运行，所以我们维护了一个[兼容性列表](https://github.com/LiveContainer/LiveContainer/labels/compatibility)，用来说明哪些应用存在问题。如果应用不在这个列表中，那么它很可能可以运行。不过，如果它无法运行，请[提交一个 issue](https://github.com/LiveContainer/LiveContainer/issues/new/choose) 说明情况。
+遗憾的是，并非所有应用都能在 LiveContainer 中运行，所以我们维护了一个[兼容性列表](https://github.com/Jonny-Zhou/LiveContainer/labels/compatibility)，用来说明哪些应用存在问题。如果应用不在这个列表中，那么它很可能可以运行。不过，如果它无法运行，请[提交一个 issue](https://github.com/Jonny-Zhou/LiveContainer/issues/new/choose) 说明情况。
 
 ## 构建
 打开 Xcode，将 `xcconfigs/Global.xcconfig` 中的 `DEVELOPMENT_TEAM[config=Debug]` 改为你的团队 ID，然后编译。
@@ -144,7 +144,7 @@ Crowdin 项目：[![Crowdin](https://badges.crowdin.net/livecontainer/localized.
 
 > 旧方法
 >- 使用无效的缓冲区指针调用 `_NSGetExecutablePath` -> SIGSEGV
->- 使用一些[魔法操作](https://github.com/khanhduytran0/LiveContainer/blob/5ef1e6a/main.m#L74-L115)覆写 executable_path 的内容。
+>- 使用一些[魔法操作](https://github.com/Jonny-Zhou/LiveContainer/blob/5ef1e6a/main.m#L74-L115)覆写 executable_path 的内容。
 
 ### 修补 `NSBundle.mainBundle`
 - 此属性会被覆写为客体应用的 bundle。
@@ -176,7 +176,7 @@ Crowdin 项目：[![Crowdin](https://badges.crowdin.net/livecontainer/localized.
 - 使用 ChOma 代替自定义 MachO 解析器
 
 ## 许可证
-[GNU Affero 通用公共许可证 v3.0](https://github.com/LiveContainer/LiveContainer/blob/main/LICENSE)
+[GNU Affero 通用公共许可证 v3.0](https://github.com/Jonny-Zhou/LiveContainer/blob/main/LICENSE)
 
 ## 致谢
 - [xpn 的博客文章：Restoring Dyld Memory Loading](https://blog.xpnsec.com/restoring-dyld-memory-loading)
