@@ -108,7 +108,7 @@
 
 ### LiveContainerSwiftUI
 - LiveContainerUI 的 SwiftUI 重写版（由 [@hugeBlack](https://github.com/hugeBlack) 完成）
-- 多语言支持的语言文件 `Localizable.xcstrings` 位于此处。想帮助我们翻译 LiveContainer，请访问[我们的 Crowdin 项目](https://crowdin.com/project/livecontainer)
+- 多语言支持的语言文件 `Localizable.xcstrings` 位于此处。
 
 ### MultitaskSupport
 - 包含多任务功能的实现。
