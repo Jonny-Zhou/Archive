@@ -213,6 +213,11 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
 
             }
             .coordinateSpace(name: "scroll")
+            // The chosen wallpaper behind the app list only;
+            // the other tabs keep the default background.
+            .background {
+                LCWallpaperBackgroundView()
+            }
             .onAppear {
                 if !didAppear {
                     onAppear()

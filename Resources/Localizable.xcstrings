@@ -23742,6 +23742,91 @@
         }
       }
     },
+    "lc.settings.floatingButton": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Floating Button"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "屏幕悬浮按钮"
+          }
+        }
+      }
+    },
+    "lc.settings.floatingButton.closeAll": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close All Apps"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭全部应用"
+          }
+        }
+      }
+    },
+    "lc.settings.floatingButton.desc": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tap the floating button to go home; long-press it to close all apps. It hides after 5 seconds without touches and reappears on the next touch."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "点按悬浮按钮返回主界面，长按关闭全部应用。5 秒无操作后自动隐藏，触摸屏幕任意位置重新显示。"
+          }
+        }
+      }
+    },
+    "lc.settings.floatingButton.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tap to go home. Long-press to close all apps."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "点按返回主界面，长按关闭全部应用"
+          }
+        }
+      }
+    },
+    "lc.settings.floatingButton.opacity": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Floating Button Opacity"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "屏幕悬浮按钮透明度"
+          }
+        }
+      }
+    },
     "lc.settings.hideCollapsedDock": {
       "comment": "lc.settings.hideCollapsedDock",
       "extractionState": "stale",
@@ -25386,6 +25471,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "預設全螢幕多任務視窗"
+          }
+        }
+      }
+    },
+    "lc.settings.lockScreenRotation": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lock Screen Rotation"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "锁定屏幕旋转"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "鎖定螢幕旋轉"
           }
         }
       }
@@ -29784,6 +29892,142 @@
         }
       }
     },
+    "lc.settings.wallpaper": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Home Screen Wallpaper"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "主屏幕壁纸"
+          }
+        }
+      }
+    },
+    "lc.settings.wallpaper.choose": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose New Wallpaper"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择新壁纸"
+          }
+        }
+      }
+    },
+    "lc.settings.wallpaper.dim": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dim Wallpaper in Dark Appearance"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "深色外观下调暗壁纸"
+          }
+        }
+      }
+    },
+    "lc.settings.wallpaper.dimDesc": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In Dark Mode, the wallpaper is dimmed slightly so app names stay readable."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在深色模式下，壁纸会略微变暗，以便 App 名称保持易读。"
+          }
+        }
+      }
+    },
+    "lc.settings.wallpaper.failedTitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't Set Wallpaper"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法设置壁纸"
+          }
+        }
+      }
+    },
+    "lc.settings.wallpaper.preview": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wallpaper Preview"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "壁纸预览"
+          }
+        }
+      }
+    },
+    "lc.settings.wallpaper.unreadable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This photo can't be used as wallpaper."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这张照片无法用作壁纸。"
+          }
+        }
+      }
+    },
+    "lc.settings.wallpaper.useDefault": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use Default Wallpaper"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用默认壁纸"
+          }
+        }
+      }
+    },
     "lc.settings.warning": {
       "extractionState": "manual",
       "localizations": {
@@ -31143,6 +31387,29 @@
         }
       }
     },
+    "lc.sources.detail.bundleIdentifierNotProvided": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not provided by source"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "源未提供"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "來源未提供"
+          }
+        }
+      }
+    },
     "lc.sources.detail.copyDownloadURL": {
       "extractionState": "manual",
       "localizations": {
@@ -31309,6 +31576,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "来源"
+          }
+        }
+      }
+    },
+    "lc.sources.detail.sourceVersions": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Source Versions"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "来源版本"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "來源版本"
           }
         }
       }
@@ -32382,6 +32672,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "无可用的推荐源。"
+          }
+        }
+      }
+    },
+    "lc.sources.mergedSourceCount": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ and %lld more sources"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 等%lld个来源"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 等%lld個來源"
           }
         }
       }

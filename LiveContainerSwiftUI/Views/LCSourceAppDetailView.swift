@@ -12,6 +12,14 @@ import UIKit
 struct LCSourceAppDetailView: View {
     let app: AltStoreSourceApp
     let source: AltStoreSource
+    /// The source's URL, for display-name aliases.
+    var sourceURL: URL? = nil
+    /// Every listing of this app when the flat
+    /// categories merged duplicates across sources;
+    /// empty (or a single listing) from grouped mode.
+    /// With more than one, a 来源版本 section lists
+    /// each source's version for its own install.
+    var variants: [LCSourceAppVariant] = []
     /// Installs through the same flow the sources list row button
     /// uses, carrying the app's name/icon/bundle id so the
     /// home-screen placeholder can show them while downloading.
@@ -29,6 +37,45 @@ struct LCSourceAppDetailView: View {
             phase: .downloading,
             downloadURL: version.downloadURL
         ))
+    }
+
+    /// Installs one merged listing's latest version
+    /// under that listing's own name/icon/bundle ID.
+    private func install(variant: LCSourceAppVariant) {
+        guard let version = variant.app.latestVersion else {
+            // Locked listing: route to its source's
+            // unlock page, like the list row does.
+            if let unlockURL = variant.source.unlockURL {
+                openURL(unlockURL)
+            }
+            return
+        }
+        onInstall(PendingInstall(
+            name: variant.app.name,
+            iconURL: variant.app.iconURL,
+            bundleId: variant.app.hasSynthesizedBundleIdentifier ? nil : variant.app.bundleIdentifier,
+            phase: .downloading,
+            downloadURL: version.downloadURL
+        ))
+    }
+
+    /// The queued install when it is this variant's
+    /// latest version's (matched by download URL).
+    private func queuedInstall(for variant: LCSourceAppVariant) -> PendingInstall? {
+        guard let version = variant.app.latestVersion else { return nil }
+        return queuedInstall(for: version)
+    }
+
+    private var sourceDisplayName: String {
+        LCSourceDisplayAlias.displayName(sourceName: source.name, url: sourceURL)
+    }
+
+    /// The bundle ID row's value: the source-provided
+    /// ID, or a note that the source provided none
+    /// (synthesized IDs are internal and never shown).
+    /// The row itself always shows, for every source.
+    private func bundleIdentifierText(for app: AltStoreSourceApp) -> String {
+        app.hasSynthesizedBundleIdentifier ? "lc.sources.detail.bundleIdentifierNotProvided".loc : app.bundleIdentifier
     }
 
     @Environment(\.openURL) private var openURL
@@ -121,6 +168,10 @@ struct LCSourceAppDetailView: View {
                 header
                 Divider()
                 informationSection
+                if variants.count > 1 {
+                    Divider()
+                    variantsSection
+                }
                 if !app.screenshots.isEmpty {
                     Divider()
                     screenshotsSection
@@ -152,7 +203,7 @@ struct LCSourceAppDetailView: View {
 
     private var header: some View {
         HStack(alignment: .top, spacing: 16) {
-            SourceIconView(url: app.iconURL)
+            SourceIconView(url: app.iconURL, targetPointSize: 100)
                 .frame(width: 100, height: 100)
                 .clipShape(RoundedRectangle(cornerRadius: 22))
             VStack(alignment: .leading, spacing: 4) {
@@ -283,10 +334,8 @@ struct LCSourceAppDetailView: View {
                 DateFormatter.localizedString(from: releaseDate, dateStyle: .medium, timeStyle: .none)
             ))
         }
-        rows.append(("lc.sources.detail.source".loc, source.name))
-        if !app.hasSynthesizedBundleIdentifier {
-            rows.append(("lc.sources.detail.bundleIdentifier".loc, app.bundleIdentifier))
-        }
+        rows.append(("lc.sources.detail.source".loc, sourceDisplayName))
+        rows.append(("lc.sources.detail.bundleIdentifier".loc, bundleIdentifierText(for: app)))
         return rows
     }
 
@@ -316,6 +365,117 @@ struct LCSourceAppDetailView: View {
                 }
             }
         }
+    }
+
+    // MARK: - Source variants
+
+    /// One row per merged listing: its source (aliased
+    /// name), version · size · date, bundle ID, and an
+    /// install button for that listing's latest
+    /// version. The row text opens the version's own
+    /// page, like the version history rows.
+    private var variantsSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionTitle("lc.sources.detail.sourceVersions".loc)
+            ForEach(variants.indices, id: \.self) { index in
+                let variant = variants[index]
+                HStack(alignment: .top, spacing: 12) {
+                    variantRowText(variant)
+                    variantInstallButton(variant)
+                }
+                if index < variants.count - 1 {
+                    Divider()
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func variantRowText(_ variant: LCSourceAppVariant) -> some View {
+        let content = VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Text(variant.sourceDisplayName)
+                    .font(.subheadline).bold()
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                if variant.id == app.id {
+                    Text("lc.sources.detail.latest".loc)
+                        .font(.system(size: 9, weight: .heavy))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(Color.green))
+                }
+            }
+            if let metadata = variantMetadata(variant) {
+                Text(metadata)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Text("\("lc.sources.detail.bundleIdentifier".loc): \(bundleIdentifierText(for: variant.app))")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .textSelection(.enabled)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+
+        if let version = variant.app.latestVersion {
+            NavigationLink {
+                LCSourceAppVersionDetailView(
+                    app: variant.app,
+                    source: variant.source,
+                    sourceURL: variant.sourceURL,
+                    version: version,
+                    isLatest: true,
+                    queuedInstall: queuedInstall(for: version),
+                    onInstall: { install(variant: variant) },
+                    onShowQueued: onShowQueued
+                )
+            } label: {
+                content
+            }
+            .buttonStyle(.plain)
+        } else {
+            content
+        }
+    }
+
+    private func variantMetadata(_ variant: LCSourceAppVariant) -> String? {
+        var parts: [String] = []
+        if let version = variant.app.displayVersion, !version.isEmpty {
+            parts.append(version)
+        }
+        if let size = variant.app.displaySize {
+            parts.append(ByteCountFormatter.string(fromByteCount: size, countStyle: .file))
+        }
+        if let date = variant.latestReleaseDate {
+            parts.append(DateFormatter.localizedString(from: date, dateStyle: .medium, timeStyle: .none))
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " • ")
+    }
+
+    private func variantInstallButton(_ variant: LCSourceAppVariant) -> some View {
+        let queued = queuedInstall(for: variant)
+        return Button {
+            if queued != nil {
+                onShowQueued()
+            } else {
+                install(variant: variant)
+            }
+        } label: {
+            Text(queued == nil
+                ? (variant.app.isInstallable ? "lc.common.install".loc : "lc.sources.action.locked".loc)
+                : (queuedTitle ?? "lc.common.install".loc))
+                .font(.subheadline).bold()
+                .foregroundColor(primaryColor == nil ? .accentColor : .white)
+                .lineLimit(1)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 5)
+                .background(Capsule().fill(variant.app.isInstallable ? (primaryColor ?? Color(uiColor: .tertiarySystemFill)) : Color.gray))
+        }
+        .buttonStyle(BasicButtonStyle())
+        .fixedSize()
     }
 
     // MARK: - Screenshots
@@ -447,6 +607,7 @@ struct LCSourceAppDetailView: View {
                         LCSourceAppVersionDetailView(
                             app: app,
                             source: source,
+                            sourceURL: sourceURL,
                             version: version,
                             isLatest: version.id == latestVersion?.id,
                             queuedInstall: queuedInstall(for: version),
@@ -605,6 +766,7 @@ struct LCSourceAppDetailView: View {
 struct LCSourceAppVersionDetailView: View {
     let app: AltStoreSourceApp
     let source: AltStoreSource
+    var sourceURL: URL? = nil
     let version: AltStoreSourceAppVersion
     let isLatest: Bool
     var queuedInstall: PendingInstall? = nil
@@ -644,7 +806,7 @@ struct LCSourceAppVersionDetailView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 HStack(alignment: .center, spacing: 14) {
-                    SourceIconView(url: app.iconURL)
+                    SourceIconView(url: app.iconURL, targetPointSize: 64)
                         .frame(width: 64, height: 64)
                         .clipShape(RoundedRectangle(cornerRadius: 14))
                     VStack(alignment: .leading, spacing: 4) {
@@ -739,10 +901,14 @@ struct LCSourceAppVersionDetailView: View {
                     value: ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
                 )
             }
-            informationRow(title: "lc.sources.detail.source".loc, value: source.name)
-            if !app.hasSynthesizedBundleIdentifier {
-                informationRow(title: "lc.sources.detail.bundleIdentifier".loc, value: app.bundleIdentifier)
-            }
+            informationRow(
+                title: "lc.sources.detail.source".loc,
+                value: LCSourceDisplayAlias.displayName(sourceName: source.name, url: sourceURL)
+            )
+            informationRow(
+                title: "lc.sources.detail.bundleIdentifier".loc,
+                value: app.hasSynthesizedBundleIdentifier ? "lc.sources.detail.bundleIdentifierNotProvided".loc : app.bundleIdentifier
+            )
         }
     }
 

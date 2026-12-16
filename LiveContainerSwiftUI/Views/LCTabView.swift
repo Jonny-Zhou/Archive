@@ -95,6 +95,10 @@ struct LCTabView: View {
         }
         .task {
             closeDuplicatedWindow()
+            // Hand the floating Home button LC's main scene;
+            // it builds its window lazily from here and
+            // shows only while its setting is on.
+            LCFloatingHomeButtonManager.shared.attach(to: sceneDelegate.window?.windowScene)
             checkLastLaunchError()
             checkTeamId()
             checkAndSaveBundleId()
@@ -106,6 +110,11 @@ struct LCTabView: View {
                 if shouldToggleMainWindowOpen {
                     DataManager.shared.model.mainWindowOpened = false
                 }
+            }
+        }
+        .onChange(of: scenePhase) { phase in
+            if phase == .active {
+                LCFloatingHomeButtonManager.shared.attach(to: sceneDelegate.window?.windowScene)
             }
         }
         .onOpenURL { url in

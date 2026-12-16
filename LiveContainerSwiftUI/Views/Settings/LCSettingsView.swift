@@ -58,12 +58,15 @@ struct LCSettingsView: View {
     
     @AppStorage("LCFrameShortcutIcons") var frameShortIcon = false
     @AppStorage(LCTabBarSettings.minimizeOnScrollStorageKey) var tabBarMinimizeOnScroll = false
+    @AppStorage(LCOrientationPolicy.storageKey) var lockScreenRotation = false
     @AppStorage("LCSwitchAppWithoutAsking") var silentSwitchApp = true
     @AppStorage("LCOpenWebPageWithoutAsking") var silentOpenWebPage = false
     @AppStorage("LCDontSignApp", store: LCUtils.appGroupUserDefault) var dontSignApp = false
     @AppStorage("LCStrictHiding", store: LCUtils.appGroupUserDefault) var strictHiding = false
     @AppStorage("dynamicColors", store: LCUtils.appGroupUserDefault) var dynamicColors = true
     @AppStorage("darkModeIcon", store: LCUtils.appGroupUserDefault) var darkModeIcon = false
+    @AppStorage(LCFloatingHomeButtonManager.enabledKey) var showFloatingHomeButton = false
+    @AppStorage(LCFloatingHomeButtonManager.opacityKey, store: LCUtils.appGroupUserDefault) var floatingHomeButtonOpacity: Double = 1.0
     
     @AppStorage("LCSideJITServerAddress", store: LCUtils.appGroupUserDefault) var sideJITServerAddress : String = ""
     @AppStorage("LCDeviceUDID", store: LCUtils.appGroupUserDefault) var deviceUDID: String = ""
@@ -107,14 +110,40 @@ struct LCSettingsView: View {
                             Text("lc.settings.tabBarMinimize".loc)
                         }
                     }
+                    Toggle(isOn: $lockScreenRotation) {
+                        Text("lc.settings.lockScreenRotation".loc)
+                    }
+                    NavigationLink {
+                        LCWallpaperSettingsView()
+                    } label: {
+                        Text("lc.settings.wallpaper".loc)
+                    }
+                    Toggle(isOn: $showFloatingHomeButton) {
+                        Text("lc.settings.floatingButton".loc)
+                    }
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack {
+                            Text("lc.settings.floatingButton.opacity".loc)
+                                .foregroundColor(.primary)
+                            Spacer()
+                            Text("\(Int(floatingHomeButtonOpacity * 100))%")
+                                .foregroundColor(.secondary)
+                                .font(.caption)
+                        }
+                        Slider(value: $floatingHomeButtonOpacity, in: 0.2...1.0) {
+                            Text("lc.settings.floatingButton.opacity".loc)
+                        }
+                        .tint(.accentColor)
+                    }
+                    .padding(.vertical, 4)
 
                 } header: {
                     Text("lc.settings.interface".loc)
                 } footer: {
                     if #available(iOS 26.0, *) {
-                        Text("lc.settings.dynamicColors.desc".loc + "\n" + "lc.settings.tabBarMinimize.desc".loc)
+                        Text("lc.settings.dynamicColors.desc".loc + "\n" + "lc.settings.tabBarMinimize.desc".loc + "\n" + "lc.settings.floatingButton.desc".loc)
                     } else {
-                        Text("lc.settings.dynamicColors.desc".loc)
+                        Text("lc.settings.dynamicColors.desc".loc + "\n" + "lc.settings.floatingButton.desc".loc)
                     }
                 }
                 if sharedModel.multiLCStatus != 2 {

@@ -119,6 +119,14 @@ struct AltStoreSourceApp: Identifiable, Hashable {
     /// never allocates a formatter on the main thread.
     let displaySizeText: String?
     let displayDateText: String?
+    /// Grid-card strings, formatted once at decode
+    /// time (background) so a card render is pure
+    /// layout: "version · size", the compact MM-dd
+    /// date, and the one-line intro (subtitle, else
+    /// developer, else the description's first line).
+    let versionSizeText: String
+    let shortDateText: String?
+    let cardIntroText: String
 
     var displayVersion: String? {
         latestVersion?.version ?? versionString
@@ -160,6 +168,36 @@ struct AltStoreSourceApp: Identifiable, Hashable {
     /// internal plumbing and never shown to the user.
     var hasSynthesizedBundleIdentifier: Bool {
         bundleIdentifier.hasPrefix("lc.compat.")
+    }
+
+    /// Identity for merging duplicate listings of the
+    /// same app across (or within) sources in the flat
+    /// categories. A real bundle ID merges only with
+    /// the same normalized display name, so two apps
+    /// sharing an ID spelling never collapse. Entries
+    /// without a real bundle ID (synthesized) merge
+    /// only on normalized name plus a source-provided
+    /// identity field — developer name first, then the
+    /// icon URL — and stay separate when neither is
+    /// present, so distinct repacks are never merged
+    /// on name alone.
+    var mergeIdentityKey: String {
+        let nameKey = Self.mergeNormalized(displayName)
+        if !hasSynthesizedBundleIdentifier {
+            return "bid|\(bundleIdentifier.lowercased())|\(nameKey)"
+        }
+        let developerKey = Self.mergeNormalized(developerName ?? "")
+        if !developerKey.isEmpty {
+            return "syn|\(nameKey)|dev|\(developerKey)"
+        }
+        if let iconURL {
+            return "syn|\(nameKey)|icon|\(iconURL.absoluteString.lowercased())"
+        }
+        return "syn|\(nameKey)|unique|\(id.uuidString)"
+    }
+
+    private static func mergeNormalized(_ value: String) -> String {
+        value.lowercased().filter { $0.isLetter || $0.isNumber }
     }
 
     /// Installable entries carry a real download URL.
@@ -208,6 +246,37 @@ struct AltStoreSource: Identifiable, Hashable {
     func hash(into hasher: inout Hasher) {
         hasher.combine(id)
         hasher.combine(contentHash)
+    }
+}
+
+/// One listing of an app in one source. When the same
+/// app is listed by several sources (or twice by one),
+/// the flat categories merge the listings into a
+/// single entry whose variants these are; the detail
+/// page lists them so each source's version can be
+/// installed on its own. The display name is resolved
+/// (aliases applied) when the variant is built, off
+/// the main thread.
+struct LCSourceAppVariant: Identifiable {
+    let app: AltStoreSourceApp
+    let source: AltStoreSource
+    let sourceURL: URL?
+    let sourceDisplayName: String
+    /// Newest release date across the listing's
+    /// versions, computed once at build time.
+    let latestReleaseDate: Date?
+
+    var id: UUID { app.id }
+
+    init(app: AltStoreSourceApp, source: AltStoreSource, sourceURL: URL?, sourceDisplayName: String) {
+        self.app = app
+        self.source = source
+        self.sourceURL = sourceURL
+        self.sourceDisplayName = sourceDisplayName
+        let versionDates = app.versions.compactMap { $0.releaseDate }
+        self.latestReleaseDate = [app.displayReleaseDate, versionDates.max()]
+            .compactMap { $0 }
+            .max()
     }
 }
 
@@ -547,6 +616,21 @@ enum LCSourceDisplayAlias {
         byURL[normalized(url.absoluteString)]
     }
 
+    /// The name to show for a source: the URL alias
+    /// when one applies, else the 91 source's short
+    /// official name (its own name is the sentence
+    /// "91Sign官方源-解锁更多好玩的app", and mirror
+    /// URLs carry it too), else the source's own name.
+    nonisolated static func displayName(sourceName: String, url: URL?) -> String {
+        if let url, let alias = name(for: url) {
+            return alias
+        }
+        if sourceName.hasPrefix("91Sign") {
+            return "91Sign官方源"
+        }
+        return sourceName
+    }
+
     nonisolated private static func normalized(_ urlString: String) -> String {
         var value = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
         if value.hasSuffix("/") {
@@ -583,21 +667,14 @@ final class AltStoreSourcesViewModel: ObservableObject {
         }
         
         var displayName: String {
-            // A source's shown name may be aliased by URL (the 91
-            // source's own name is a sentence); the stored name and
-            // URL stay as they are.
+            // A source's shown name may be aliased (the
+            // 91 source's own name is a sentence); the
+            // stored name and URL stay as they are.
+            if let source {
+                return LCSourceDisplayAlias.displayName(sourceName: source.name, url: url)
+            }
             if let alias = LCSourceDisplayAlias.name(for: url) {
                 return alias
-            }
-            if let source {
-                // 91's own name is a full sentence
-                // ("91Sign官方源-解锁更多好玩的app");
-                // show the short official name wherever
-                // it appears, mirror URLs included.
-                if source.name.hasPrefix("91Sign") {
-                    return "91Sign官方源"
-                }
-                return source.name
             }
             if let host = url.host, !host.isEmpty {
                 return host
@@ -1322,6 +1399,30 @@ enum AltStoreSourceLoader {
         // formatter for every row on the main thread.
         let sizeValue = latest?.size ?? response.size?.value
         let dateValue = latest?.releaseDate ?? parseDate(response.versionDate)
+        let sizeText = sizeValue.map { Self.byteCountText($0) }
+        var versionSizeParts: [String] = []
+        if let versionText = latest?.version ?? response.version, !versionText.isEmpty {
+            versionSizeParts.append(versionText)
+        }
+        if let sizeText {
+            versionSizeParts.append(sizeText)
+        }
+        let introText: String = {
+            if let subtitle = response.subtitle?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !subtitle.isEmpty {
+                return subtitle
+            }
+            if let developer = response.developerName?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !developer.isEmpty {
+                return developer
+            }
+            let description = response.localizedDescription ?? response.versionDescription ?? ""
+            let firstLine = description
+                .components(separatedBy: .newlines)
+                .first?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return String(firstLine.prefix(80))
+        }()
         let screenshotStrings: [String] = (response.screenshotURLs ?? response.screenshots)?.values ?? []
         let screenshots: [URL] = screenshotStrings.compactMap { url(for: $0, baseURL: baseURL) }
 
@@ -1345,8 +1446,11 @@ enum AltStoreSourceLoader {
             fallbackSize: response.size?.value,
             isLocked: response.lock?.value ?? false,
             searchHaystack: haystack,
-            displaySizeText: sizeValue.map { Self.byteCountText($0) },
-            displayDateText: dateValue.map { Self.displayDateText($0) }
+            displaySizeText: sizeText,
+            displayDateText: dateValue.map { Self.displayDateText($0) },
+            versionSizeText: versionSizeParts.joined(separator: " · "),
+            shortDateText: dateValue.map { Self.shortDateText($0) },
+            cardIntroText: introText
         )
     }
 
@@ -1468,6 +1572,21 @@ enum AltStoreSourceLoader {
         displayFormatterLock.lock()
         defer { displayFormatterLock.unlock() }
         return displayDateFormatter.string(from: value)
+    }
+
+    /// Compact MM-dd for the grid card's source line:
+    /// a full date overflows the half-width card.
+    private static let shortDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "MM-dd"
+        return formatter
+    }()
+
+    private static func shortDateText(_ value: Date) -> String {
+        displayFormatterLock.lock()
+        defer { displayFormatterLock.unlock() }
+        return shortDateFormatter.string(from: value)
     }
 
     /// The date spellings sources actually use: plain
@@ -1667,8 +1786,10 @@ struct LCSourcesView: View {
                         LCSourceAppDetailView(
                             app: selectedAppDetail.app,
                             source: selectedAppDetail.source,
-                            installState: installState(for: selectedAppDetail.app),
-                            queuedInstall: queuedInstall(for: selectedAppDetail.app),
+                            sourceURL: selectedAppDetail.sourceURL,
+                            variants: selectedAppDetail.variants,
+                            installState: installState(for: selectedAppDetail),
+                            queuedInstall: queuedInstall(for: selectedAppDetail),
                             onInstall: install(pending:),
                             onOpen: openInstalled,
                             onShowQueued: showQueuedInstall
@@ -1699,18 +1820,16 @@ struct LCSourcesView: View {
                             }
                         }
                         Divider()
-                        // One row per pair of options: the
-                        // check mark sits on the active
-                        // option and a tap switches sides.
+                        // One row per pair of options,
+                        // naming only the current state;
+                        // a tap switches sides.
                         Button {
                             silentInstall.toggle()
                         } label: {
                             Label(
-                                toggleRowTitle(
-                                    first: "lc.sources.installMode.silent".loc,
-                                    second: "lc.sources.installMode.manual".loc,
-                                    firstActive: silentInstall
-                                ),
+                                silentInstall
+                                    ? "lc.sources.installMode.silent".loc
+                                    : "lc.sources.installMode.manual".loc,
                                 systemImage: silentInstall ? "speaker.slash" : "hand.tap"
                             )
                         }
@@ -1718,11 +1837,9 @@ struct LCSourcesView: View {
                             layoutMode = layoutMode == .banner ? .grid : .banner
                         } label: {
                             Label(
-                                toggleRowTitle(
-                                    first: "lc.sources.layout.banner".loc,
-                                    second: "lc.sources.layout.grid".loc,
-                                    firstActive: layoutMode == .banner
-                                ),
+                                layoutMode == .banner
+                                    ? "lc.sources.layout.banner".loc
+                                    : "lc.sources.layout.grid".loc,
                                 systemImage: layoutMode.systemImage
                             )
                         }
@@ -1819,12 +1936,6 @@ struct LCSourcesView: View {
         }
     }
     
-    /// Menu title for a two-option toggle row: both
-    /// options on one line, check mark on the active one.
-    private func toggleRowTitle(first: String, second: String, firstActive: Bool) -> String {
-        firstActive ? "✓ \(first) / \(second)" : "\(first) / ✓ \(second)"
-    }
-
     /// Flat modes （全部软件 / 最近更新 / 可更新）: every
     /// app across the visible sources in one scrolling
     /// list — banner rows, or a two-column card grid in
@@ -1843,17 +1954,21 @@ struct LCSourcesView: View {
                         LCSourceAppGridCard(
                             app: entry.app,
                             source: entry.source,
+                            sourceURL: entry.sourceURL,
                             sourceName: entry.sourceName,
-                            releaseDateText: entry.latestReleaseDate.map {
-                                Self.releaseDateFormatter.string(from: $0)
-                            },
-                            installState: installState(for: entry.app),
-                            queuedInstall: queuedInstall(for: entry.app),
+                            dateText: entry.shortDateText,
+                            installState: installState(for: entry),
+                            queuedInstall: queuedInstall(for: entry),
                             installAction: { install(app: $0, source: entry.source) },
                             openAction: openInstalled,
                             onShowQueued: showQueuedInstall,
                             onSelect: {
-                                selectedAppDetail = SourceAppDetailSelection(app: entry.app, source: entry.source)
+                                selectedAppDetail = SourceAppDetailSelection(
+                                    app: entry.app,
+                                    source: entry.source,
+                                    sourceURL: entry.sourceURL,
+                                    variants: entry.variants
+                                )
                             }
                         )
                     }
@@ -1881,13 +1996,19 @@ struct LCSourcesView: View {
                             LCSourceAppBanner(
                                 app: entry.app,
                                 source: entry.source,
-                                installState: installState(for: entry.app),
-                                queuedInstall: queuedInstall(for: entry.app),
+                                sourceURL: entry.sourceURL,
+                                installState: installState(for: entry),
+                                queuedInstall: queuedInstall(for: entry),
                                 installAction: { install(app: $0, source: entry.source) },
                                 openAction: openInstalled,
                                 onShowQueued: showQueuedInstall,
                                 onSelect: {
-                                    selectedAppDetail = SourceAppDetailSelection(app: entry.app, source: entry.source)
+                                    selectedAppDetail = SourceAppDetailSelection(
+                                        app: entry.app,
+                                        source: entry.source,
+                                        sourceURL: entry.sourceURL,
+                                        variants: entry.variants
+                                    )
                                 }
                             )
                         }
@@ -1927,7 +2048,12 @@ struct LCSourcesView: View {
                     onOpen: openInstalled,
                     onShowQueued: showQueuedInstall,
                     onSelect: { app, source in
-                        selectedAppDetail = SourceAppDetailSelection(app: app, source: source)
+                        selectedAppDetail = SourceAppDetailSelection(
+                            app: app,
+                            source: source,
+                            sourceURL: item.url,
+                            variants: []
+                        )
                     },
                     onRemove: { sourcePendingRemoval = item },
                     onToggleHiddenFromAll: { viewModel.toggleHiddenFromAll(item) },
@@ -1948,22 +2074,67 @@ struct LCSourcesView: View {
     private struct SourceAppDetailSelection {
         let app: AltStoreSourceApp
         let source: AltStoreSource
+        let sourceURL: URL?
+        /// Merged listings from the flat categories;
+        /// empty from grouped mode, where each source
+        /// keeps its own entry.
+        let variants: [LCSourceAppVariant]
     }
 
+    /// One flat-list entry: an app merged across every
+    /// source that lists it. `app`/`source` are the
+    /// representative listing (installable first, then
+    /// newest); `variants` keeps every listing for the
+    /// detail page. All display strings are resolved
+    /// when the entry is built, off the main thread.
     private struct FlatSourceApp: Identifiable {
         let app: AltStoreSourceApp
         let source: AltStoreSource
+        let sourceURL: URL?
+        let variants: [LCSourceAppVariant]
+        let latestReleaseDate: Date?
+        let shortDateText: String?
 
         var id: UUID { app.id }
-        var sourceName: String { source.name }
 
-        /// Newest release date across the app's versions, if any.
-        var latestReleaseDate: Date? {
-            let dates = app.versions.compactMap { $0.releaseDate }
-            if let latest = app.latestVersion?.releaseDate {
-                return max(latest, dates.max() ?? latest)
+        /// Representative source name (aliases applied),
+        /// noting the merged count when several sources
+        /// list the app.
+        var sourceName: String {
+            let primary = variants.first?.sourceDisplayName ?? source.name
+            if variants.count > 1 {
+                return "lc.sources.mergedSourceCount".localizeWithFormat(primary, variants.count)
             }
-            return dates.max()
+            return primary
+        }
+
+        init(variants: [LCSourceAppVariant], shortDateFormatter: DateFormatter) {
+            let sorted = variants.sorted { lhs, rhs in
+                if lhs.app.isInstallable != rhs.app.isInstallable {
+                    return lhs.app.isInstallable
+                }
+                switch (lhs.latestReleaseDate, rhs.latestReleaseDate) {
+                case let (left?, right?):
+                    if left != right { return left > right }
+                case (_?, nil):
+                    return true
+                case (nil, _?):
+                    return false
+                case (nil, nil):
+                    break
+                }
+                let lhsSize = lhs.app.displaySize ?? 0
+                let rhsSize = rhs.app.displaySize ?? 0
+                if lhsSize != rhsSize { return lhsSize > rhsSize }
+                return lhs.sourceDisplayName < rhs.sourceDisplayName
+            }
+            self.variants = sorted
+            let primary = sorted[0]
+            self.app = primary.app
+            self.source = primary.source
+            self.sourceURL = primary.sourceURL
+            self.latestReleaseDate = sorted.compactMap { $0.latestReleaseDate }.max()
+            self.shortDateText = self.latestReleaseDate.map { shortDateFormatter.string(from: $0) }
         }
     }
 
@@ -2035,25 +2206,46 @@ struct LCSourcesView: View {
         hiddenFromAll: Set<URL>,
         installed: [InstalledAppSnapshot]
     ) -> [FlatSourceApp] {
-        var entries: [FlatSourceApp] = []
-        let lowerQuery = query.lowercased()
+        // Merge duplicate listings of the same app
+        // (same normalized name and bundle ID — see
+        // `AltStoreSourceApp.mergeIdentityKey`) into
+        // one entry per app. Grouping happens here, in
+        // the background recompute, never per render;
+        // the cache key stays O(sources).
+        let shortDateFormatter = DateFormatter()
+        shortDateFormatter.locale = Locale(identifier: "en_US_POSIX")
+        shortDateFormatter.dateFormat = "MM-dd"
+        var variantsByKey: [String: [LCSourceAppVariant]] = [:]
         for item in items {
             // Sources hidden from "all" stay out of every
             // flat category, search included.
             guard let source = item.source,
                   !hiddenFromAll.contains(item.url) else { continue }
-            let apps = query.isEmpty
-                ? source.apps
-                : source.apps.filter { $0.searchHaystack.contains(lowerQuery) }
-            for app in apps {
-                entries.append(FlatSourceApp(app: app, source: source))
+            let displayName = LCSourceDisplayAlias.displayName(sourceName: source.name, url: item.url)
+            for app in source.apps {
+                let variant = LCSourceAppVariant(
+                    app: app,
+                    source: source,
+                    sourceURL: item.url,
+                    sourceDisplayName: displayName
+                )
+                variantsByKey[app.mergeIdentityKey, default: []].append(variant)
+            }
+        }
+        var entries = variantsByKey.values.map {
+            FlatSourceApp(variants: $0, shortDateFormatter: shortDateFormatter)
+        }
+        if !query.isEmpty {
+            let lowerQuery = query.lowercased()
+            entries = entries.filter { entry in
+                entry.variants.contains { $0.app.searchHaystack.contains(lowerQuery) }
             }
         }
 
         switch mode {
         case .allApps:
             return entries
-                .map { (key: $0.app.name.lowercased(), sourceKey: $0.sourceName.lowercased(), entry: $0) }
+                .map { (key: $0.app.displayName.lowercased(), sourceKey: $0.sourceName.lowercased(), entry: $0) }
                 .sorted {
                     if $0.key != $1.key { return $0.key < $1.key }
                     return $0.sourceKey < $1.sourceKey
@@ -2063,7 +2255,9 @@ struct LCSourcesView: View {
             return sortedByRecentUpdate(entries)
         case .updatable:
             let index = InstalledIndex(installed: installed)
-            return sortedByRecentUpdate(entries.filter { index.isUpdatable(app: $0.app) })
+            return sortedByRecentUpdate(entries.filter { entry in
+                entry.variants.contains { index.isUpdatable(app: $0.app) }
+            })
         case .grouped:
             return []
         }
@@ -2317,6 +2511,59 @@ struct LCSourcesView: View {
         return state
     }
 
+    /// Install state for a merged entry: an update in
+    /// any listing wins, then an installed copy, then
+    /// plain install. The representative listing is
+    /// the newest, so its state normally decides; the
+    /// other listings only matter when the installed
+    /// copy matches one of them by name.
+    private func installState(for entry: FlatSourceApp) -> LCSourceInstallState {
+        installState(forVariants: entry.variants)
+    }
+
+    private func installState(for selection: SourceAppDetailSelection) -> LCSourceInstallState {
+        if selection.variants.isEmpty {
+            return installState(for: selection.app)
+        }
+        return installState(forVariants: selection.variants)
+    }
+
+    private func installState(forVariants variants: [LCSourceAppVariant]) -> LCSourceInstallState {
+        var openState: LCSourceInstallState?
+        for variant in variants {
+            switch installState(for: variant.app) {
+            case .update:
+                return .update
+            case .open(let model):
+                openState = .open(model)
+            case .install:
+                break
+            }
+        }
+        return openState ?? .install
+    }
+
+    private func queuedInstall(for entry: FlatSourceApp) -> PendingInstall? {
+        for variant in entry.variants {
+            if let queued = queuedInstall(for: variant.app) {
+                return queued
+            }
+        }
+        return nil
+    }
+
+    private func queuedInstall(for selection: SourceAppDetailSelection) -> PendingInstall? {
+        if selection.variants.isEmpty {
+            return queuedInstall(for: selection.app)
+        }
+        for variant in selection.variants {
+            if let queued = queuedInstall(for: variant.app) {
+                return queued
+            }
+        }
+        return nil
+    }
+
     /// The queued install for this app, if one is already
     /// downloading/installing: matched by download URL (the
     /// identity a queue entry carries) so any version's
@@ -2440,6 +2687,12 @@ private struct ManageSourcesSheet: View {
     @State private var udidDraft = ""
     @State private var udidCopied = false
 
+    /// Fixed height for both add panes (editor/list
+    /// area plus the add button), so the 输入 /
+    /// 剪贴板 switch keeps the section height steady.
+    private static let addPaneHeight: CGFloat = 164
+    private static let addButtonHeight: CGFloat = 44
+
     /// Non-empty input lines, trimmed and de-duplicated
     /// in first-seen order: one source link per line.
     private var inputLines: [String] {
@@ -2470,11 +2723,18 @@ private struct ManageSourcesSheet: View {
                         }
                         .pickerStyle(.segmented)
 
-                        if addMode == .input {
-                            inputContent
-                        } else {
-                            clipboardContent
+                        // Both panes share one fixed height
+                        // so switching segments never jumps
+                        // the layout; the clipboard list
+                        // scrolls inside its share.
+                        Group {
+                            if addMode == .input {
+                                inputContent
+                            } else {
+                                clipboardContent
+                            }
                         }
+                        .frame(height: Self.addPaneHeight)
 
                         if let addResultText {
                             Text(addResultText)
@@ -2495,7 +2755,7 @@ private struct ManageSourcesSheet: View {
                     } else {
                         ForEach(viewModel.sources, id: \.id) { item in
                             HStack(alignment: .top, spacing: 12) {
-                                SourceIconView(url: resolvedIconURL(for: item), sourceURL: item.url)
+                                SourceIconView(url: resolvedIconURL(for: item), sourceURL: item.url, targetPointSize: 36)
                                     .frame(width: 36, height: 36)
                                     .clipShape(RoundedRectangle(cornerRadius: 8))
                                 VStack(alignment: .leading, spacing: 4) {
@@ -2660,7 +2920,7 @@ private struct ManageSourcesSheet: View {
                     .autocapitalization(.none)
                     .disableAutocorrection(true)
                     .focused($isManualFieldFocused)
-                    .frame(height: 72)
+                    .frame(maxHeight: .infinity)
                 if manualSourceValue.isEmpty {
                     Text("lc.sources.add.input.placeholder".loc)
                         .foregroundStyle(.secondary)
@@ -2676,9 +2936,11 @@ private struct ManageSourcesSheet: View {
                 if isAdding {
                     ProgressView()
                         .frame(maxWidth: .infinity)
+                        .frame(height: Self.addButtonHeight)
                 } else {
                     Text("lc.sources.addSource".loc)
                         .frame(maxWidth: .infinity)
+                        .frame(height: Self.addButtonHeight)
                 }
             }
             .buttonStyle(.borderedProminent)
@@ -2740,15 +3002,19 @@ private struct ManageSourcesSheet: View {
                 Text("lc.sources.add.clipboard.empty".loc)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(clipboardURLs, id: \.self) { urlString in
-                        clipboardRow(urlString)
-                        if urlString != clipboardURLs.last {
-                            Divider()
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(clipboardURLs, id: \.self) { urlString in
+                            clipboardRow(urlString)
+                            if urlString != clipboardURLs.last {
+                                Divider()
+                            }
                         }
                     }
                 }
+                .frame(maxHeight: .infinity)
             }
 
             Button {
@@ -2757,9 +3023,11 @@ private struct ManageSourcesSheet: View {
                 if isAdding {
                     ProgressView()
                         .frame(maxWidth: .infinity)
+                        .frame(height: Self.addButtonHeight)
                 } else {
                     Text("lc.sources.add.clipboard.addSelected %@".localizeWithFormat("\(selectedClipboardURLs.count)"))
                         .frame(maxWidth: .infinity)
+                        .frame(height: Self.addButtonHeight)
                 }
             }
             .buttonStyle(.borderedProminent)
@@ -2965,7 +3233,7 @@ private struct AltStoreSourceSectionView: View {
             ForEach(Array(rows.enumerated()), id: \.offset) { rowIndex, pair in
                 HStack(alignment: .top, spacing: 12) {
                     ForEach(pair) { app in
-                        LCSourceAppGridCard(app: app, source: source, sourceURL: item.url, installState: installState(app), queuedInstall: queuedInstall(app), installAction: { onInstall($0, source) }, openAction: onOpen, onShowQueued: onShowQueued, onSelect: { onSelect(app, source) })
+                        LCSourceAppGridCard(app: app, source: source, sourceURL: item.url, dateText: app.shortDateText, installState: installState(app), queuedInstall: queuedInstall(app), installAction: { onInstall($0, source) }, openAction: onOpen, onShowQueued: onShowQueued, onSelect: { onSelect(app, source) })
                     }
                     if pair.count == 1 {
                         Color.clear
@@ -3032,12 +3300,12 @@ private struct AltStoreSourceSectionView: View {
         HStack(spacing: 12) {
             Button(action: toggleExpanded) {
                 HStack(spacing: 18) {
-                    SourceIconView(url: item.primaryIconURL)
+                    SourceIconView(url: item.primaryIconURL, targetPointSize: 56)
                         .frame(width: 56, height: 56)
                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 6) {
-                            Text(item.source?.name ?? item.displayName)
+                            Text(item.displayName)
                                 .font(.headline)
                                 .foregroundColor(.primary)
                                 .lineLimit(1)
@@ -3142,16 +3410,209 @@ private struct AltStoreSourceSectionView: View {
     }
 }
 
-/// 列表显示 card: icon, name, version metadata and
-/// the install button stacked in a half-width card.
-/// Two cards sit side by side with equal widths; the
-/// flat modes also name the source and update date.
+/// Colors for one grid card, derived from a single
+/// base color (the declared tint, or the icon's
+/// extracted average): a deep background, a brighter
+/// install button, and readable text on both.
+private struct LCSourceCardColors {
+    let background: Color
+    let button: Color
+    let foreground: Color
+    let secondary: Color
+
+    /// Native card colors while dynamic colors are
+    /// off or no base color is known yet.
+    static let fallback = LCSourceCardColors(
+        background: Color(uiColor: .secondarySystemBackground),
+        button: Color(uiColor: .tertiarySystemFill),
+        foreground: .primary,
+        secondary: .secondary
+    )
+
+    static func derive(from base: UIColor) -> LCSourceCardColors {
+        var hue: CGFloat = 0
+        var saturation: CGFloat = 0
+        var brightness: CGFloat = 0
+        var alpha: CGFloat = 0
+        guard base.getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: &alpha) else {
+            return fallback
+        }
+        if saturation < 0.08 {
+            // A gray base has no usable hue; keep the
+            // card neutral instead of tinting it.
+            return LCSourceCardColors(
+                background: Color(uiColor: UIColor(white: 0.24, alpha: 1)),
+                button: Color(uiColor: UIColor(white: 0.45, alpha: 1)),
+                foreground: .white,
+                secondary: .white.opacity(0.75)
+            )
+        }
+        let background = UIColor(
+            hue: hue,
+            saturation: min(max(saturation, 0.5), 0.85),
+            brightness: min(max(brightness, 0.30), 0.46),
+            alpha: 1
+        )
+        let button = UIColor(
+            hue: hue,
+            saturation: min(max(saturation, 0.55), 0.9),
+            brightness: min(max(brightness, 0.72), 0.92),
+            alpha: 1
+        )
+        return LCSourceCardColors(
+            background: Color(uiColor: background),
+            button: Color(uiColor: button),
+            foreground: .white,
+            secondary: .white.opacity(0.78)
+        )
+    }
+}
+
+/// Extracted card colors per icon URL, computed off
+/// the main thread and cached: averaging an icon's
+/// pixels per card render used to cost frames while
+/// scrolling the grid. Icons that fail to load or
+/// average out are negatively cached so scrolling
+/// never retries them in a loop.
+private actor LCSourceCardColorCache {
+    static let shared = LCSourceCardColorCache()
+
+    private var cache: [String: LCSourceCardColors] = [:]
+    private var negative: Set<String> = []
+
+    func colors(iconURL: URL) async -> LCSourceCardColors? {
+        let key = iconURL.absoluteString
+        if let hit = cache[key] {
+            return hit
+        }
+        if negative.contains(key) {
+            return nil
+        }
+        guard let image = await LCSourceIconCache.shared.image(for: iconURL) else {
+            negative.insert(key)
+            return nil
+        }
+        let colors = await Task.detached(priority: .utility) {
+            Self.extractColors(from: image)
+        }.value
+        if let colors {
+            if cache.count > 3000 {
+                cache.removeAll()
+            }
+            cache[key] = colors
+        } else {
+            negative.insert(key)
+        }
+        return colors
+    }
+
+    /// Average color of the icon's saturated pixels:
+    /// the icon is drawn into a 16x16 bitmap and
+    /// near-white / near-black pixels (icon padding,
+    /// glyphs) are skipped when enough colored pixels
+    /// remain, so a white-backed icon still yields
+    /// its brand color instead of a washed-out gray.
+    private nonisolated static func extractColors(from image: UIImage) -> LCSourceCardColors? {
+        let side = 16
+        let bytesPerPixel = 4
+        var pixels = [UInt8](repeating: 0, count: side * side * bytesPerPixel)
+        guard let context = CGContext(
+            data: &pixels,
+            width: side,
+            height: side,
+            bitsPerComponent: 8,
+            bytesPerRow: side * bytesPerPixel,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ), let cgImage = image.cgImage else {
+            return nil
+        }
+        context.draw(cgImage, in: CGRect(x: 0, y: 0, width: side, height: side))
+
+        var sums: [(r: Double, g: Double, b: Double, n: Double)] = [(0, 0, 0, 0), (0, 0, 0, 0)]
+        for index in 0..<(side * side) {
+            let offset = index * bytesPerPixel
+            let alpha = Double(pixels[offset + 3]) / 255
+            guard alpha > 0.6 else { continue }
+            let r = Double(pixels[offset]) / 255 / alpha
+            let g = Double(pixels[offset + 1]) / 255 / alpha
+            let b = Double(pixels[offset + 2]) / 255 / alpha
+            sums[0].r += r; sums[0].g += g; sums[0].b += b; sums[0].n += 1
+            let isNearWhite = r > 0.92 && g > 0.92 && b > 0.92
+            let isNearBlack = r < 0.08 && g < 0.08 && b < 0.08
+            if !isNearWhite && !isNearBlack {
+                sums[1].r += r; sums[1].g += g; sums[1].b += b; sums[1].n += 1
+            }
+        }
+        let chosen = sums[1].n >= max(8, sums[0].n * 0.2) ? sums[1] : sums[0]
+        guard chosen.n > 0 else { return nil }
+        let base = UIColor(
+            red: CGFloat(min(chosen.r / chosen.n, 1)),
+            green: CGFloat(min(chosen.g / chosen.n, 1)),
+            blue: CGFloat(min(chosen.b / chosen.n, 1)),
+            alpha: 1
+        )
+        return LCSourceCardColors.derive(from: base)
+    }
+}
+
+/// Display-size icon thumbnails, decoded off the main
+/// thread: rendering a 180px source icon into a 52pt
+/// slot used to decode and resample on the main
+/// thread at first draw, which dropped frames while
+/// scrolling. Thumbnails are prepared once per icon
+/// URL and slot size (at 3x) and kept in memory.
+private final class LCSourceIconThumbnailCache: @unchecked Sendable {
+    static let shared = LCSourceIconThumbnailCache()
+
+    private let cache = NSCache<NSString, UIImage>()
+
+    private init() {
+        cache.countLimit = 600
+    }
+
+    private func key(for url: URL, targetPointSize: CGFloat) -> NSString {
+        "\(url.absoluteString)@\(Int(targetPointSize * 3))" as NSString
+    }
+
+    func cachedThumbnail(for url: URL?, targetPointSize: CGFloat?) -> UIImage? {
+        guard let url, let targetPointSize else { return nil }
+        return cache.object(forKey: key(for: url, targetPointSize: targetPointSize))
+    }
+
+    /// Decodes and downscales `image` to the slot's
+    /// pixel size and caches it. Call off the main
+    /// thread; `preparingThumbnail` does the decode.
+    func storeThumbnail(from image: UIImage, for url: URL, targetPointSize: CGFloat) -> UIImage {
+        let pixels = targetPointSize * 3
+        let thumbnail = image.preparingThumbnail(of: CGSize(width: pixels, height: pixels)) ?? image
+        cache.setObject(
+            thumbnail,
+            forKey: key(for: url, targetPointSize: targetPointSize),
+            cost: Int(pixels * pixels * 4)
+        )
+        return thumbnail
+    }
+}
+
+/// 列表显示 card: a short half-width card — icon at
+/// the left, name / version·size / intro / source·date
+/// stacked at its right, and a full-width install
+/// capsule underneath. The text area and the install
+/// button are sibling buttons, so the button's taps
+/// install and every other tap opens the detail page;
+/// neither gesture can swallow the other. All strings
+/// arrive precomputed (decode / flat-entry build), the
+/// icon is a pre-decoded thumbnail, and the dynamic
+/// colors come from the declared tint or the cached
+/// icon-color extraction — a card render is layout
+/// only.
 private struct LCSourceAppGridCard: View {
     let app: AltStoreSourceApp
     let source: AltStoreSource
     var sourceURL: URL? = nil
     var sourceName: String? = nil
-    var releaseDateText: String? = nil
+    var dateText: String? = nil
     let installState: LCSourceInstallState
     var queuedInstall: PendingInstall? = nil
     let installAction: (AltStoreSourceApp) -> Void
@@ -3160,17 +3621,28 @@ private struct LCSourceAppGridCard: View {
     let onSelect: () -> Void
 
     @AppStorage("dynamicColors", store: LCUtils.appGroupUserDefault) private var dynamicColors = true
+    /// Extracted colors tagged with their app, so a
+    /// recycled card never paints the previous app's
+    /// colors while its own extraction runs.
+    @State private var extracted: (appID: UUID, colors: LCSourceCardColors)?
 
-    private var primaryColor: Color? {
-        guard dynamicColors else { return nil }
-        return app.tintColor ?? source.tintColor
+    private var extractedColors: LCSourceCardColors? {
+        extracted?.appID == app.id ? extracted?.colors : nil
     }
 
-    private var backgroundColor: Color {
-        guard let primaryColor else {
-            return Color(uiColor: .secondarySystemBackground)
+    /// Declared tint wins; otherwise the extracted
+    /// icon colors once they land; native colors while
+    /// dynamic colors are off or extraction is pending.
+    private var colors: LCSourceCardColors {
+        guard dynamicColors else { return .fallback }
+        if let tint = app.tintColor ?? source.tintColor {
+            return LCSourceCardColors.derive(from: UIColor(tint))
         }
-        return primaryColor.opacity(0.5)
+        return extractedColors ?? .fallback
+    }
+
+    private var hasDeclaredTint: Bool {
+        app.tintColor != nil || source.tintColor != nil
     }
 
     private var actionTitle: String {
@@ -3198,88 +3670,71 @@ private struct LCSourceAppGridCard: View {
         }
     }
 
-    /// Version · size · date, short enough for a
-    /// half-width card (the banner adds the bundle ID;
-    /// the detail page carries it here).
-    private var metadataText: String {
-        var parts: [String] = []
-        if let version = app.displayVersion, !version.isEmpty {
-            if let build = app.latestVersion?.buildVersion, !build.isEmpty {
-                parts.append("\(version) (\(build))")
-            } else {
-                parts.append(version)
-            }
-        }
-        if let sizeText = app.displaySizeText {
-            parts.append(sizeText)
-        }
-        if let dateText = app.displayDateText {
-            parts.append(dateText)
-        }
-        return parts.joined(separator: " · ")
-    }
-
-    private var subtitleText: String {
-        if let subtitle = app.subtitle, !subtitle.isEmpty {
-            return subtitle
-        }
-        if let developer = app.developerName, !developer.isEmpty {
-            return developer
-        }
-        return ""
+    /// "来源 · MM-dd" (grouped mode names no source —
+    /// the section header already does — and shows the
+    /// date alone).
+    private var sourceLineText: String {
+        [sourceName, dateText]
+            .compactMap { $0 }
+            .filter { !$0.isEmpty }
+            .joined(separator: " · ")
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            SourceIconView(url: app.iconURL, sourceURL: sourceURL)
-                .frame(width: 56, height: 56)
-                .clipShape(RoundedRectangle(cornerRadius: 12))
-            HStack(spacing: 6) {
-                Text(app.displayName)
-                    .font(.system(size: 15)).bold()
-                    .lineLimit(2)
-                if app.isBeta {
-                    Text("lc.sources.badge.beta".loc.uppercased())
-                        .font(.system(size: 9, weight: .heavy))
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 3)
-                        .background(Capsule().fill(Color.orange))
-                }
-                if !app.isInstallable {
-                    Text("lc.sources.badge.locked".loc)
-                        .font(.system(size: 9, weight: .heavy))
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 3)
-                        .background(Capsule().fill(Color.gray))
-                }
-            }
-            if !metadataText.isEmpty {
-                Text(metadataText)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-            }
-            if !subtitleText.isEmpty {
-                Text(subtitleText)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            if let sourceName {
-                HStack(spacing: 6) {
-                    Text(sourceName)
-                        .lineLimit(1)
-                    if let releaseDateText {
-                        Text(releaseDateText)
-                            .lineLimit(1)
+        VStack(alignment: .leading, spacing: 10) {
+            Button(action: onSelect) {
+                HStack(alignment: .top, spacing: 10) {
+                    SourceIconView(url: app.iconURL, sourceURL: sourceURL, targetPointSize: 52)
+                        .frame(width: 52, height: 52)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 4) {
+                            Text(app.displayName)
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(colors.foreground)
+                                .lineLimit(1)
+                            if app.isBeta {
+                                Text("lc.sources.badge.beta".loc.uppercased())
+                                    .font(.system(size: 9, weight: .heavy))
+                                    .foregroundColor(.white)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 3)
+                                    .background(Capsule().fill(Color.orange))
+                            }
+                            if !app.isInstallable {
+                                Text("lc.sources.badge.locked".loc)
+                                    .font(.system(size: 9, weight: .heavy))
+                                    .foregroundColor(.white)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 3)
+                                    .background(Capsule().fill(Color.gray))
+                            }
+                        }
+                        if !app.versionSizeText.isEmpty {
+                            Text(app.versionSizeText)
+                                .font(.system(size: 12))
+                                .foregroundStyle(colors.secondary)
+                                .lineLimit(1)
+                        }
+                        if !app.cardIntroText.isEmpty {
+                            Text(app.cardIntroText)
+                                .font(.system(size: 12))
+                                .foregroundStyle(colors.secondary)
+                                .lineLimit(1)
+                        }
+                        if !sourceLineText.isEmpty {
+                            Text(sourceLineText)
+                                .font(.system(size: 11))
+                                .foregroundStyle(colors.secondary)
+                                .lineLimit(1)
+                        }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
+                .contentShape(Rectangle())
             }
-            Spacer(minLength: 4)
+            .buttonStyle(.plain)
+            Spacer(minLength: 0)
             Button {
                 if queuedInstall != nil {
                     onShowQueued()
@@ -3290,26 +3745,42 @@ private struct LCSourceAppGridCard: View {
                 }
             } label: {
                 Text(queuedTitle ?? (app.isInstallable ? actionTitle : "lc.sources.action.locked".loc))
-                    .bold()
-                    .foregroundColor(primaryColor == nil ? .accentColor : .white)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(buttonTextColor)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity)
-                    .frame(height: 32)
+                    .frame(height: 34)
             }
             .buttonStyle(BasicButtonStyle())
-            .background(
-                Capsule().fill(app.isInstallable ? (primaryColor ?? Color(uiColor: .tertiarySystemFill)) : Color.gray)
-            )
-            .clipShape(Capsule())
+            .background(buttonColor, in: Capsule())
         }
         .padding(12)
-        .frame(maxWidth: .infinity, minHeight: 196, maxHeight: .infinity, alignment: .topLeading)
-        .background {
-            RoundedRectangle(cornerSize: CGSize(width: 22, height: 22))
-                .fill(backgroundColor)
+        .frame(maxWidth: .infinity)
+        .frame(height: 150)
+        .background(colors.background, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .task(id: "\(app.id.uuidString)-\(dynamicColors)") {
+            guard dynamicColors, !hasDeclaredTint, let iconURL = app.iconURL else { return }
+            if let colors = await LCSourceCardColorCache.shared.colors(iconURL: iconURL) {
+                extracted = (appID: app.id, colors: colors)
+            }
         }
-        .contentShape(Rectangle())
-        .onTapGesture { onSelect() }
+    }
+
+    private var buttonColor: Color {
+        if !app.isInstallable {
+            return Color.gray
+        }
+        return colors.button
+    }
+
+    private var buttonTextColor: Color {
+        // The fallback button fill is a light system
+        // gray: accent text on it, white on a dynamic
+        // color (and on the locked gray).
+        if dynamicColors && (hasDeclaredTint || extractedColors != nil) {
+            return .white
+        }
+        return app.isInstallable ? .accentColor : .white
     }
 }
 
@@ -3436,49 +3907,53 @@ private struct LCSourceAppBanner: View {
 
     var body: some View {
         HStack {
-            HStack(alignment: .center, spacing: 12) {
-                SourceIconView(url: app.iconURL, sourceURL: sourceURL)
-                    .frame(width: 60, height: 60)
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 6) {
-                        Text(app.displayName)
-                            .font(.system(size: 16)).bold()
-                            .lineLimit(1)
-                        if app.isBeta {
-                            Text("lc.sources.badge.beta".loc.uppercased())
-                                .font(.system(size: 9, weight: .heavy))
-                                .foregroundColor(.white)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 3)
-                                .background(Capsule().fill(Color.orange))
+            // The leading area is its own plain button
+            // opening the detail page; the install button
+            // beside it is a sibling, so neither tap can
+            // swallow the other.
+            Button(action: onSelect) {
+                HStack(alignment: .center, spacing: 12) {
+                    SourceIconView(url: app.iconURL, sourceURL: sourceURL, targetPointSize: 60)
+                        .frame(width: 60, height: 60)
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 6) {
+                            Text(app.displayName)
+                                .font(.system(size: 16)).bold()
+                                .lineLimit(1)
+                            if app.isBeta {
+                                Text("lc.sources.badge.beta".loc.uppercased())
+                                    .font(.system(size: 9, weight: .heavy))
+                                    .foregroundColor(.white)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 3)
+                                    .background(Capsule().fill(Color.orange))
+                            }
+                            if !app.isInstallable {
+                                Text("lc.sources.badge.locked".loc)
+                                    .font(.system(size: 9, weight: .heavy))
+                                    .foregroundColor(.white)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 3)
+                                    .background(Capsule().fill(Color.gray))
+                            }
                         }
-                        if !app.isInstallable {
-                            Text("lc.sources.badge.locked".loc)
-                                .font(.system(size: 9, weight: .heavy))
-                                .foregroundColor(.white)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 3)
-                                .background(Capsule().fill(Color.gray))
-                        }
-                    }
-                    Text(metadataText)
-                        .font(.system(size: 12))
-                        .foregroundColor(textColor)
-                        .lineLimit(1)
-                    if !subtitleText.isEmpty {
-                        Text(subtitleText)
-                            .font(.system(size: 11))
+                        Text(metadataText)
+                            .font(.system(size: 12))
                             .foregroundColor(textColor)
                             .lineLimit(1)
+                        if !subtitleText.isEmpty {
+                            Text(subtitleText)
+                                .font(.system(size: 11))
+                                .foregroundColor(textColor)
+                                .lineLimit(1)
+                        }
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
-            // The leading area opens the detail page; the install button
-            // stays outside this tap target so it keeps installing.
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-            .onTapGesture { onSelect() }
+            .buttonStyle(.plain)
             Button {
                 if queuedInstall != nil {
                     onShowQueued()
@@ -3524,16 +3999,24 @@ private struct LCSourceAppBanner: View {
 struct SourceIconView: View {
     let url: URL?
     var sourceURL: URL? = nil
+    /// Display slot size in points. When set, the icon
+    /// is decoded and downscaled to the slot off the
+    /// main thread (see LCSourceIconThumbnailCache)
+    /// instead of letting the full-size image decode
+    /// at first draw.
+    var targetPointSize: CGFloat? = nil
 
     @State private var image: UIImage?
-    @State private var loadedURL: URL?
+    @State private var loadedKey: String?
 
-    init(url: URL?, sourceURL: URL? = nil) {
+    init(url: URL?, sourceURL: URL? = nil, targetPointSize: CGFloat? = nil) {
         self.url = url
         self.sourceURL = sourceURL
-        // Seed from the memory tier so a recreated cell shows
+        self.targetPointSize = targetPointSize
+        // Seed from the memory tiers so a recreated cell shows
         // the icon immediately instead of flashing placeholder.
-        _image = State(initialValue: LCSourceIconCache.shared.cachedImage(for: url))
+        _image = State(initialValue: LCSourceIconThumbnailCache.shared.cachedThumbnail(for: url, targetPointSize: targetPointSize)
+            ?? LCSourceIconCache.shared.cachedImage(for: url))
     }
 
     var body: some View {
@@ -3553,16 +4036,43 @@ struct SourceIconView: View {
     private func load() {
         guard let url else {
             image = nil
-            loadedURL = nil
+            loadedKey = nil
             return
         }
-        if loadedURL == url, image != nil { return }
-        loadedURL = url
+        let key = "\(url.absoluteString)@\(targetPointSize ?? 0)"
+        if loadedKey == key, image != nil { return }
+        loadedKey = key
+        if let thumbnail = LCSourceIconThumbnailCache.shared.cachedThumbnail(for: url, targetPointSize: targetPointSize) {
+            image = thumbnail
+            return
+        }
         LCSourceIconCache.shared.icon(for: url, sourceURL: sourceURL) { loaded in
             // Rows recycle: only take the icon if this view
             // still shows its URL.
-            if loadedURL == url {
+            guard loadedKey == key else { return }
+            guard let loaded else {
+                image = nil
+                return
+            }
+            guard let targetPointSize else {
                 image = loaded
+                return
+            }
+            // Decode + downscale off the main thread,
+            // then swap the placeholder for the prepared
+            // thumbnail (a full-size image set here would
+            // decode at first draw, on the main thread).
+            Task.detached(priority: .utility) {
+                let thumbnail = LCSourceIconThumbnailCache.shared.storeThumbnail(
+                    from: loaded,
+                    for: url,
+                    targetPointSize: targetPointSize
+                )
+                await MainActor.run {
+                    if loadedKey == key {
+                        image = thumbnail
+                    }
+                }
             }
         }
     }

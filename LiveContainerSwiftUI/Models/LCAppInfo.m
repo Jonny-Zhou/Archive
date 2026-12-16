@@ -70,6 +70,26 @@
             [_infoPlist writeBinToFile:[NSString stringWithFormat:@"%@/Info.plist", bundlePath] atomically:YES];
         }
 
+        // Materialize default-ON guest fixes into LCAppInfo.plist.
+        // The guest bootstrap (LCBootstrap) reads the plist file
+        // directly into guestAppInfo and TweakLoader checks the raw
+        // keys, so an absent key would read NO guest-side even
+        // though the getters above default to YES. Writing the
+        // defaults here (explicit stored values untouched) makes
+        // UI state and guest behavior agree.
+        bool defaultsMaterialized = false;
+        if(_info[@"fixFilePickerNew"] == nil) {
+            _info[@"fixFilePickerNew"] = @YES;
+            defaultsMaterialized = true;
+        }
+        if(_info[@"fixLocalNotification"] == nil) {
+            _info[@"fixLocalNotification"] = @YES;
+            defaultsMaterialized = true;
+        }
+        if(defaultsMaterialized) {
+            [self save];
+        }
+
         _autoSaveDisabled = false;
     }
     return self;
@@ -665,7 +685,10 @@
     if(_info[@"fixFilePickerNew"] != nil) {
         return [_info[@"fixFilePickerNew"] boolValue];
     } else {
-        return NO;
+        // Default ON when the user never touched the toggle.
+        // initWithBundlePath materializes this into _info so the
+        // guest-side raw LCAppInfo.plist read sees it too.
+        return YES;
     }
 }
 
@@ -678,7 +701,10 @@
     if(_info[@"fixLocalNotification"] != nil) {
         return [_info[@"fixLocalNotification"] boolValue];
     } else {
-        return NO;
+        // Default ON when the user never touched the toggle.
+        // initWithBundlePath materializes this into _info so the
+        // guest-side raw LCAppInfo.plist read sees it too.
+        return YES;
     }
 }
 
