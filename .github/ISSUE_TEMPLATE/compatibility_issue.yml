@@ -1,59 +1,59 @@
-name: Compatibility Issue
-description: This is for compatibility issues with apps.
+name: 兼容性问题
+description: 用于反馈应用的兼容性问题。
 labels: ["compatibility"]
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for taking the time to fill out this Compatibility Issue report! Before you continue filling out the report, please **[read our FAQ](https://livecontainer.github.io/docs/faq) and [search in GitHub Issues](https://github.com/khanhduytran0/LiveContainer/labels/compatibility) for the app you are experiencing issues with** in case it has already been reported.
+        感谢你花时间填写这份兼容性问题反馈！在继续填写之前，请先**[阅读我们的常见问题](https://livecontainer.github.io/docs/faq)，并[在 GitHub Issues 中搜索](https://github.com/khanhduytran0/LiveContainer/labels/compatibility)你遇到问题的应用**，以防它已经被反馈过。
         
   - type: textarea
     id: description
     attributes:
-      label: Describe the issue
-      description: What is the problem? How did you discover it?
-      placeholder: Please be concise with your explaination.
+      label: 问题描述
+      description: 问题是什么？你是怎么发现它的？
+      placeholder: 请简洁地说明。
     validations:
       required: true
   - type: textarea
     id: how-to-reproduce
     attributes:
-      label: Instructions to reproduce
-      description: Please include consistent instructions to reproduce the problem to make it easier for us to fix it.
+      label: 复现步骤
+      description: 请提供可以稳定复现该问题的步骤，方便我们修复。
     validations:
       required: true
   - type: input
     id: app-version
     attributes:
-      label: What version of LiveContainer and iOS are you using?
-      description: To retrieve LiveContainer version, go to LiveContainer settings, then scroll to the bottom of the page.
+      label: 你使用的 LiveContainer 和 iOS 版本？
+      description: 查看 LiveContainer 版本的方法：打开 LiveContainer 设置，滚动到页面底部。
     validations:
       required: true
   - type: checkboxes
     attributes:
-      label: Verify steps
+      label: 确认事项
       options:
-        - label: I downloaded LiveContainer from releases / actions section or LiveContainer's AltStore source.
-        - label: I have the latest LiveContainer.
-        - label: I installed LiveContainer through AltStore/SideStore/Impactor/iloader/TrollStore or I'm confident that I signed LiveContainer correctly with all required entitlements.
-        - label: I have tried to sideload the app normally through **free** sideloaders and I **did not** encounter the same problem
+        - label: 我是从 Releases / Actions 区或 LiveContainer 的 AltStore 软件源下载的 LiveContainer。
+        - label: 我使用的是最新版 LiveContainer。
+        - label: 我是通过 AltStore/SideStore/Impactor/iloader/TrollStore 安装的 LiveContainer，或者我确信自己已用全部所需权限正确签名了 LiveContainer。
+        - label: 我已经尝试用**免费**侧载工具正常侧载该应用，并且**没有**遇到同样的问题
     validations:
       required: true
   - type: textarea
     id: app-name
     attributes:
-      label: The name, version the app having issues
-      description: Please put the **exact** name and version of the app having issues here. If the app is open-source please also provide link to the repo.
+      label: 出问题应用的名称和版本
+      description: 请在此填写出问题应用的**确切**名称和版本。如果该应用是开源的，也请提供仓库链接。
   - type: textarea
     id: crash-log
     attributes:
-      label: Crash Log
-      description: If a crash happened, please upload the crash log in iOS settings - Privacy Security - Analytics Improvements - Analytics Data - Search LiveContainer/LiveProcess. **Do not copy and paste.** Instead, please change .ips to .txt and upload it. If you are certain no crash report is produced, type "no crash report is produced".
+      label: 崩溃日志
+      description: 如果发生了崩溃，请上传 iOS 设置 - 隐私与安全 - 分析与改进 - 分析数据 中搜索 LiveContainer/LiveProcess 得到的崩溃日志。**不要复制粘贴。**请将 .ips 改为 .txt 后上传。如果你确信没有产生崩溃报告，请填写「没有产生崩溃报告」。
     validations:
       required: true
 
   - type: textarea
     id: other-info
     attributes:
-      label: Other
-      description: If you have any other info that might be useful, or if you found a workaround, please put it here.
+      label: 其他
+      description: 如果你有其他可能有用的信息，或者找到了临时解决办法，请写在这里。
