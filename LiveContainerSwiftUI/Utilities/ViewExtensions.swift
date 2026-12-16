@@ -64,13 +64,14 @@ extension View {
         self.modifier(RainbowAnimation())
     }
 
-    /// Native tab bar minimizing while scrolling down (iOS 26+). The
-    /// setting defaults to off, which pins the behavior to .never so the
-    /// tab bar stays put exactly like before.
+    /// Native tab bar minimizing while scrolling down (iOS 26+).
+    /// Only applied while the setting is on: with it off the
+    /// tab bar keeps the exact system default behavior it had
+    /// before this setting existed.
     @ViewBuilder
     func tabBarMinimizeOnScroll(_ enabled: Bool) -> some View {
-        if #available(iOS 26.0, *) {
-            self.tabBarMinimizeBehavior(enabled ? .onScrollDown : .never)
+        if #available(iOS 26.0, *), enabled {
+            self.tabBarMinimizeBehavior(.onScrollDown)
         } else {
             self
         }

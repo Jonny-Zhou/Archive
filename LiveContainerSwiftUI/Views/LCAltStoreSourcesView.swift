@@ -569,6 +569,10 @@ final class AltStoreSourcesViewModel: ObservableObject {
         var source: AltStoreSource?
         var isLoading: Bool
         var error: String?
+        /// Bumped whenever a freshly decoded payload is
+        /// published, so derived lists can tell the
+        /// content changed without re-scanning every app.
+        var contentStamp: Double = 0
         
         init(url: URL, isLoading: Bool = false, source: AltStoreSource? = nil, error: String? = nil) {
             self.url = url
@@ -794,6 +798,7 @@ final class AltStoreSourcesViewModel: ObservableObject {
                     return
                 }
                 sources[publishIndex].source = decoded
+                sources[publishIndex].contentStamp = Date().timeIntervalSince1970
                 sources[publishIndex].isLoading = false
                 sources[publishIndex].error = nil
                 storeCache(data, meta: newMeta, for: url)
@@ -835,6 +840,7 @@ final class AltStoreSourcesViewModel: ObservableObject {
                           let index = self.sources.firstIndex(where: { $0.url == url }),
                           self.sources[index].source == nil else { return }
                     self.sources[index].source = decoded
+                    self.sources[index].contentStamp = Date().timeIntervalSince1970
                 }
             }
         }
@@ -1615,6 +1621,14 @@ struct LCSourcesView: View {
 
     @State private var isViewAppeared = false
 
+    /// Flat-mode entries, computed off the main thread
+    /// and cached: flattening and sorting tens of
+    /// thousands of apps inside `body` stalled every
+    /// tab switch (the whole tab view re-renders when
+    /// the selection changes), which also smeared the
+    /// tab bar's glass selection animation.
+    @State private var cachedFlatEntries: [FlatSourceApp] = []
+
     var body: some View {
         NavigationView {
             Group {
@@ -1800,6 +1814,9 @@ struct LCSourcesView: View {
             sharedModel.deepLink = nil
             handleURL(url: link)
         }
+        .task(id: flatCacheKey) {
+            await refreshFlatEntries()
+        }
     }
     
     /// Menu title for a two-option toggle row: both
@@ -1822,7 +1839,7 @@ struct LCSourcesView: View {
                     ],
                     spacing: 12
                 ) {
-                    ForEach(flatEntries) { entry in
+                    ForEach(cachedFlatEntries) { entry in
                         LCSourceAppGridCard(
                             app: entry.app,
                             source: entry.source,
@@ -1845,7 +1862,7 @@ struct LCSourcesView: View {
                 .padding(.vertical)
             } else {
                 LazyVStack(spacing: 12) {
-                    ForEach(flatEntries) { entry in
+                    ForEach(cachedFlatEntries) { entry in
                         VStack(alignment: .leading, spacing: 4) {
                             HStack(alignment: .firstTextBaseline, spacing: 8) {
                                 Text(entry.sourceName)
@@ -1880,7 +1897,7 @@ struct LCSourcesView: View {
                 .padding(.vertical)
             }
 
-            if flatEntries.isEmpty {
+            if cachedFlatEntries.isEmpty {
                 if displayMode == .updatable && !isFiltering {
                     noUpdatesView
                 } else {
@@ -1950,39 +1967,58 @@ struct LCSourcesView: View {
         }
     }
 
-    /// Every app from every source in one list. Search
-    /// filtering applies the same way as in grouped
-    /// mode; ordering depends on the flat mode.
-    private var flatFilteredApps: [FlatSourceApp] {
-        var entries: [FlatSourceApp] = []
-        for item in viewModel.sources {
-            // Sources hidden from "all" stay out of every
-            // flat category, search included.
-            guard let source = item.source,
-                  !viewModel.isHiddenFromAll(item) else { continue }
-            for app in filteredApps(for: item) {
-                entries.append(FlatSourceApp(app: app, source: source))
-            }
-        }
-        return entries
+    /// Everything the flat list depends on, folded into
+    /// one string: recomputation runs only when one of
+    /// these actually changes, never per render.
+    private var flatCacheKey: String {
+        var parts: [String] = [
+            displayMode.rawValue,
+            searchContext.debouncedQuery,
+            viewModel.hiddenFromAllURLs.map { $0.absoluteString }.sorted().joined(separator: ","),
+            viewModel.sources.map {
+                "\($0.id.absoluteString)|\($0.contentStamp)|\($0.source?.apps.count ?? -1)"
+            }.joined(separator: ","),
+        ]
+        let installed = sharedModel.apps + sharedModel.hiddenApps + sharedModel.arm32EmuApps
+        parts.append(installed.map { "\($0.bundleIdentifier)|\($0.version)" }.joined(separator: ","))
+        return parts.joined(separator: "#")
     }
 
-    /// Newest version date first; apps without a date
-    /// go last, ties fall back to name order.
-    private func sortedByRecentUpdate(_ entries: [FlatSourceApp]) -> [FlatSourceApp] {
-        entries.sorted { lhs, rhs in
-            switch (lhs.latestReleaseDate, rhs.latestReleaseDate) {
-            case let (left?, right?):
-                if left != right { return left > right }
-            case (_?, nil):
-                return true
-            case (nil, _?):
-                return false
-            case (nil, nil):
-                break
-            }
-            return lhs.app.name.localizedStandardCompare(rhs.app.name) == .orderedAscending
+    private struct InstalledAppSnapshot {
+        let bundleIdentifier: String
+        let displayName: String
+        let version: String
+    }
+
+    /// Rebuilds the cached flat entries off the main
+    /// thread. The previous entries stay on screen
+    /// until the new ones land, so a recompute never
+    /// blanks the list mid-scroll.
+    private func refreshFlatEntries() async {
+        guard displayMode != .grouped else { return }
+        let mode = displayMode
+        let query = searchContext.debouncedQuery
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let hiddenFromAll = viewModel.hiddenFromAllURLs
+        let items = viewModel.sources
+        let installed = (sharedModel.apps + sharedModel.hiddenApps + sharedModel.arm32EmuApps).map {
+            InstalledAppSnapshot(
+                bundleIdentifier: $0.bundleIdentifier,
+                displayName: $0.displayName,
+                version: $0.version
+            )
         }
+        let entries = await Task.detached(priority: .userInitiated) {
+            Self.computeFlatEntries(
+                items: items,
+                mode: mode,
+                query: query,
+                hiddenFromAll: hiddenFromAll,
+                installed: installed
+            )
+        }.value
+        if Task.isCancelled { return }
+        cachedFlatEntries = entries
     }
 
     /// Flat list for the current mode: 全部软件 by app
@@ -1990,15 +2026,33 @@ struct LCSourcesView: View {
     /// all sources, 可更新 only installed apps whose
     /// source latest version is newer (same install-state
     /// judgement as the row button), also newest first.
-    private var flatEntries: [FlatSourceApp] {
-        switch displayMode {
+    /// Runs off the main thread; sort keys are computed
+    /// once per app instead of inside the comparator.
+    private static func computeFlatEntries(
+        items: [AltStoreSourcesViewModel.SourceItem],
+        mode: LCSourcesDisplayMode,
+        query: String,
+        hiddenFromAll: Set<URL>,
+        installed: [InstalledAppSnapshot]
+    ) -> [FlatSourceApp] {
+        var entries: [FlatSourceApp] = []
+        let lowerQuery = query.lowercased()
+        for item in items {
+            // Sources hidden from "all" stay out of every
+            // flat category, search included.
+            guard let source = item.source,
+                  !hiddenFromAll.contains(item.url) else { continue }
+            let apps = query.isEmpty
+                ? source.apps
+                : source.apps.filter { $0.searchHaystack.contains(lowerQuery) }
+            for app in apps {
+                entries.append(FlatSourceApp(app: app, source: source))
+            }
+        }
+
+        switch mode {
         case .allApps:
-            // Name order with the sort keys computed
-            // once per app: the big sources carry tens
-            // of thousands of apps, and comparing
-            // localized names inside the sort would
-            // redo that work on every comparison.
-            return flatFilteredApps
+            return entries
                 .map { (key: $0.app.name.lowercased(), sourceKey: $0.sourceName.lowercased(), entry: $0) }
                 .sorted {
                     if $0.key != $1.key { return $0.key < $1.key }
@@ -2006,16 +2060,169 @@ struct LCSourcesView: View {
                 }
                 .map { $0.entry }
         case .recentUpdates:
-            return sortedByRecentUpdate(flatFilteredApps)
+            return sortedByRecentUpdate(entries)
         case .updatable:
-            return sortedByRecentUpdate(flatFilteredApps.filter { entry in
-                if case .update = installState(for: entry.app) {
-                    return true
-                }
-                return false
-            })
+            let index = InstalledIndex(installed: installed)
+            return sortedByRecentUpdate(entries.filter { index.isUpdatable(app: $0.app) })
         case .grouped:
             return []
+        }
+    }
+
+    /// Newest version date first; apps without a date
+    /// go last, ties fall back to name order. Dates and
+    /// name keys are computed once per entry: reading
+    /// them inside the comparator re-scanned every
+    /// app's versions on every comparison.
+    private static func sortedByRecentUpdate(_ entries: [FlatSourceApp]) -> [FlatSourceApp] {
+        entries
+            .map { (date: $0.latestReleaseDate, nameKey: $0.app.name.lowercased(), entry: $0) }
+            .sorted { lhs, rhs in
+                switch (lhs.date, rhs.date) {
+                case let (left?, right?):
+                    if left != right { return left > right }
+                case (_?, nil):
+                    return true
+                case (nil, _?):
+                    return false
+                case (nil, nil):
+                    break
+                }
+                return lhs.nameKey < rhs.nameKey
+            }
+            .map { $0.entry }
+    }
+
+    /// Installed-app matching for the 可更新 category,
+    /// mirroring `installState(for:)` (bundle-identifier
+    /// match, then the name fallback) with the
+    /// normalized names computed once instead of per
+    /// source app.
+    private struct InstalledIndex {
+        private struct Installed {
+            let bundleIdentifier: String
+            let lastComponent: String
+            let normalizedNames: [String]
+            let version: String
+        }
+
+        private let installed: [Installed]
+
+        init(installed: [InstalledAppSnapshot]) {
+            self.installed = installed.map { snapshot in
+                Installed(
+                    bundleIdentifier: snapshot.bundleIdentifier.lowercased(),
+                    lastComponent: Self.normalized(
+                        snapshot.bundleIdentifier.components(separatedBy: ".").last ?? ""
+                    ),
+                    normalizedNames: [
+                        Self.normalized(snapshot.displayName),
+                        Self.normalized(
+                            snapshot.bundleIdentifier.components(separatedBy: ".").last ?? ""
+                        ),
+                    ],
+                    version: snapshot.version
+                )
+            }
+        }
+
+        private static func normalized(_ name: String) -> String {
+            name.lowercased().filter { $0.isLetter || $0.isNumber }
+        }
+
+        private static func prefixMatches(_ lhs: String, _ rhs: String) -> Bool {
+            let shorter = min(lhs.count, rhs.count)
+            guard shorter >= 4 else { return false }
+            return lhs.hasPrefix(rhs) || rhs.hasPrefix(lhs)
+        }
+
+        private enum MatchState {
+            case install
+            case update
+            case open
+        }
+
+        /// True when the row button would show "update",
+        /// following the same two-step judgement as
+        /// `installState(for:)`: bundle-identifier state
+        /// first, and only an "install" verdict falls
+        /// through to the name-matched state.
+        func isUpdatable(app: AltStoreSourceApp) -> Bool {
+            switch bundleIdentifierState(app: app) {
+            case .update:
+                return true
+            case .open:
+                return false
+            case .install:
+                return nameMatchedState(app: app) == .update
+            }
+        }
+
+        /// Mirrors `SharedModel.sourceInstallState`.
+        private func bundleIdentifierState(app: AltStoreSourceApp) -> MatchState {
+            let latestVersion = app.latestVersion?.version
+            let target = app.bundleIdentifier.lowercased()
+            let matches = installed.filter { $0.bundleIdentifier == target }
+            let targetLastComponent = Self.normalized(
+                app.bundleIdentifier.components(separatedBy: ".").last ?? ""
+            )
+            let targetName = Self.normalized(app.name)
+            let fallbackMatches = installed.filter { candidate in
+                guard candidate.bundleIdentifier != target,
+                      targetLastComponent.count >= 4,
+                      candidate.lastComponent == targetLastComponent else {
+                    return false
+                }
+                return Self.prefixMatches(candidate.normalizedNames[0], targetName)
+            }
+            guard !matches.isEmpty || !fallbackMatches.isEmpty else {
+                return .install
+            }
+            guard let latestVersion, !latestVersion.isEmpty else {
+                return matches.isEmpty ? .install : .update
+            }
+            // Unorderable latest version (commit hash):
+            // installed means open, never update.
+            guard LCVersionCompare.hasComparableCore(latestVersion) else {
+                return .open
+            }
+            for match in matches + fallbackMatches {
+                guard let result = LCVersionCompare.compare(match.version, latestVersion) else {
+                    continue
+                }
+                if result == .orderedSame || result == .orderedDescending {
+                    return .open
+                }
+            }
+            return matches.isEmpty ? .install : .update
+        }
+
+        /// Mirrors `SharedModel.nameMatchedInstallState`.
+        private func nameMatchedState(app: AltStoreSourceApp) -> MatchState {
+            let latestVersion = app.latestVersion?.version
+            let targetName = Self.normalized(app.name)
+            guard !targetName.isEmpty else { return .install }
+            let matches = installed.filter { candidate in
+                candidate.normalizedNames.contains { name in
+                    !name.isEmpty && (name == targetName || Self.prefixMatches(name, targetName))
+                }
+            }
+            guard !matches.isEmpty else { return .install }
+            guard let latestVersion, !latestVersion.isEmpty else {
+                return .update
+            }
+            guard LCVersionCompare.hasComparableCore(latestVersion) else {
+                return .open
+            }
+            for match in matches {
+                guard let result = LCVersionCompare.compare(match.version, latestVersion) else {
+                    continue
+                }
+                if result == .orderedSame || result == .orderedDescending {
+                    return .open
+                }
+            }
+            return .update
         }
     }
 
