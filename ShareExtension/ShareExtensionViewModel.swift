@@ -59,7 +59,7 @@ final class ShareExtensionViewModel: ObservableObject {
     }
 
     func cancelRequest() {
-        currentContext?.cancelRequest(withError: ShareExtensionError("Cancelled"))
+        currentContext?.cancelRequest(withError: ShareExtensionError("lc.share.cancelled".loc))
     }
 
     func unlockHiddenApps() async {

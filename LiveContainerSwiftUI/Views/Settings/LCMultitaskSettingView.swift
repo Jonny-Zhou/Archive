@@ -11,6 +11,7 @@ struct LCMultitaskSettingView: View {
     @AppStorage("LCMultitaskMode", store: LCUtils.appGroupUserDefault) var multitaskMode: MultitaskMode = .virtualWindow
     @AppStorage("LCLaunchInMultitaskMode") var launchInMultitaskMode = false
     @AppStorage("LCLaunchMultitaskMaximized") var launchMultitaskMaximized = false
+    @AppStorage("LCMultitaskHideWindowBar", store: LCUtils.appGroupUserDefault) var hideWindowBar = false
     @AppStorage("LCMultitaskBottomWindowBar", store: LCUtils.appGroupUserDefault) var bottomWindowBar = false
     @AppStorage("LCAutoEndPiP", store: LCUtils.appGroupUserDefault) var autoEndPiP = false
     @AppStorage("LCSkipTerminatedScreen", store: LCUtils.appGroupUserDefault) var skipTerminatedScreen = false
@@ -54,6 +55,9 @@ struct LCMultitaskSettingView: View {
                         Toggle(isOn: $restartTerminatedApp) {
                             Text("lc.settings.restartTerminatedApp".loc)
                         }
+                    }
+                    Toggle(isOn: $hideWindowBar) {
+                        Text("lc.settings.hideWindowBar".loc)
                     }
                     Toggle(isOn: $bottomWindowBar) {
                         Text("lc.settings.bottomWindowBar".loc)

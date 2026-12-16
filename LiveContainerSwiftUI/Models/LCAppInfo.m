@@ -6,7 +6,12 @@
 #import "LCAppInfo.h"
 #import "LCUtils.h"
 #import "../../LiveContainer/LCSharedUtils.h"
+#import "../../LiveContainer/Localization.h"
 
+
+@interface LCAppInfo ()
+- (bool)applyGameModePlistKeys;
+@end
 
 @implementation LCAppInfo
 
@@ -105,7 +110,7 @@
     } else if (_infoPlist[@"CFBundleExecutable"]) {
         return _infoPlist[@"CFBundleExecutable"];
     } else {
-        return @"App Corrupted, Please Reinstall This App";
+        return @"lc.appInfo.corrupted".loc;
     }
 }
 
@@ -117,7 +122,7 @@
     if(version) {
         return version;
     } else {
-        return @"Unknown";
+        return @"lc.common.unknown".loc;
     }
 }
 
@@ -175,6 +180,31 @@
     return _info;
 }
 
+// Alternate icon chosen inside the guest app. The guest-side hook
+// stores the chosen icon as LCAltIcon.png in the guest bundle; when
+// present it takes the place of the generated primary icon.
+- (UIImage*)selectedAlternateIconWithBorder:(BOOL)hasBorder {
+    NSString* path = [_bundlePath stringByAppendingPathComponent:@"LCAltIcon.png"];
+    UIImage* image = [UIImage imageWithContentsOfFile:path];
+    if(!image || !hasBorder) {
+        return image;
+    }
+    CGSize size = image.size;
+    UIGraphicsImageRendererFormat* format = [UIGraphicsImageRendererFormat preferredFormat];
+    format.scale = 1;
+    UIGraphicsImageRenderer* renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size format:format];
+    return [renderer imageWithActions:^(UIGraphicsImageRendererContext * _Nonnull context) {
+        CGRect rect = CGRectMake(0, 0, size.width, size.height);
+        CGFloat radius = size.width * 0.2237;
+        UIBezierPath* mask = [UIBezierPath bezierPathWithRoundedRect:rect cornerRadius:radius];
+        [mask addClip];
+        [image drawInRect:rect];
+        [[UIColor colorWithWhite:1 alpha:0.08] setStroke];
+        mask.lineWidth = 1;
+        [mask stroke];
+    }];
+}
+
 - (UIImage*)iconIsDarkIcon:(BOOL)isDarkIcon {
     // if icon is already loaded in memory, return it
     if(_cachedIcon && !isDarkIcon) {
@@ -200,7 +230,10 @@
     
     // generate and save icon cache to disk
     if(!uiIcon) {
-        uiIcon = [UIImage generateIconForBundleURL:[NSURL fileURLWithPath:_bundlePath] style:isDarkIcon hasBorder:YES];
+        uiIcon = [self selectedAlternateIconWithBorder:YES];
+        if(!uiIcon) {
+            uiIcon = [UIImage generateIconForBundleURL:[NSURL fileURLWithPath:_bundlePath] style:isDarkIcon hasBorder:YES];
+        }
         saveCGImage([uiIcon CGImage], cachedIconUrl);
     }
     
@@ -227,7 +260,10 @@
 }
 
 - (UIImage *)generateLiveContainerWrappedIconWithStyle:(GeneratedIconStyle)style {
-    UIImage* icon = [UIImage generateIconForBundleURL:[NSURL fileURLWithPath:_bundlePath] style:style hasBorder:NO];
+    UIImage* icon = [self selectedAlternateIconWithBorder:NO];
+    if(!icon) {
+        icon = [UIImage generateIconForBundleURL:[NSURL fileURLWithPath:_bundlePath] style:style hasBorder:NO];
+    }
     if (![NSUserDefaults.standardUserDefaults boolForKey:@"LCFrameShortcutIcons"]) {
         return icon;
     }
@@ -260,7 +296,7 @@
         @"IgnoreManifestScope": @YES,
         @"IsRemovable": @YES,
         @"Label": self.displayName,
-        @"PayloadDescription": [NSString stringWithFormat:@"Web Clip for launching %@ (%@) in LiveContainer", self.displayName, self.bundlePath.lastPathComponent],
+        @"PayloadDescription": [NSString stringWithFormat:@"lc.webClip.description %@ %@".loc, self.displayName, self.bundlePath.lastPathComponent],
         @"PayloadDisplayName": self.displayName,
         @"PayloadIdentifier": self.bundleIdentifier,
         @"PayloadType": @"com.apple.webClip.managed",
@@ -272,7 +308,7 @@
     };
     return @{
         @"ConsentText": @{
-            @"default": [NSString stringWithFormat:@"This profile installs a web clip which opens %@ (%@) in LiveContainer", self.displayName, self.bundlePath.lastPathComponent]
+            @"default": [NSString stringWithFormat:@"lc.webClip.consent %@ %@".loc, self.displayName, self.bundlePath.lastPathComponent]
         },
         @"PayloadContent": @[payload],
         @"PayloadDescription": payload[@"PayloadDescription"],
@@ -339,7 +375,7 @@
         });
         is32bit = !has64bitSlice;
         if (isEncrypted) {
-            error = @"The app you tried to install is encrypted. Please provide decrypted app.";
+            error = @"lc.appInfo.encrypted".loc;
         }
         if (error) {
             [NSUserDefaults.standardUserDefaults removeObjectForKey:@"SigningInProgress"];
@@ -363,6 +399,14 @@
         info[@"LCPatchRevision"] = @(currentPatchRev);
         forceSign = true;
         
+        [self save];
+    }
+
+    // Apply the game mode keys before signing so a changed Info.plist is
+    // covered by the signature below instead of invalidating it.
+    if([self applyGameModePlistKeys] || [_info[@"LCGameModeNeedsResign"] boolValue]) {
+        forceSign = true;
+        [_info removeObjectForKey:@"LCGameModeNeedsResign"];
         [self save];
     }
 
@@ -438,7 +482,7 @@
             }
         });
         if (!error && (!hasARM64 || encrypted)) {
-            error = [NSString stringWithFormat:@"%@ requires a decrypted arm64 executable", name];
+            error = [NSString stringWithFormat:@"lc.appInfo.extensionNeedsDecrypted %@".loc, name];
         }
         if (!error && ![fm replaceItemAtURL:[NSURL fileURLWithPath:path] withItemAtURL:[NSURL fileURLWithPath:temporaryPath] backupItemName:nil options:0 resultingItemURL:nil error:&fileError]) {
             error = fileError.localizedDescription;
@@ -824,6 +868,66 @@
         _info[@"spoofSDKVersion"] = [NSNumber numberWithUnsignedInt:sdkVersion];
     }
     [self save];
+}
+
+- (bool)gameMode {
+    return [_info[@"gameMode"] boolValue];
+}
+
+- (void)setGameMode:(bool)gameMode {
+    _info[@"gameMode"] = @(gameMode);
+    if([self applyGameModePlistKeys]) {
+        _info[@"LCGameModeNeedsResign"] = @YES;
+    }
+    [self save];
+}
+
+// Writes or restores the game mode keys in the guest's Info.plist.
+// Returns YES when the file changed. The guest's original values are
+// recorded on first enable so turning the setting off restores them
+// exactly (including "key absent").
+- (bool)applyGameModePlistKeys {
+    if(!_infoPlist || _infoPlist.count == 0) {
+        return NO;
+    }
+    NSArray<NSString *> *keys = @[@"GCSupportsGameMode", @"LSSupportsGameMode"];
+    bool changed = NO;
+    if(self.gameMode) {
+        if(!_info[@"LCGameModeOriginalValues"]) {
+            NSMutableDictionary *originalValues = [NSMutableDictionary dictionary];
+            for(NSString *key in keys) {
+                originalValues[key] = _infoPlist[key] ?: [NSNull null];
+            }
+            _info[@"LCGameModeOriginalValues"] = originalValues;
+        }
+        for(NSString *key in keys) {
+            if(![_infoPlist[key] isEqual:@YES]) {
+                _infoPlist[key] = @YES;
+                changed = YES;
+            }
+        }
+    } else {
+        NSDictionary *originalValues = _info[@"LCGameModeOriginalValues"];
+        if(originalValues) {
+            for(NSString *key in keys) {
+                id originalValue = originalValues[key];
+                if(!originalValue || originalValue == [NSNull null]) {
+                    if(_infoPlist[key]) {
+                        [_infoPlist removeObjectForKey:key];
+                        changed = YES;
+                    }
+                } else if(![_infoPlist[key] isEqual:originalValue]) {
+                    _infoPlist[key] = originalValue;
+                    changed = YES;
+                }
+            }
+            [_info removeObjectForKey:@"LCGameModeOriginalValues"];
+        }
+    }
+    if(changed) {
+        [_infoPlist writeBinToFile:[NSString stringWithFormat:@"%@/Info.plist", _bundlePath] atomically:YES];
+    }
+    return changed;
 }
 
 - (NSDate*)lastLaunched {

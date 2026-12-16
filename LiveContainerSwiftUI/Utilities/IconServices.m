@@ -278,6 +278,85 @@ CGImageRef loadCGImageFromURL(NSURL *url) {
     return image;
 }
 
+// Minimal CoreUI catalog interface used only for the fallback path
+// below. Everything is resolved at runtime so a missing class or
+// selector simply yields no fallback icon.
+@interface CUICatalog : NSObject
+- (instancetype)initWithURL:(NSURL*)url error:(NSError**)error;
+- (UIImage*)imageWithName:(NSString*)name scaleFactor:(CGFloat)scaleFactor;
+@end
+
+// Reads the primary icon name declared by a bundle, falling back to
+// the conventional asset name when the plist does not declare one.
+static NSString* LCPrimaryIconNameForBundleURL(NSURL* url) {
+    NSDictionary* info = [NSDictionary dictionaryWithContentsOfURL:[url URLByAppendingPathComponent:@"Info.plist"]];
+    for(NSString* key in @[@"CFBundleIcons", @"CFBundleIcons~ipad"]) {
+        NSDictionary* icons = info[key];
+        if(![icons isKindOfClass:NSDictionary.class]) continue;
+        NSDictionary* primary = icons[@"CFBundlePrimaryIcon"];
+        if(![primary isKindOfClass:NSDictionary.class]) continue;
+        NSString* name = primary[@"CFBundleIconName"];
+        if([name isKindOfClass:NSString.class] && name.length > 0) return name;
+        NSArray* files = primary[@"CFBundleIconFiles"];
+        if([files isKindOfClass:NSArray.class]) {
+            for(id file in files) {
+                if([file isKindOfClass:NSString.class] && [file length] > 0) return file;
+            }
+        }
+    }
+    NSString* topLevelName = info[@"CFBundleIconName"];
+    if([topLevelName isKindOfClass:NSString.class] && topLevelName.length > 0) return topLevelName;
+    return @"AppIcon";
+}
+
+// Extracts an icon image from a bundle's Assets.car by asset name.
+// Returns nil when the catalog or the named asset is unavailable.
+static UIImage* LCIconImageFromAssetsCar(NSURL* bundleURL, NSString* iconName) {
+    if(!bundleURL || iconName.length == 0) return nil;
+    NSURL* catalogURL = [bundleURL URLByAppendingPathComponent:@"Assets.car"];
+    if(![NSFileManager.defaultManager fileExistsAtPath:catalogURL.path]) return nil;
+
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        dlopen("/System/Library/PrivateFrameworks/CoreUI.framework/CoreUI", RTLD_LAZY|RTLD_GLOBAL);
+    });
+    Class catalogClass = PrivClass(CUICatalog);
+    if(!catalogClass) return nil;
+    if(![catalogClass instancesRespondToSelector:@selector(initWithURL:error:)] ||
+       ![catalogClass instancesRespondToSelector:@selector(imageWithName:scaleFactor:)]) {
+        return nil;
+    }
+    CUICatalog* catalog = [[catalogClass alloc] initWithURL:catalogURL error:nil];
+    if(!catalog) return nil;
+    UIImage* image = [catalog imageWithName:iconName scaleFactor:UIScreen.mainScreen.scale];
+    return image;
+}
+
+// Fallback used when IconServices produces no image for a bundle
+// (for example when the icon only exists inside Assets.car and the
+// bundle record cannot be synthesized). Applies the same rounded
+// mask as the bordered IconServices output when hasBorder is set.
+static UIImage* LCFallbackIconForBundleURL(NSURL* url, BOOL hasBorder) {
+    UIImage* image = LCIconImageFromAssetsCar(url, LCPrimaryIconNameForBundleURL(url));
+    if(!image) return nil;
+    if(!hasBorder) return image;
+    CGSize size = image.size;
+    if(size.width <= 0 || size.height <= 0) return image;
+    UIGraphicsImageRendererFormat* format = [UIGraphicsImageRendererFormat preferredFormat];
+    format.scale = image.scale;
+    UIGraphicsImageRenderer* renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size format:format];
+    return [renderer imageWithActions:^(UIGraphicsImageRendererContext * _Nonnull context) {
+        CGRect rect = CGRectMake(0, 0, size.width, size.height);
+        CGFloat radius = size.width * 0.2237;
+        UIBezierPath* mask = [UIBezierPath bezierPathWithRoundedRect:rect cornerRadius:radius];
+        [mask addClip];
+        [image drawInRect:rect];
+        [[UIColor colorWithWhite:1 alpha:0.08] setStroke];
+        mask.lineWidth = 1;
+        [mask stroke];
+    }];
+}
+
 @implementation UIImage(LiveContainer)
 + (instancetype)generateIconForBundleURL:(NSURL*)url style:(GeneratedIconStyle)style hasBorder:(BOOL)hasBorder {
     static dispatch_once_t onceToken;
@@ -341,9 +420,15 @@ CGImageRef loadCGImageFromURL(NSURL *url) {
     
     IFImage* ifImage = [request generateImageReturningRecordIdentifiers:nil];
     CGImageRef imageRef = [ifImage CGImage];
-    
+
     if(style == Original) {
         [iconsNeedToGenerateOriginalIcon removeObject:icon];
+    }
+
+    if(!imageRef) {
+        // IconServices could not produce an image for this bundle;
+        // fall back to extracting the icon from its Assets.car.
+        return LCFallbackIconForBundleURL(url, hasBorder);
     }
 
     return [UIImage imageWithCGImage:imageRef];

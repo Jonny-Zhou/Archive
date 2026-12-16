@@ -12,11 +12,32 @@ import UserNotifications
 @available(iOS 17.0, *)
 func performIntentRefresh(identifier: String, mangledTypeName: String, intentProgress: Progress) async throws {
     intentProgress.totalUnitCount = 100
-    if UserDefaults.isSideStore() {
-        try await SideStoreIntentCaller.shared.callRefreshIntent(mangledTypeName: mangledTypeName)
-    } else {
-        RefreshHandler.shared.progress = intentProgress
-        try await RefreshHandler.shared.startRefresh(identifier: identifier, mangledName: mangledTypeName)
+    do {
+        if UserDefaults.isSideStore() {
+            try await SideStoreIntentCaller.shared.callRefreshIntent(mangledTypeName: mangledTypeName)
+        } else {
+            RefreshHandler.shared.progress = intentProgress
+            try await RefreshHandler.shared.startRefresh(identifier: identifier, mangledName: mangledTypeName)
+        }
+    } catch {
+        // Background runs (widget, scheduled shortcut) have no
+        // surface for a thrown intent error, so a failed refresh
+        // would otherwise go unnoticed until apps expire. Post a
+        // local notification with the reason, then rethrow so
+        // foreground callers still see the error as before. This
+        // only reports the failure; it does not retry anything.
+        NSLog("[LC] SideStore refresh failed: \(error.localizedDescription)")
+        let content = UNMutableNotificationContent()
+        content.title = NSLocalizedString("lc.sidestore.refreshFailedTitle", comment: "")
+        content.body = error.localizedDescription
+        content.sound = .default
+        let request = UNNotificationRequest(identifier: "lc.sidestore.refreshFailed.\(UUID().uuidString)", content: content, trigger: nil)
+        UNUserNotificationCenter.current().add(request) { notificationError in
+            if let notificationError {
+                NSLog("[LC] Failed to post SideStore refresh failure notification: \(notificationError)")
+            }
+        }
+        throw error
     }
 }
 
@@ -89,20 +110,30 @@ class RefreshHandler: NSObject, RefreshServer {
         }
         
         if listener == nil {
+            // Returning silently here would report a successful
+            // refresh that never happened; surface the failure.
             guard let listener = startAnonymousListener(self) else {
-                return
+                NSLog("[LC] SideStore refresh: failed to start XPC listener")
+                throw NSError(domain: "SideStore", code: 1, userInfo: [NSLocalizedDescriptionKey: NSLocalizedString("lc.sidestore.notReady", comment: "")])
             }
             self.listener = listener
         }
         guard let listener = self.listener else {
-            return
+            throw NSError(domain: "SideStore", code: 1, userInfo: [NSLocalizedDescriptionKey: NSLocalizedString("lc.sidestore.notReady", comment: "")])
         }
 
         // launch SideStore if it's not running
         if (sideStorePid <= 0 || getpgid(sideStorePid) <= 0) && launchContinuation == nil {
-            let lcHome = String(cString:getenv("LC_HOME_PATH"))
+            guard let lcHomePtr = getenv("LC_HOME_PATH") else {
+                NSLog("[LC] SideStore refresh: LC_HOME_PATH is not set")
+                throw NSError(domain: "SideStore", code: 1, userInfo: [NSLocalizedDescriptionKey: NSLocalizedString("lc.sidestore.homeMissing", comment: "")])
+            }
+            let lcHome = String(cString: lcHomePtr)
             let sideStoreHomeURL = URL(fileURLWithPath: lcHome).appendingPathComponent("Documents/SideStore")
-            let bookmarkData = bookmarkForURL(sideStoreHomeURL)!
+            guard let bookmarkData = bookmarkForURL(sideStoreHomeURL) else {
+                NSLog("[LC] SideStore refresh: failed to create bookmark for \(sideStoreHomeURL.path)")
+                throw NSError(domain: "SideStore", code: 1, userInfo: [NSLocalizedDescriptionKey: NSLocalizedString("lc.sidestore.homeMissing", comment: "")])
+            }
 
             // start LiveProcess
             let extensionItem = NSExtensionItem()
@@ -127,15 +158,20 @@ class RefreshHandler: NSObject, RefreshServer {
                 throw NSError(domain: "SideStore", code: 1, userInfo: [NSLocalizedDescriptionKey: String.localizedStringWithFormat(NSLocalizedString("lc.sidestore.extensionStartFailed %@", comment: ""), String(describing: error))])
             }
             guard let ext else {
-                return
+                throw NSError(domain: "SideStore", code: 1, userInfo: [NSLocalizedDescriptionKey: NSLocalizedString("lc.sidestore.notReady", comment: "")])
             }
             self.ext = ext
-            
+
             ext.setRequestInterruptionBlock { uuid in
                 self.c?.resume(throwing: NSError(domain: "SideStore", code: 1, userInfo: [NSLocalizedDescriptionKey: NSLocalizedString("lc.sidestore.quitUnexpectedly", comment: "")]))
                 self.c = nil
                 self.sideStorePid = 0
+                // Also wake a caller still waiting for launch, so
+                // it receives this error instead of waiting for
+                // the launch timeout.
+                self.launchContinuation?.resume(throwing: NSError(domain: "SideStore", code: 1, userInfo: [NSLocalizedDescriptionKey: NSLocalizedString("lc.sidestore.quitUnexpectedly", comment: "")]))
                 self.launchContinuation = nil
+                self.client = nil
             }
             
             let uuid = await ext.beginRequest(withInputItems: [extensionItem])
@@ -152,7 +188,14 @@ class RefreshHandler: NSObject, RefreshServer {
                 }
             }
         }
-        self.client?.refreshAllApps(withIdentifier: identifier, mangledTypeName: mangledName)
+        // Without a connected client the request would never be
+        // delivered and the wait below would hang with no error;
+        // fail explicitly instead.
+        guard let client = self.client else {
+            NSLog("[LC] SideStore refresh: no connected SideStore client")
+            throw NSError(domain: "SideStore", code: 1, userInfo: [NSLocalizedDescriptionKey: NSLocalizedString("lc.sidestore.notReady", comment: "")])
+        }
+        client.refreshAllApps(withIdentifier: identifier, mangledTypeName: mangledName)
         
         try await withUnsafeThrowingContinuation { c in
             self.c = c

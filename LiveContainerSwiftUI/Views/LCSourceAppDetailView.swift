@@ -35,6 +35,34 @@ struct LCSourceAppDetailView: View {
     @AppStorage("dynamicColors", store: LCUtils.appGroupUserDefault) private var dynamicColors = true
     @State private var selectedScreenshotIndex = 0
     @State private var isScreenshotPreviewPresented = false
+    @State private var copiedVersionID: UUID?
+
+    /// Version history from the source entry's versions
+    /// list. Entries that only carry the legacy
+    /// single-version fields show that one version, so
+    /// the history (and its install button) is never
+    /// empty for an installable app.
+    private var historyVersions: [AltStoreSourceAppVersion] {
+        if !app.versions.isEmpty {
+            return app.versions
+        }
+        return latestVersion.map { [$0] } ?? []
+    }
+
+    /// The queued install when it is this version's:
+    /// matched by download URL, so only that version's
+    /// button shows progress.
+    private func queuedInstall(for version: AltStoreSourceAppVersion) -> PendingInstall? {
+        guard let queuedInstall else { return nil }
+        if queuedInstall.downloadURL == version.downloadURL {
+            return queuedInstall
+        }
+        if let jobId = queuedInstall.downloadJobId,
+           LCDownloadEngine.jobId(for: version.downloadURL) == jobId {
+            return queuedInstall
+        }
+        return nil
+    }
 
     /// Tint only while dynamic colors are on: the declared
     /// app/source tintColor — same priority as the list
@@ -106,7 +134,7 @@ struct LCSourceAppDetailView: View {
                     Divider()
                     textSection(title: "lc.sources.detail.description".loc, text: description)
                 }
-                if !app.versions.isEmpty {
+                if !historyVersions.isEmpty {
                     Divider()
                     versionHistorySection
                 }
@@ -409,45 +437,101 @@ struct LCSourceAppDetailView: View {
     private var versionHistorySection: some View {
         VStack(alignment: .leading, spacing: 12) {
             sectionTitle("lc.sources.detail.versionHistory".loc)
-            ForEach(app.versions.indices, id: \.self) { index in
-                let version = app.versions[index]
+            ForEach(historyVersions.indices, id: \.self) { index in
+                let version = historyVersions[index]
                 HStack(alignment: .top, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(versionTitle(version))
-                            .font(.subheadline).bold()
-                        if let metadata = versionMetadata(version) {
-                            Text(metadata)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        if let notes = version.localizedDescription,
-                           !notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            Text(notes)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(3)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    Button {
-                        install(version: version)
+                    // The text area opens the version's own
+                    // page (full notes, date, size); the
+                    // buttons beside it act in place.
+                    NavigationLink {
+                        LCSourceAppVersionDetailView(
+                            app: app,
+                            source: source,
+                            version: version,
+                            isLatest: version.id == latestVersion?.id,
+                            queuedInstall: queuedInstall(for: version),
+                            onInstall: { install(version: version) },
+                            onShowQueued: onShowQueued
+                        )
                     } label: {
-                        Text("lc.common.install".loc)
-                            .font(.subheadline).bold()
-                            .foregroundColor(primaryColor == nil ? .accentColor : .white)
-                            .lineLimit(1)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 5)
-                            .background(Capsule().fill(primaryColor ?? Color(uiColor: .tertiarySystemFill)))
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 6) {
+                                Text(versionTitle(version))
+                                    .font(.subheadline).bold()
+                                    .foregroundStyle(.primary)
+                                if version.id == latestVersion?.id {
+                                    Text("lc.sources.detail.latest".loc)
+                                        .font(.system(size: 9, weight: .heavy))
+                                        .foregroundColor(.white)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 3)
+                                        .background(Capsule().fill(Color.green))
+                                }
+                            }
+                            if let metadata = versionMetadata(version) {
+                                Text(metadata)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            if let notes = version.localizedDescription,
+                               !notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                Text(notes)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(3)
+                                    .multilineTextAlignment(.leading)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    Button {
+                        UIPasteboard.general.string = version.downloadURL.absoluteString
+                        copiedVersionID = version.id
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                            if copiedVersionID == version.id {
+                                copiedVersionID = nil
+                            }
+                        }
+                    } label: {
+                        Image(systemName: copiedVersionID == version.id ? "checkmark" : "doc.on.doc")
+                            .frame(width: 32, height: 32)
                     }
                     .buttonStyle(BasicButtonStyle())
-                    .fixedSize()
+                    .accessibilityLabel(Text("lc.sources.detail.copyDownloadURL".loc))
+                    versionInstallButton(version)
                 }
-                if index < app.versions.count - 1 {
+                if index < historyVersions.count - 1 {
                     Divider()
                 }
             }
         }
+    }
+
+    /// Installs the row's version — including older
+    /// ones — through the same queue as the header
+    /// button. While that version is queued, the
+    /// button shows its progress instead.
+    private func versionInstallButton(_ version: AltStoreSourceAppVersion) -> some View {
+        let queued = queuedInstall(for: version)
+        return Button {
+            if queued != nil {
+                onShowQueued()
+            } else {
+                install(version: version)
+            }
+        } label: {
+            Text(queued == nil ? "lc.common.install".loc : (queuedTitle ?? "lc.common.install".loc))
+                .font(.subheadline).bold()
+                .foregroundColor(primaryColor == nil ? .accentColor : .white)
+                .lineLimit(1)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 5)
+                .background(Capsule().fill(primaryColor ?? Color(uiColor: .tertiarySystemFill)))
+        }
+        .buttonStyle(BasicButtonStyle())
+        .fixedSize()
     }
 
     private func versionTitle(_ version: AltStoreSourceAppVersion) -> String {
@@ -511,5 +595,166 @@ struct LCSourceAppDetailView: View {
         repoComponents.host = "github.com"
         repoComponents.path = "/\(owner)/\(repo)"
         return repoComponents.url
+    }
+}
+
+/// One version's own page, pushed from the version
+/// history: full release notes (the history row
+/// truncates them), date and size, install for this
+/// exact version, and copying its download link.
+struct LCSourceAppVersionDetailView: View {
+    let app: AltStoreSourceApp
+    let source: AltStoreSource
+    let version: AltStoreSourceAppVersion
+    let isLatest: Bool
+    var queuedInstall: PendingInstall? = nil
+    let onInstall: () -> Void
+    var onShowQueued: () -> Void = {}
+
+    @AppStorage("dynamicColors", store: LCUtils.appGroupUserDefault) private var dynamicColors = true
+    @State private var copied = false
+
+    private var primaryColor: Color? {
+        guard dynamicColors else { return nil }
+        return app.tintColor ?? source.tintColor
+    }
+
+    private var versionTitle: String {
+        if let build = version.buildVersion, !build.isEmpty {
+            return "\(version.version) (\(build))"
+        }
+        return version.version
+    }
+
+    private var queuedTitle: String? {
+        guard let queuedInstall else { return nil }
+        switch queuedInstall.phase {
+        case .downloading:
+            return queuedInstall.downloadProgress >= 0
+                ? "\(Int(queuedInstall.downloadProgress * 100))%"
+                : "lc.download.downloading".loc
+        case .installing:
+            return "lc.appList.installing".loc
+        case .awaitingChoice:
+            return "lc.appList.waitingChoice".loc
+        }
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                HStack(alignment: .center, spacing: 14) {
+                    SourceIconView(url: app.iconURL)
+                        .frame(width: 64, height: 64)
+                        .clipShape(RoundedRectangle(cornerRadius: 14))
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(app.name)
+                            .font(.headline)
+                            .lineLimit(2)
+                        HStack(spacing: 6) {
+                            Text(versionTitle)
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                            if isLatest {
+                                Text("lc.sources.detail.latest".loc)
+                                    .font(.system(size: 9, weight: .heavy))
+                                    .foregroundColor(.white)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 3)
+                                    .background(Capsule().fill(Color.green))
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                Divider()
+                informationSection
+                if let notes = version.localizedDescription,
+                   !notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Divider()
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("lc.sources.detail.whatsNew".loc)
+                            .font(.headline)
+                        Text(notes)
+                            .font(.subheadline)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .textSelection(.enabled)
+                    }
+                }
+                Divider()
+                VStack(spacing: 12) {
+                    Button {
+                        if queuedInstall != nil {
+                            onShowQueued()
+                        } else {
+                            onInstall()
+                        }
+                    } label: {
+                        Text(queuedTitle ?? "lc.sources.detail.installVersion".loc)
+                            .font(.headline).bold()
+                            .foregroundColor(primaryColor == nil ? .accentColor : .white)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10)
+                            .background(Capsule().fill(primaryColor ?? Color(uiColor: .tertiarySystemFill)))
+                    }
+                    .buttonStyle(BasicButtonStyle())
+                    Button {
+                        UIPasteboard.general.string = version.downloadURL.absoluteString
+                        copied = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                            copied = false
+                        }
+                    } label: {
+                        Label(
+                            copied ? "lc.common.copied".loc : "lc.sources.detail.copyDownloadURL".loc,
+                            systemImage: copied ? "checkmark" : "doc.on.doc"
+                        )
+                        .font(.headline)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                        .background(Capsule().fill(Color(uiColor: .quaternarySystemFill)))
+                    }
+                    .buttonStyle(BasicButtonStyle())
+                }
+            }
+            .padding()
+        }
+        .navigationTitle(versionTitle)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var informationSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("lc.sources.detail.information".loc)
+                .font(.headline)
+            if let releaseDate = version.releaseDate {
+                informationRow(
+                    title: "lc.sources.detail.releaseDate".loc,
+                    value: DateFormatter.localizedString(from: releaseDate, dateStyle: .medium, timeStyle: .none)
+                )
+            }
+            if let size = version.size {
+                informationRow(
+                    title: "lc.sources.detail.size".loc,
+                    value: ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
+                )
+            }
+            informationRow(title: "lc.sources.detail.source".loc, value: source.name)
+            if !app.hasSynthesizedBundleIdentifier {
+                informationRow(title: "lc.sources.detail.bundleIdentifier".loc, value: app.bundleIdentifier)
+            }
+        }
+    }
+
+    private func informationRow(title: String, value: String) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Text(title)
+                .foregroundStyle(.secondary)
+            Spacer()
+            Text(value)
+                .multilineTextAlignment(.trailing)
+                .textSelection(.enabled)
+        }
+        .font(.subheadline)
     }
 }

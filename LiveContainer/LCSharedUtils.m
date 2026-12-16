@@ -35,6 +35,8 @@ NSString* FBSOpenApplicationOptionKeyPayloadURL = @"__PayloadURL";
                 (__bridge NSString *)kSecAttrAccount : tempAccountName,
                 (__bridge NSString *)kSecAttrService : @"",
                 (__bridge NSString *)kSecReturnAttributes: (__bridge NSNumber *)kCFBooleanTrue,
+                // 默认 WhenUnlocked 时锁屏下钥匙串查询/添加会失败，team ID 与应用组读不到；AfterFirstUnlock 让锁屏自动化也能读
+                (__bridge NSString *)kSecAttrAccessible : (__bridge NSString *)kSecAttrAccessibleAfterFirstUnlock,
             };
             CFDictionaryRef result = nil;
             OSStatus status = SecItemCopyMatching((__bridge CFDictionaryRef)query, (CFTypeRef *)&result);
@@ -57,10 +59,11 @@ NSString* FBSOpenApplicationOptionKeyPayloadURL = @"__PayloadURL";
     static dispatch_once_t once;
     static NSString *appGroupID = @"Unknown";
     dispatch_once(&once, ^{
-        NSArray* possibleAppGroups = @[
-            [@"group.com.SideStore.SideStore" stringByAppendingPathExtension:[self teamIdentifier]],
-            [@"group.com.rileytestut.AltStore" stringByAppendingPathExtension:[self teamIdentifier]]
-        ];
+        NSString* teamId = [self teamIdentifier];
+        NSArray* possibleAppGroups = teamId ? @[
+            [@"group.com.SideStore.SideStore." stringByAppendingString:teamId],
+            [@"group.com.rileytestut.AltStore." stringByAppendingString:teamId]
+        ] : @[];
         
         // we prefer app groups with "Apps" in it, which indicate this app group is actually used by the store.
         for (NSString *group in possibleAppGroups) {

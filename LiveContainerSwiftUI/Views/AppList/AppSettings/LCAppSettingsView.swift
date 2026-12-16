@@ -371,6 +371,14 @@ struct LCAppSettingsView: View {
                 Text("lc.appSettings.fspoofSDKVersionDesc".loc)
             }
 
+            Section {
+                Toggle(isOn: $model.uiGameMode) {
+                    Text("lc.appSettings.gameMode".loc)
+                }
+            } footer: {
+                Text("lc.appSettings.gameModeDesc".loc)
+            }
+
             
             Section {
                 Toggle(isOn: $model.uiDoSymlinkInbox) {

@@ -86,6 +86,15 @@ struct PendingInstall: Identifiable, Equatable {
     /// LCDownloadEngine job id once the download has
     /// started; nil for local-file installs.
     var downloadJobId: String?
+    /// Silent install (sources menu choice, captured
+    /// when the install was queued): the install step
+    /// skips its confirmation prompts — currently the
+    /// replace-vs-install-as-new alert, resolved as
+    /// "replace the existing copy" (or install as new
+    /// when only an orphan folder is in the way).
+    /// Hidden-app authentication is not a confirmation
+    /// and still runs.
+    var silentInstall: Bool = false
 }
 
 class SharedModel: ObservableObject {
@@ -446,6 +455,68 @@ extension SharedModel {
             }
         }
         return matches.isEmpty ? .install : .update
+    }
+
+    /// Name-based install-state fallback for source entries whose
+    /// declared bundle identifier matches no installed app (the
+    /// source lists a different identifier than the IPA actually
+    /// carries, or none at all). Installed apps are matched by
+    /// name instead: the source name and the installed display
+    /// name (or the last component of its bundle identifier) are
+    /// compared with case, spaces and punctuation removed, and
+    /// one being a prefix of the other also counts ("Kazumi-Swift"
+    /// vs the installed "Kazumi"). A name match with an older or
+    /// uncomparable version shows "update", at or past the latest
+    /// version (or a hash version with no numeric core) shows
+    /// "open", and no match shows "install" — so the updatable
+    /// category only lists entries recognized as installed. The
+    /// trade-off is that a same-named unrelated app can be
+    /// mistaken for this one; tapping update still installs over
+    /// it only after the usual replace prompt. Callers only use
+    /// this when bundle-identifier matching found nothing, so
+    /// entries with a reliable identifier keep the stricter
+    /// behavior above.
+    func nameMatchedInstallState(name: String, latestVersion: String?) -> LCSourceInstallState {
+        let target = Self.normalizedAppName(name)
+        guard !target.isEmpty else {
+            return .install
+        }
+        let matches = (apps + hiddenApps + arm32EmuApps).filter { model in
+            let candidates = [
+                Self.normalizedAppName(model.displayName),
+                Self.normalizedAppName(model.bundleIdentifier.components(separatedBy: ".").last ?? ""),
+            ]
+            return candidates.contains { candidate in
+                guard !candidate.isEmpty else { return false }
+                if candidate == target { return true }
+                let shorter = min(candidate.count, target.count)
+                guard shorter >= 4 else { return false }
+                return candidate.hasPrefix(target) || target.hasPrefix(candidate)
+            }
+        }
+        guard !matches.isEmpty else {
+            return .install
+        }
+        guard let latestVersion, !latestVersion.isEmpty else {
+            return .update
+        }
+        // Latest "version" is a commit hash or otherwise has no
+        // numeric core (unreleased workflow build): it cannot be
+        // ordered against the installed copy, and showing
+        // "update" would pin it in the updatable list forever.
+        // Installed means open; not installed never reaches here.
+        guard LCVersionCompare.hasComparableCore(latestVersion) else {
+            return .open(matches[0])
+        }
+        for match in matches {
+            guard let result = LCVersionCompare.compare(match.version, latestVersion) else {
+                continue
+            }
+            if result == .orderedSame || result == .orderedDescending {
+                return .open(match)
+            }
+        }
+        return .update
     }
 
     private static func normalizedAppName(_ name: String) -> String {

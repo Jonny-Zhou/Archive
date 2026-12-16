@@ -28,7 +28,7 @@ static NSError *PrivateIntentError(NSInteger code, NSString *description) {
     Class optionsClass = NSClassFromString(@"LNActionExecutorOptions");
     Class contextClass = NSClassFromString(@"LNAppContext");
     if (actionClass == Nil || optionsClass == Nil || contextClass == Nil) {
-        completion(nil, PrivateIntentError(3, @"Required private class is unavailable"));
+        completion(nil, PrivateIntentError(3, NSLocalizedString(@"lc.sidestore.privateClassUnavailable", @"")));
         return nil;
     }
 

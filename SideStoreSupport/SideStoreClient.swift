@@ -16,9 +16,9 @@ enum SideStoreIntentError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .typeNotFound(let name):
-            return "SideStore refresh intent type was not found: \(name)"
+            return String.localizedStringWithFormat(NSLocalizedString("lc.sidestore.typeNotFound %@", comment: ""), name)
         case .typeIsNotAppIntent(let name):
-            return "SideStore type is not an AppIntent: \(name)"
+            return String.localizedStringWithFormat(NSLocalizedString("lc.sidestore.typeNotIntent %@", comment: ""), name)
         }
     }
 }

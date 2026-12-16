@@ -1815,6 +1815,54 @@
         }
       }
     },
+    "lc.appInfo.corrupted": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "App Corrupted, Please Reinstall This App"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "应用已损坏，请重新安装此应用"
+          }
+        }
+      }
+    },
+    "lc.appInfo.encrypted": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The app you tried to install is encrypted. Please provide decrypted app."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你要安装的应用已加密，请提供解密后的应用。"
+          }
+        }
+      }
+    },
+    "lc.appInfo.extensionNeedsDecrypted %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ requires a decrypted arm64 executable"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 需要解密的 arm64 可执行文件"
+          }
+        }
+      }
+    },
     "lc.appList.abortInstallation": {
       "extractionState": "manual",
       "localizations": {
@@ -7412,6 +7460,52 @@
         }
       }
     },
+    "lc.appSettings.gameMode": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Game Mode"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "游戏模式"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "遊戲模式"
+          }
+        }
+      }
+    },
+    "lc.appSettings.gameModeDesc": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Declares game mode support in the app's Info.plist so the system can enable Game Mode for it. Takes effect the next time the app is signed and launched. Requires iOS 18 or later."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在应用的 Info.plist 中声明游戏模式支持，让系统可以为它启用游戏模式。下次签名并启动时生效。需要 iOS 18 或更高版本。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 App 的 Info.plist 中宣告遊戲模式支援，讓系統可以為它啟用遊戲模式。下次簽名並啟動時生效。需要 iOS 18 或更高版本。"
+          }
+        }
+      }
+    },
     "lc.appSettings.helperProcessesSupport": {
       "extractionState": "manual",
       "localizations": {
@@ -10923,6 +11017,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "繼續"
+          }
+        }
+      }
+    },
+    "lc.common.copied": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copied"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已复制"
           }
         }
       }
@@ -19288,6 +19399,86 @@
         }
       }
     },
+    "lc.livePlugIn.configFailed": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "LivePlugIn configuration failed"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "LivePlugIn 配置失败"
+          }
+        }
+      }
+    },
+    "lc.livePlugIn.connectFailed": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unable to connect to the LiveProcess bootstrap service"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法连接到 LiveProcess 启动服务"
+          }
+        }
+      }
+    },
+    "lc.livePlugIn.failedToLaunch": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "LivePlugIn failed to launch"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "LivePlugIn 启动失败"
+          }
+        }
+      }
+    },
+    "lc.livePlugIn.invalidRequest": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Invalid LivePlugIn launch request"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无效的 LivePlugIn 启动请求"
+          }
+        }
+      }
+    },
+    "lc.livePlugIn.launchParamsTimeout": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Timed out retrieving LiveProcess launch parameters"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "获取 LiveProcess 启动参数超时"
+          }
+        }
+      }
+    },
     "lc.livePlugin.error %@": {
       "localizations": {
         "en": {
@@ -23607,6 +23798,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "隐藏折叠 Dock"
+          }
+        }
+      }
+    },
+    "lc.settings.hideWindowBar": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hide Window Bar"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "隐藏窗口栏"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "隱藏視窗列"
           }
         }
       }
@@ -29305,6 +29519,52 @@
         }
       }
     },
+    "lc.settings.tabBarMinimize": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Minimize Tab Bar on Scroll"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上滑收起底部标签栏"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上滑收起底部標籤欄"
+          }
+        }
+      }
+    },
+    "lc.settings.tabBarMinimize.desc": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "While scrolling up, the bottom tab bar collapses to the left and shows only the current tab."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上滑时底部标签栏会收起到左侧，仅显示当前标签。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上滑時底部標籤欄會收起到左側，僅顯示目前標籤。"
+          }
+        }
+      }
+    },
     "lc.settings.testJitLess": {
       "extractionState": "manual",
       "localizations": {
@@ -29625,6 +29885,22 @@
         }
       }
     },
+    "lc.share.cancelled": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancelled"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已取消"
+          }
+        }
+      }
+    },
     "lc.share.itemStillLoading": {
       "localizations": {
         "en": {
@@ -29758,6 +30034,22 @@
         }
       }
     },
+    "lc.sidestore.homeMissing": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't find the built-in SideStore data folder. Open the built-in SideStore once, then try again."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "找不到内置 SideStore 的数据文件夹。请先打开一次内置 SideStore，再重试。"
+          }
+        }
+      }
+    },
     "lc.sidestore.liveProcessMissing": {
       "localizations": {
         "en": {
@@ -29774,6 +30066,38 @@
         }
       }
     },
+    "lc.sidestore.notReady": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't connect to the built-in SideStore. Please try again."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法连接内置 SideStore，请重试。"
+          }
+        }
+      }
+    },
+    "lc.sidestore.privateClassUnavailable": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Required private class is unavailable"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "所需的系统私有类不可用"
+          }
+        }
+      }
+    },
     "lc.sidestore.quitUnexpectedly": {
       "localizations": {
         "en": {
@@ -29786,6 +30110,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "内置 SideStore 意外退出"
+          }
+        }
+      }
+    },
+    "lc.sidestore.refreshFailedTitle": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SideStore Refresh Failed"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SideStore 刷新失败"
           }
         }
       }
@@ -29818,6 +30158,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "内置 SideStore 启动超时"
+          }
+        }
+      }
+    },
+    "lc.sidestore.typeNotFound %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SideStore refresh intent type was not found: %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "找不到 SideStore 刷新意图类型：%@"
+          }
+        }
+      }
+    },
+    "lc.sidestore.typeNotIntent %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SideStore type is not an AppIntent: %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SideStore 类型不是 AppIntent：%@"
           }
         }
       }
@@ -30226,6 +30598,227 @@
         }
       }
     },
+    "lc.sources.add.batch.added %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Added %@ sources"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已添加 %@ 个源"
+          }
+        }
+      }
+    },
+    "lc.sources.add.batch.partial %@ %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Added %@ sources, %@ not added (invalid or already added)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已添加 %@ 个源，%@ 个未添加（链接无效或已添加）"
+          }
+        }
+      }
+    },
+    "lc.sources.add.clipboard.addSelected %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add Selected (%@)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "添加所选源（%@）"
+          }
+        }
+      }
+    },
+    "lc.sources.add.clipboard.alreadyAdded": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Added"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已添加"
+          }
+        }
+      }
+    },
+    "lc.sources.add.clipboard.detected %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Found %@ URLs"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "识别到 %@ 个 URL"
+          }
+        }
+      }
+    },
+    "lc.sources.add.clipboard.empty": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No source URLs found in the clipboard"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "剪贴板中未识别到源链接"
+          }
+        }
+      }
+    },
+    "lc.sources.add.clipboard.refresh": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Refresh"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新读取"
+          }
+        }
+      }
+    },
+    "lc.sources.add.clipboard.selectAll": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select All"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全选"
+          }
+        }
+      }
+    },
+    "lc.sources.add.clipboard.selectNone": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select None"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全不选"
+          }
+        }
+      }
+    },
+    "lc.sources.add.input.placeholder": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "One source URL per line, batch add supported\nhttps://example.com/source.json\nA GitHub repository link works too"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每行一个源链接，可批量添加\nhttps://example.com/source.json\n也可填 GitHub 仓库链接"
+          }
+        }
+      }
+    },
+    "lc.sources.add.mode": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add Mode"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "添加方式"
+          }
+        }
+      }
+    },
+    "lc.sources.add.mode.clipboard": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clipboard"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "剪贴板"
+          }
+        }
+      }
+    },
+    "lc.sources.add.mode.input": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Input"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "输入"
+          }
+        }
+      }
+    },
     "lc.sources.addSource": {
       "extractionState": "stale",
       "localizations": {
@@ -30516,6 +31109,23 @@
         }
       }
     },
+    "lc.sources.copySourceURL": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy URL"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "复制 URL"
+          }
+        }
+      }
+    },
     "lc.sources.detail.bundleIdentifier": {
       "extractionState": "manual",
       "localizations": {
@@ -30529,6 +31139,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Bundle ID"
+          }
+        }
+      }
+    },
+    "lc.sources.detail.copyDownloadURL": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy Download URL"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "复制下载链接"
           }
         }
       }
@@ -30580,6 +31207,57 @@
           "stringUnit": {
             "state": "translated",
             "value": "信息"
+          }
+        }
+      }
+    },
+    "lc.sources.detail.installVersion": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Install This Version"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "安装此版本"
+          }
+        }
+      }
+    },
+    "lc.sources.detail.latest": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Latest"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最新版"
+          }
+        }
+      }
+    },
+    "lc.sources.detail.releaseDate": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Release Date"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "发布日期"
           }
         }
       }
@@ -30750,6 +31428,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "按源分组"
+          }
+        }
+      }
+    },
+    "lc.sources.displayMode.recentUpdates": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recently Updated"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最近更新"
           }
         }
       }
@@ -31259,6 +31954,74 @@
           "stringUnit": {
             "state": "translated",
             "value": "从全部隐藏"
+          }
+        }
+      }
+    },
+    "lc.sources.installMode.manual": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Manual Install"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "手动安装"
+          }
+        }
+      }
+    },
+    "lc.sources.installMode.silent": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Silent Install"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "静默安装"
+          }
+        }
+      }
+    },
+    "lc.sources.layout.banner": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Banner"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "横幅显示"
+          }
+        }
+      }
+    },
+    "lc.sources.layout.grid": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Grid"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "列表显示"
           }
         }
       }
@@ -34898,6 +35661,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "若服务器不在本地网络中，请确保 VPN 已连接。"
+          }
+        }
+      }
+    },
+    "lc.webClip.consent %@ %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This profile installs a web clip which opens %@ (%@) in LiveContainer"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此描述文件将安装一个网页剪辑，点击后会在 LiveContainer 中打开 %@（%@）"
+          }
+        }
+      }
+    },
+    "lc.webClip.description %@ %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Web Clip for launching %@ (%@) in LiveContainer"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用于在 LiveContainer 中启动 %@（%@）的网页剪辑"
           }
         }
       }

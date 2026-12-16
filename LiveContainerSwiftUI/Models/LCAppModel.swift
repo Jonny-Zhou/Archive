@@ -123,6 +123,12 @@ class LCAppModel: ObservableObject, Hashable {
             appInfo.spoofSDKVersion = uiSpoofSDKVersion
         }
     }
+
+    @Published var uiGameMode : Bool {
+        didSet {
+            appInfo.gameMode = uiGameMode
+        }
+    }
     
     @Published var uiRemark : String {
         didSet {
@@ -202,6 +208,7 @@ class LCAppModel: ObservableObject, Hashable {
         self.jitLaunchScriptJs = appInfo.jitLaunchScriptJs
         self.uiSelected32BitEmulator = appInfo.selected32BitEmulator ?? ""
         self.uiSpoofSDKVersion = appInfo.spoofSDKVersion
+        self.uiGameMode = appInfo.gameMode
         self.uiRemark = appInfo.remark ?? ""
         self.uiIs32bit = appInfo.is32bit
         self.uiIs32bitEmulator = appInfo.is32bitEmulator
@@ -561,6 +568,7 @@ class LCAppModel: ObservableObject, Hashable {
         toAppInfo.dataUUID = fromApp.appInfo.dataUUID
         
         toAppInfo.spoofSDKVersion = fromApp.appInfo.spoofSDKVersion
+        toAppInfo.gameMode = fromApp.appInfo.gameMode
         toAppInfo.doSymlinkInbox = fromApp.appInfo.doSymlinkInbox
 
         toAppInfo.selectedLanguage = fromApp.appInfo.selectedLanguage

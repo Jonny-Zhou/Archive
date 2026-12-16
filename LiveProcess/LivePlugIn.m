@@ -15,6 +15,7 @@
 #import "../LiveContainer/LivePlugInSupport/PrivateXPC.h"
 #import "../LiveContainer/LivePlugInSupport/LivePlugInServer.h"
 #import "../LiveContainer/LCSharedUtils.h"
+#import "../LiveContainer/Localization.h"
 
 @interface LivePlugInHandler : NSObject
 
@@ -82,7 +83,7 @@ static xpc_connection_t hostConnection;
         dispatch_semaphore_signal(connected);
     } });
     if (dispatch_semaphore_wait(connected, deadline) != 0 || !listenerEndpoint) {
-        return @"Unable to connect to the LiveProcess bootstrap service";
+        return @"lc.livePlugIn.connectFailed".loc;
     }
     xpc_connection_t connection = xpc_connection_create_from_endpoint(listenerEndpoint);
 
@@ -140,12 +141,12 @@ static xpc_connection_t hostConnection;
             xpc_connection_cancel(connection);
         });
         hostConnection = nil;
-        return @"Timed out retrieving LiveProcess launch parameters";
+        return @"lc.livePlugIn.launchParamsTimeout".loc;
     }
     if (!configuration) {
         xpc_connection_cancel(connection);
         hostConnection = nil;
-        return @"LivePlugIn configuration failed";
+        return @"lc.livePlugIn.configFailed".loc;
     }
 
     retrievedAppInfo = configuration;

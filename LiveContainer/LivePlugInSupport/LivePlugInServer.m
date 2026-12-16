@@ -135,7 +135,7 @@ static NSError *LCProcessError(NSString *description) {
                     const char *message = xpc_dictionary_get_string(event, "error");
                     xpc_object_t reply = xpc_dictionary_create_reply(event);
                     if (reply) xpc_connection_send_message(peer, reply);
-                    [process failWithError:LCProcessError(message ? @(message) : @"LivePlugIn failed to launch")];
+                    [process failWithError:LCProcessError(message ? @(message) : @"lc.livePlugIn.failedToLaunch".loc)];
                 } else {
                     xpc_connection_cancel(peer);
                 }
@@ -205,7 +205,7 @@ static NSError *LCProcessError(NSString *description) {
     }
     xpc_object_t reply = xpc_dictionary_create_reply(self.configurationRequest);
     if (!reply) {
-        [self failWithError:LCProcessError(@"Invalid LivePlugIn launch request")];
+        [self failWithError:LCProcessError(@"lc.livePlugIn.invalidRequest".loc)];
         return;
     }
     xpc_dictionary_set_data(reply, "payload", self.configurationData.bytes, self.configurationData.length);

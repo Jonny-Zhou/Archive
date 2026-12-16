@@ -963,9 +963,32 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 self.installOptions.append(AppReplaceOption(isReplace: true, nameOfFolderToInstall: app.appInfo.relativeBundlePath, appToReplace: app))
             }
 
-            setPendingPhase(.awaitingChoice, id: pendingId)
-            let installOptionChosen = await installReplaceAlert.open()
-            setPendingPhase(.installing, id: pendingId)
+            // Silent installs resolve the choice without
+            // asking: replace the existing copy with the
+            // same bundle ID, or install as new when only
+            // an orphan folder is in the way. Manual
+            // installs ask, as before.
+            let silentInstall = sharedModel.installQueue
+                .first { $0.id == pendingId }?.silentInstall ?? false
+            let installOptionChosen: AppReplaceOption?
+            if silentInstall {
+                if let existing = sameBundleIdApp.first {
+                    installOptionChosen = AppReplaceOption(
+                        isReplace: true,
+                        nameOfFolderToInstall: existing.appInfo.relativeBundlePath,
+                        appToReplace: existing
+                    )
+                } else {
+                    installOptionChosen = AppReplaceOption(
+                        isReplace: false,
+                        nameOfFolderToInstall: appRelativePath
+                    )
+                }
+            } else {
+                setPendingPhase(.awaitingChoice, id: pendingId)
+                installOptionChosen = await installReplaceAlert.open()
+                setPendingPhase(.installing, id: pendingId)
+            }
             guard let installOptionChosen else {
                 // user cancelled
                 try fm.removeItem(at: payloadPath)
@@ -1220,7 +1243,9 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         }
         
         if appFound == nil && bundleId == "builtinSideStore" {
-            appFound = LCAppModel(appInfo: BuiltInSideStoreAppInfo.shared)
+            // 必须带 delegate：分享 IPA 进内置 SideStore 走这里，
+            // 缺 delegate 时多任务客体运行中 runApp 会静默返回（无反应）。
+            appFound = LCAppModel(appInfo: BuiltInSideStoreAppInfo.shared, delegate: self)
         }
         
         if isFoundAppLocked && !sharedModel.isHiddenAppUnlocked {

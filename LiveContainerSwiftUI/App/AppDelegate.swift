@@ -5,6 +5,14 @@ import Intents
 @objc class AppDelegate: UIResponder, UIApplicationDelegate {
         
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? ) -> Bool {
+        // On-by-default settings; registerDefaults keeps any value the
+        // user explicitly stored. Mirrored in LCBootstrap for the
+        // guest/bootstrap processes that read these keys directly.
+        UserDefaults.standard.register(defaults: [
+            "LCLoadTweaksToSelf": true,
+            "LCIgnoreJITOnLaunch": true,
+            "LCSwitchAppWithoutAsking": true,
+        ])
         application.shortcutItems = nil
         UserDefaults.standard.removeObject(forKey: "LCNeedToAcquireJIT")
         

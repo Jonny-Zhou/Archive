@@ -63,11 +63,27 @@ extension View {
     func rainbow() -> some View {
         self.modifier(RainbowAnimation())
     }
+
+    /// Native tab bar minimizing while scrolling down (iOS 26+). The
+    /// setting defaults to off, which pins the behavior to .never so the
+    /// tab bar stays put exactly like before.
+    @ViewBuilder
+    func tabBarMinimizeOnScroll(_ enabled: Bool) -> some View {
+        if #available(iOS 26.0, *) {
+            self.tabBarMinimizeBehavior(enabled ? .onScrollDown : .never)
+        } else {
+            self
+        }
+    }
     
     func modifier<ModifiedContent: View>(@ViewBuilder body: (_ content: Self) -> ModifiedContent
     ) -> ModifiedContent {
         body(self)
     }
+}
+
+enum LCTabBarSettings {
+    static let minimizeOnScrollStorageKey = "lcTabBarMinimizeOnScroll"
 }
 
 public struct DocModifier: ViewModifier {

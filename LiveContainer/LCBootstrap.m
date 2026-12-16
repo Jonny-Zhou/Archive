@@ -252,6 +252,11 @@ static void *getAppEntryPoint(void *handle) {
 NSString *LCRunGuestExtension(NSDictionary *request, int argc, char *argv[], char *envp[], char *apple[]) {
     lcMainBundle = NSBundle.mainBundle;
     lcUserDefaults = NSUserDefaults.standardUserDefaults;
+    [lcUserDefaults registerDefaults:@{
+        @"LCLoadTweaksToSelf": @YES,
+        @"LCIgnoreJITOnLaunch": @YES,
+        @"LCSwitchAppWithoutAsking": @YES,
+    }];
     [LCSharedUtils certificatePassword];
     isLiveProcess = true;
     lcAppUrlScheme = @"liveprocess";
@@ -750,7 +755,14 @@ static void exceptionHandler(NSException *exception) {
 int LiveContainerMain(int argc, char *argv[]) {
     lcMainBundle = [NSBundle mainBundle];
     lcUserDefaults = NSUserDefaults.standardUserDefaults;
-    
+    // Defaults for settings that are on unless the user explicitly turned
+    // them off. registerDefaults never overrides a stored value.
+    [lcUserDefaults registerDefaults:@{
+        @"LCLoadTweaksToSelf": @YES,
+        @"LCIgnoreJITOnLaunch": @YES,
+        @"LCSwitchAppWithoutAsking": @YES,
+    }];
+
     lcSharedDefaults = [[NSUserDefaults alloc] initWithSuiteName: [LCSharedUtils appGroupID]];
     lcAppUrlScheme = NSBundle.mainBundle.infoDictionary[@"CFBundleURLTypes"][0][@"CFBundleURLSchemes"][0];
     lcAppGroupPath = [[NSFileManager.defaultManager containerURLForSecurityApplicationGroupIdentifier:[NSClassFromString(@"LCSharedUtils") appGroupID]] path];

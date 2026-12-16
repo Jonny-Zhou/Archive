@@ -57,7 +57,8 @@ struct LCSettingsView: View {
     @StateObject private var certificateImportPasswordAlert = InputHelper()
     
     @AppStorage("LCFrameShortcutIcons") var frameShortIcon = false
-    @AppStorage("LCSwitchAppWithoutAsking") var silentSwitchApp = false
+    @AppStorage(LCTabBarSettings.minimizeOnScrollStorageKey) var tabBarMinimizeOnScroll = false
+    @AppStorage("LCSwitchAppWithoutAsking") var silentSwitchApp = true
     @AppStorage("LCOpenWebPageWithoutAsking") var silentOpenWebPage = false
     @AppStorage("LCDontSignApp", store: LCUtils.appGroupUserDefault) var dontSignApp = false
     @AppStorage("LCStrictHiding", store: LCUtils.appGroupUserDefault) var strictHiding = false
@@ -70,8 +71,8 @@ struct LCSettingsView: View {
     
     @State var store : Store = .Unknown
     
-    @AppStorage("LCLoadTweaksToSelf") var injectToLCItelf = false
-    @AppStorage("LCIgnoreJITOnLaunch") var ignoreJITOnLaunch = false
+    @AppStorage("LCLoadTweaksToSelf") var injectToLCItelf = true
+    @AppStorage("LCIgnoreJITOnLaunch") var ignoreJITOnLaunch = true
     @AppStorage("LCSelected32BitEmulator", store: LCUtils.appGroupUserDefault) var selected32BitEmulator : String = ""
     @AppStorage("LCKeepSelectedWhenQuit") var keepSelectedWhenQuit = false
     @AppStorage("LCWaitForDebugger") var waitForDebugger = false
@@ -92,6 +93,30 @@ struct LCSettingsView: View {
     var body: some View {
         NavigationView {
             Form {
+                Section{
+                    Toggle(isOn: $dynamicColors) {
+                        Text("lc.settings.dynamicColors".loc)
+                    }
+                    if #available(iOS 18.0, *) {
+                        Toggle(isOn: $darkModeIcon) {
+                            Text("lc.settings.darkModeIcon".loc)
+                        }
+                    }
+                    if #available(iOS 26.0, *) {
+                        Toggle(isOn: $tabBarMinimizeOnScroll) {
+                            Text("lc.settings.tabBarMinimize".loc)
+                        }
+                    }
+
+                } header: {
+                    Text("lc.settings.interface".loc)
+                } footer: {
+                    if #available(iOS 26.0, *) {
+                        Text("lc.settings.dynamicColors.desc".loc + "\n" + "lc.settings.tabBarMinimize.desc".loc)
+                    } else {
+                        Text("lc.settings.dynamicColors.desc".loc)
+                    }
+                }
                 if sharedModel.multiLCStatus != 2 {
                     Section{
                         if !certificateDataFound {
@@ -211,21 +236,6 @@ struct LCSettingsView: View {
                     }
                 }
                 
-                Section{
-                    Toggle(isOn: $dynamicColors) {
-                        Text("lc.settings.dynamicColors".loc)
-                    }
-                    if #available(iOS 18.0, *) {
-                        Toggle(isOn: $darkModeIcon) {
-                            Text("lc.settings.darkModeIcon".loc)
-                        }
-                    }
-                    
-                } header: {
-                    Text("lc.settings.interface".loc)
-                } footer: {
-                    Text("lc.settings.dynamicColors.desc".loc)
-                }
                 Section{
                     Toggle(isOn: $frameShortIcon) {
                         Text("lc.settings.FrameIcon".loc)
