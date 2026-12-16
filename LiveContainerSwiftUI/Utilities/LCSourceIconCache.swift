@@ -1,0 +1,486 @@
+//
+//  LCSourceIconCache.swift
+//  LiveContainerSwiftUI
+//
+//  The Sources pages' icon cache: memory over disk, keyed by
+//  icon URL. Source icons used to ride AsyncImage's URLSession
+//  cache, which dropped them under pressure and left rows
+//  blank ("图标刷不出来"); this cache keeps them on disk,
+//  shows them instantly, and refreshes them in the
+//  background. Discipline (Jonny, 2026-12-16): icons are
+//  downscaled to display size before storing, the whole cache
+//  is capped at 50 MB with LRU eviction, one URL is stored
+//  once, and a removed source's icons are purged with it.
+//  Cleartext http icon URLs (thousands in aggregator
+//  sources) are fetched over https first — their hosts
+//  serve the same files there, and the http requests
+//  fail on device while https succeeds. The cache lives in Caches, so the system may reclaim it
+//  under storage pressure — icons simply download again.
+//
+
+import CryptoKit
+import UIKit
+
+final class LCSourceIconCache {
+    static let shared = LCSourceIconCache()
+
+    /// Hard cap for the disk cache; eviction trims back to
+    /// the soft target so it doesn't run on every store.
+    private static let hardCapBytes = 50 * 1024 * 1024
+    private static let softCapBytes = 45 * 1024 * 1024
+    /// Icons are stored at most this many pixels on a side —
+    /// the largest Sources slot is the detail sheet's 72pt,
+    /// 216px at 3x; 180px keeps files at 5–20 KB.
+    private static let maxPixelSize: CGFloat = 180
+    /// A cached icon older than this is shown instantly and
+    /// refreshed behind the scenes (stale-while-revalidate).
+    private static let revalidateAfter: TimeInterval = 24 * 3600
+    /// How long a failed icon stays negatively cached before
+    /// the next row showing it retries the download.
+    /// Transient failures (timeout, 5xx, 429) retry soon;
+    /// permanent ones (404/410 on every candidate) are
+    /// upstream-dead icons and stay cached far longer so
+    /// scrolling doesn't refetch them.
+    private static let negativeTTL: TimeInterval = 30
+    private static let negativeTTLPermanent: TimeInterval = 3600
+    /// Downloads in flight at once.
+    private static let maxConcurrent = 6
+    /// Prefetch downloads in flight at once. Prefetch runs
+    /// through its own narrow gate before the shared one,
+    /// so warming the next screen can never starve the
+    /// rows actually on screen.
+    private static let maxPrefetchConcurrent = 2
+    /// Per-launch cap on individual failure log lines;
+    /// beyond it only the aggregate stats line speaks.
+    private static let maxFailureLogs = 20
+
+    private struct Entry: Codable {
+        var url: String
+        var fileName: String
+        var byteCount: Int
+        var storedAt: TimeInterval
+        var lastAccessAt: TimeInterval
+        /// Source URLs whose apps referenced this icon; the
+        /// entry is purged when its last source goes away.
+        var sourceURLs: [String]
+    }
+
+    private let queue = DispatchQueue(label: "lc.sourceIconCache", qos: .utility)
+    private let memory = NSCache<NSString, UIImage>()
+    private let session: URLSession
+    private let semaphore = DispatchSemaphore(value: maxConcurrent)
+    private let prefetchSemaphore = DispatchSemaphore(value: maxPrefetchConcurrent)
+    private var entries: [String: Entry] = [:]
+    private var negativeUntil: [String: Date] = [:]
+    private var inFlight: [String: [(UIImage?) -> Void]] = [:]
+    private var totalBytes = 0
+    private var indexDirty = false
+    private var hitCount = 0
+    private var missCount = 0
+    private var failCount = 0
+    private var upgradeCount = 0
+    private var failureLogs = 0
+    private var loadsSinceLog = 0
+
+    private var cacheDirectory: URL {
+        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        return base.appendingPathComponent("LCSourceIconCache", isDirectory: true)
+    }
+
+    private var indexURL: URL {
+        cacheDirectory.appendingPathComponent("index.json")
+    }
+
+    private init() {
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 20
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        session = URLSession(configuration: config)
+        memory.countLimit = 400
+        queue.async { [weak self] in
+            self?.loadIndex()
+        }
+    }
+
+    // MARK: - Public API
+
+    /// The icon for a URL, from memory or disk when held;
+    /// downloads (bounded, retried) otherwise. A stale disk
+    /// hit completes at once and refreshes in the background.
+    /// Completion runs on the main queue.
+    func icon(for url: URL, sourceURL: URL?, completion: @escaping (UIImage?) -> Void) {
+        icon(for: url, sourceURL: sourceURL, priority: true, completion: completion)
+    }
+
+    private func icon(for url: URL, sourceURL: URL?, priority: Bool, completion: @escaping (UIImage?) -> Void) {
+        let key = Self.key(for: url)
+        if let image = memory.object(forKey: key as NSString) {
+            queue.async { [weak self] in
+                self?.noteAccess(key: key, sourceURL: sourceURL, hit: true)
+                self?.maybeRevalidate(key: key, url: url)
+            }
+            DispatchQueue.main.async { completion(image) }
+            return
+        }
+        queue.async { [weak self] in
+            guard let self else { return }
+            if let entry = entries[key], let image = loadFromDisk(entry) {
+                memory.setObject(image, forKey: key as NSString, cost: entry.byteCount)
+                noteAccess(key: key, sourceURL: sourceURL, hit: true)
+                DispatchQueue.main.async { completion(image) }
+                maybeRevalidate(key: key, url: url)
+                return
+            }
+            noteAccess(key: key, sourceURL: sourceURL, hit: false)
+            if let until = negativeUntil[key], until > Date() {
+                failCount += 1
+                logStatsIfNeeded()
+                DispatchQueue.main.async { completion(nil) }
+                return
+            }
+            if inFlight[key] != nil {
+                inFlight[key]?.append(completion)
+                return
+            }
+            inFlight[key] = [completion]
+            download(key: key, candidates: Self.candidates(for: url), attempt: 0, priority: priority)
+        }
+    }
+
+    /// Synchronous memory-tier lookup, for seeding a recreated
+    /// cell without a placeholder flash.
+    func cachedImage(for url: URL?) -> UIImage? {
+        guard let url else { return nil }
+        return memory.object(forKey: Self.key(for: url) as NSString)
+    }
+
+    /// Async form of icon(for:sourceURL:completion:), for
+    /// callers that don't track a source (dominant-color
+    /// extraction, detail pages).
+    func image(for url: URL) async -> UIImage? {
+        await withCheckedContinuation { continuation in
+            icon(for: url, sourceURL: nil) { image in
+                continuation.resume(returning: image)
+            }
+        }
+    }
+
+    /// Drop cached icons for the given URLs (source removed).
+    func removeImages(for urls: [URL]) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            var removed = 0
+            for url in urls {
+                let key = Self.key(for: url)
+                memory.removeObject(forKey: key as NSString)
+                if let entry = entries[key] {
+                    try? FileManager.default.removeItem(at: cacheDirectory.appendingPathComponent(entry.fileName))
+                    totalBytes -= entry.byteCount
+                    entries[key] = nil
+                    removed += 1
+                }
+            }
+            if removed > 0 {
+                indexDirty = true
+                saveIndexIfNeeded()
+            }
+        }
+    }
+
+    /// Warms the cache for rows about to show.
+    func prefetch(_ requests: [(url: URL, sourceURL: URL?)]) {
+        for request in requests {
+            icon(for: request.url, sourceURL: request.sourceURL, priority: false) { _ in }
+        }
+    }
+
+    /// Drops every icon only the removed source referenced.
+    func purge(sourceURL: URL) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            let target = sourceURL.absoluteString
+            var removed = 0
+            for (key, entry) in entries where entry.sourceURLs.contains(target) {
+                var entry = entry
+                entry.sourceURLs.removeAll { $0 == target }
+                if entry.sourceURLs.isEmpty {
+                    try? FileManager.default.removeItem(at: cacheDirectory.appendingPathComponent(entry.fileName))
+                    memory.removeObject(forKey: key as NSString)
+                    totalBytes -= entry.byteCount
+                    entries[key] = nil
+                    removed += 1
+                } else {
+                    entries[key] = entry
+                }
+            }
+            if removed > 0 {
+                indexDirty = true
+                saveIndexIfNeeded()
+            }
+            LCSourcePerfLog.log("iconcache purge source=\(sourceURL.host ?? target) removed=\(removed) sizeMB=\(sizeMB) entries=\(entries.count)")
+        }
+    }
+
+    // MARK: - Download
+
+    /// The URLs to try for an icon, best first. Aggregator
+    /// sources hand out thousands of cleartext http icon
+    /// URLs (8,536 of 23,468 in the canmore payload) whose
+    /// hosts all serve the same file over https — the http
+    /// endpoint only 301s there. On device the cleartext
+    /// requests fail while https to the same host succeeds
+    /// (Jonny's 2026-12-16 screenshot: every http icon a
+    /// placeholder, every https icon loaded), so an http
+    /// icon is fetched over https first and the original
+    /// URL kept as fallback for hosts without TLS. The
+    /// cache key stays the original URL either way.
+    private static func candidates(for url: URL) -> [URL] {
+        guard url.scheme?.lowercased() == "http",
+              var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+            return [url]
+        }
+        components.scheme = "https"
+        guard let upgraded = components.url else { return [url] }
+        return [upgraded, url]
+    }
+
+    /// Downloads the first candidate that yields a decodable
+    /// image. Each candidate gets two attempts (one retry
+    /// for transient network noise) before the next is
+    /// tried; a 404/410 moves on at once. Total failure is
+    /// negatively cached — briefly for transient causes,
+    /// long for upstream-dead icons — and logged with its
+    /// status/error so a device log can name the cause.
+    private func download(key: String, candidates: [URL], attempt: Int, priority: Bool) {
+        guard let url = candidates.first else {
+            queue.async { [weak self] in
+                guard let self else { return }
+                negativeUntil[key] = Date().addingTimeInterval(Self.negativeTTL)
+                failCount += 1
+                logStatsIfNeeded()
+                finish(key: key, image: nil)
+            }
+            return
+        }
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            guard let self else { return }
+            if !priority { prefetchSemaphore.wait() }
+            semaphore.wait()
+            var request = URLRequest(url: url)
+            request.setValue("LiveContainer", forHTTPHeaderField: "User-Agent")
+            let task = session.dataTask(with: request) { [weak self] data, response, error in
+                guard let self else { return }
+                semaphore.signal()
+                if !priority { prefetchSemaphore.signal() }
+                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                if let data, error == nil, status == 200 || status == 0,
+                   let image = UIImage(data: data) {
+                    if url.scheme?.lowercased() == "https", candidates.count > 1 {
+                        queue.async { [weak self] in self?.upgradeCount += 1 }
+                    }
+                    store(image, key: key, url: url)
+                    return
+                }
+                let permanent = status == 404 || status == 410
+                if !permanent, attempt < 1 {
+                    DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                        self?.download(key: key, candidates: candidates, attempt: attempt + 1, priority: priority)
+                    }
+                    return
+                }
+                if candidates.count > 1 {
+                    download(key: key, candidates: Array(candidates.dropFirst()), attempt: 0, priority: priority)
+                    return
+                }
+                queue.async { [weak self] in
+                    guard let self else { return }
+                    negativeUntil[key] = Date().addingTimeInterval(permanent ? Self.negativeTTLPermanent : Self.negativeTTL)
+                    failCount += 1
+                    logFailure(url: url, status: status, error: error)
+                    logStatsIfNeeded()
+                    finish(key: key, image: nil)
+                }
+            }
+            task.resume()
+        }
+    }
+
+    /// One bounded log line per failed icon download, so a
+    /// device log shows the failing host, HTTP status, and
+    /// URL error code instead of only aggregate counts.
+    private func logFailure(url: URL, status: Int, error: Error?) {
+        guard failureLogs < Self.maxFailureLogs else { return }
+        failureLogs += 1
+        let nsError = error as NSError?
+        let errText = nsError.map { "\($0.domain):\($0.code)" } ?? "none"
+        LCSourcePerfLog.log("iconcache fail host=\(url.host ?? "?") scheme=\(url.scheme ?? "?") status=\(status) err=\(errText)")
+    }
+
+    /// Downscales, re-encodes, stores, evicts, and completes
+    /// everyone waiting on this key.
+    private func store(_ image: UIImage, key: String, url: URL) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            let scaled = Self.downscaled(image)
+            let hasAlpha = scaled.cgImage.map {
+                let info = $0.alphaInfo
+                return info == .first || info == .last || info == .premultipliedFirst || info == .premultipliedLast
+            } ?? false
+            let data = hasAlpha ? scaled.pngData() : scaled.jpegData(compressionQuality: 0.85)
+            guard let data else {
+                negativeUntil[key] = Date().addingTimeInterval(Self.negativeTTL)
+                failCount += 1
+                finish(key: key, image: nil)
+                return
+            }
+            try? FileManager.default.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
+            let fileName = key + (hasAlpha ? ".png" : ".jpg")
+            do {
+                try data.write(to: cacheDirectory.appendingPathComponent(fileName), options: .atomic)
+            } catch {
+                finish(key: key, image: scaled)
+                return
+            }
+            if let old = entries[key] {
+                totalBytes -= old.byteCount
+                if old.fileName != fileName {
+                    try? FileManager.default.removeItem(at: cacheDirectory.appendingPathComponent(old.fileName))
+                }
+            }
+            let now = Date().timeIntervalSince1970
+            var entry = Entry(url: url.absoluteString, fileName: fileName, byteCount: data.count,
+                              storedAt: now, lastAccessAt: now, sourceURLs: entries[key]?.sourceURLs ?? [])
+            if entry.sourceURLs.isEmpty {
+                entry.sourceURLs = []
+            }
+            entries[key] = entry
+            totalBytes += data.count
+            negativeUntil[key] = nil
+            memory.setObject(scaled, forKey: key as NSString, cost: data.count)
+            indexDirty = true
+            evictIfNeeded()
+            saveIndexIfNeeded()
+            finish(key: key, image: scaled)
+        }
+    }
+
+    private func finish(key: String, image: UIImage?) {
+        let waiters = inFlight[key] ?? []
+        inFlight[key] = nil
+        guard !waiters.isEmpty else { return }
+        DispatchQueue.main.async {
+            for waiter in waiters {
+                waiter(image)
+            }
+        }
+    }
+
+    private func maybeRevalidate(key: String, url: URL) {
+        guard let entry = entries[key],
+              Date().timeIntervalSince1970 - entry.storedAt > Self.revalidateAfter,
+              inFlight[key] == nil else { return }
+        inFlight[key] = []
+        download(key: key, candidates: Self.candidates(for: url), attempt: 0, priority: false)
+    }
+
+    // MARK: - Bookkeeping
+
+    private func noteAccess(key: String, sourceURL: URL?, hit: Bool) {
+        if hit { hitCount += 1 } else { missCount += 1 }
+        loadsSinceLog += 1
+        if var entry = entries[key] {
+            entry.lastAccessAt = Date().timeIntervalSince1970
+            if let sourceURL, !entry.sourceURLs.contains(sourceURL.absoluteString) {
+                entry.sourceURLs.append(sourceURL.absoluteString)
+            }
+            entries[key] = entry
+            indexDirty = true
+        }
+        logStatsIfNeeded()
+    }
+
+    private var sizeMB: String {
+        String(format: "%.1f", Double(totalBytes) / 1024 / 1024)
+    }
+
+    private func logStatsIfNeeded() {
+        guard loadsSinceLog >= 50 else { return }
+        loadsSinceLog = 0
+        LCSourcePerfLog.log("iconcache hit=\(hitCount) miss=\(missCount) fail=\(failCount) upgraded=\(upgradeCount) sizeMB=\(sizeMB) entries=\(entries.count)")
+        saveIndexIfNeeded()
+    }
+
+    private func evictIfNeeded() {
+        guard totalBytes > Self.hardCapBytes else { return }
+        let sorted = entries.sorted { $0.value.lastAccessAt < $1.value.lastAccessAt }
+        var evicted = 0
+        for (key, entry) in sorted {
+            if totalBytes <= Self.softCapBytes { break }
+            try? FileManager.default.removeItem(at: cacheDirectory.appendingPathComponent(entry.fileName))
+            memory.removeObject(forKey: key as NSString)
+            totalBytes -= entry.byteCount
+            entries[key] = nil
+            evicted += 1
+        }
+        if evicted > 0 {
+            indexDirty = true
+            LCSourcePerfLog.log("iconcache evict count=\(evicted) sizeMB=\(sizeMB) entries=\(entries.count)")
+        }
+    }
+
+    private func loadFromDisk(_ entry: Entry) -> UIImage? {
+        let path = cacheDirectory.appendingPathComponent(entry.fileName)
+        guard let data = try? Data(contentsOf: path) else {
+            // The system reclaimed the file (Caches): drop
+            // the entry and let the caller download again.
+            entries[Self.key(for: URL(string: entry.url) ?? URL(fileURLWithPath: entry.url))] = nil
+            totalBytes -= entry.byteCount
+            indexDirty = true
+            return nil
+        }
+        return UIImage(data: data)
+    }
+
+    private func loadIndex() {
+        guard let data = try? Data(contentsOf: indexURL),
+              let decoded = try? JSONDecoder().decode([String: Entry].self, from: data) else {
+            entries = [:]
+            totalBytes = 0
+            return
+        }
+        entries = decoded
+        totalBytes = decoded.values.reduce(0) { $0 + $1.byteCount }
+        LCSourcePerfLog.log("iconcache load sizeMB=\(sizeMB) entries=\(entries.count)")
+    }
+
+    private func saveIndexIfNeeded() {
+        guard indexDirty else { return }
+        indexDirty = false
+        guard let data = try? JSONEncoder().encode(entries) else { return }
+        try? FileManager.default.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
+        try? data.write(to: indexURL, options: .atomic)
+    }
+
+    // MARK: - Helpers
+
+    private static func key(for url: URL) -> String {
+        let digest = SHA256.hash(data: Data(url.absoluteString.utf8))
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func downscaled(_ image: UIImage) -> UIImage {
+        let pixelWidth = image.size.width * image.scale
+        let pixelHeight = image.size.height * image.scale
+        let longest = max(pixelWidth, pixelHeight)
+        guard longest > maxPixelSize, longest > 0 else { return image }
+        let ratio = maxPixelSize / longest
+        let target = CGSize(width: (pixelWidth * ratio).rounded(), height: (pixelHeight * ratio).rounded())
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = false
+        return UIGraphicsImageRenderer(size: target, format: format).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: target))
+        }
+    }
+}

@@ -52,9 +52,70 @@ struct LCPath {
     }
 }
 
+
+/// One queued install, shown as a placeholder row on the apps
+/// tab. Lives on SharedModel so every install entry point
+/// (sources tab, deep links, files, the install notification)
+/// claims a slot the same way. Downloads for queued installs
+/// run in parallel through LCDownloadEngine; the install step
+/// itself runs one at a time in queue order.
+struct PendingInstall: Identifiable, Equatable {
+    enum Phase: Equatable {
+        case downloading
+        case installing
+        /// Blocked on a user choice (replace-existing alert,
+        /// hidden app authentication); no progress to report.
+        case awaitingChoice
+    }
+
+    let id = UUID()
+    var name: String
+    var iconURL: URL?
+    var bundleId: String?
+    var phase: Phase = .downloading
+    /// Download request not yet picked up by the app list.
+    /// Cleared once the download has started, so a request is
+    /// never lost just because the apps tab was not mounted
+    /// yet, and never runs twice.
+    var downloadURL: URL?
+    /// Download fraction 0...1; negative means the total
+    /// size is unknown.
+    var downloadProgress: Float = -1
+    var downloadedBytes: Int64 = 0
+    var totalBytes: Int64 = 0
+    /// LCDownloadEngine job id once the download has
+    /// started; nil for local-file installs.
+    var downloadJobId: String?
+}
+
 class SharedModel: ObservableObject {
     @Published var selectedTab: LCTabIdentifier = .apps
     @Published var deepLink: URL?
+    /// Queued installs in request order. The first entry is
+    /// the one installing (or next to install); later entries
+    /// may already be downloading in parallel.
+    @Published var installQueue: [PendingInstall] = []
+
+    /// Adds an install to the queue unless the same download
+    /// is already queued. Returns the queued entry's id.
+    @discardableResult
+    func enqueueInstall(_ pending: PendingInstall) -> UUID {
+        if let downloadURL = pending.downloadURL,
+           let existing = installQueue.first(where: { $0.downloadURL == downloadURL || $0.downloadJobId == LCDownloadEngine.jobId(for: downloadURL) }) {
+            return existing.id
+        }
+        installQueue.append(pending)
+        return pending.id
+    }
+
+    func removeInstall(id: UUID) {
+        installQueue.removeAll { $0.id == id }
+    }
+
+    func updateInstall(id: UUID, _ mutate: (inout PendingInstall) -> Void) {
+        guard let index = installQueue.firstIndex(where: { $0.id == id }) else { return }
+        mutate(&installQueue[index])
+    }
     
     @Published var isHiddenAppUnlocked = false
     @Published var developerMode = false
@@ -99,12 +160,337 @@ class SharedModel: ObservableObject {
     
     init() {
         updateMultiLCStatus()
+        // Always-subscribed install receiver: external
+        // installers hand IPAs to LC by posting
+        // InstallAppNotification with a file URL. The
+        // subscription lives on the model, not on the
+        // app-list view, so a posted install registers
+        // deterministically even when the apps tab was never
+        // selected. The request joins the install queue; the
+        // app list picks it up on appear / on change.
+        NotificationCenter.default.addObserver(
+            forName: NSNotification.InstallAppNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            guard let self,
+                  let info = notification.object as? [String: Any],
+                  let installURL = info["url"] as? URL else {
+                return
+            }
+            let name = installURL.deletingPathExtension().lastPathComponent
+            self.enqueueInstall(PendingInstall(
+                name: name.isEmpty ? "IPA" : name,
+                downloadURL: installURL
+            ))
+            self.selectedTab = .apps
+        }
+        // Downloads interrupted by an app restart resume
+        // from their persisted state; re-queue them so the
+        // user sees progress and the install continues.
+        for restored in LCDownloadEngine.shared.restorableInstalls() {
+            enqueueInstall(restored)
+        }
     }
 }
 
 class DataManager {
     static let shared = DataManager()
     let model = SharedModel()
+}
+
+enum LCSourceInstallState {
+    case install
+    case update
+    /// Installed and already at (or past) the source's latest
+    /// version; carries the copy to launch.
+    case open(LCAppModel)
+}
+
+enum LCVersionCompare {
+    /// Compares two version strings by their dotted numeric core
+    /// ("1.10" > "1.9", "1.2" == "1.2.0"). The core is extracted
+    /// from wherever it sits, so tag spellings like "v3.0.10",
+    /// "release-3.0.10" and "3.0.10-release" all match an
+    /// installed "3.0.10" — previously the differing suffix made
+    /// equal cores uncomparable and the app showed "update"
+    /// forever right after installing that very version. Equal
+    /// cores only differ when one side is a prerelease
+    /// ("2.0-beta" < "2.0"); build/revision suffixes and
+    /// parenthetical build numbers are ignored. Returns nil
+    /// when either side has no numeric core ("Unknown", "?",
+    /// commit hash) — callers treat nil as "show update" rather
+    /// than risk hiding it, except a hash latest version, which
+    /// hasComparableCore screens out before comparing.
+    static func compare(_ lhs: String, _ rhs: String) -> ComparisonResult? {
+        guard let left = parse(lhs), let right = parse(rhs) else {
+            return nil
+        }
+        let count = max(left.core.count, right.core.count)
+        for index in 0..<count {
+            let leftComponent = index < left.core.count ? left.core[index] : 0
+            let rightComponent = index < right.core.count ? right.core[index] : 0
+            if leftComponent != rightComponent {
+                return leftComponent < rightComponent ? .orderedAscending : .orderedDescending
+            }
+        }
+        if left.suffix == right.suffix {
+            return .orderedSame
+        }
+        switch (left.prereleaseRank, right.prereleaseRank) {
+        case (nil, nil):
+            // Same core, only build/release suffixes differ.
+            return .orderedSame
+        case (_?, nil):
+            return .orderedAscending
+        case (nil, _?):
+            return .orderedDescending
+        case let (leftRank?, rightRank?):
+            if leftRank != rightRank {
+                return leftRank < rightRank ? .orderedAscending : .orderedDescending
+            }
+            let leftNumber = left.suffixNumber
+            let rightNumber = right.suffixNumber
+            if leftNumber != rightNumber {
+                return leftNumber < rightNumber ? .orderedAscending : .orderedDescending
+            }
+            return .orderedSame
+        }
+    }
+
+    /// Whether a version string carries a numeric core that can be
+    /// ordered against an installed version. Workflow/nightly
+    /// builds that have not been released yet often publish the
+    /// commit hash as the version ("ce950e1139759b5ce1d0435b311
+    /// ab2cc4db2bb64", or a short hash); a hash has no ordering, so
+    /// treating it as "uncomparable, show update" made those apps
+    /// sit in the updatable list forever even when the installed
+    /// copy came from that very build. Callers use this to show
+    /// "open" for an installed app instead. A hash that happens
+    /// to start with digits would otherwise parse its leading
+    /// digits as a core, so long hex strings are rejected up
+    /// front. Normal suffixed versions ("2.0-beta") still have a
+    /// core and keep the existing compare behavior.
+    static func hasComparableCore(_ version: String) -> Bool {
+        let text = version.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.count >= 7, text.count <= 64,
+           text.allSatisfy({ $0.isHexDigit }),
+           text.contains(where: { $0.isLetter }) {
+            return false
+        }
+        return parse(version) != nil
+    }
+
+    private struct ParsedVersion {
+        let core: [Int]
+        let suffix: String
+        /// Non-nil for prerelease suffixes, ordered
+        /// alpha < beta < rc/preview < other prerelease markers.
+        let prereleaseRank: Int?
+        /// First number inside the suffix ("beta2" -> 2), for
+        /// ordering two prereleases of the same rank.
+        let suffixNumber: Int
+    }
+
+    private static func parse(_ version: String) -> ParsedVersion? {
+        var text = version.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        // A bare commit hash has no ordering; without this guard
+        // extracting the core would invent one from its digits.
+        if text.count >= 7, text.count <= 64,
+           text.allSatisfy({ $0.isHexDigit }),
+           text.contains(where: { $0.isLetter }) {
+            return nil
+        }
+        // Parenthetical build numbers ("3.0.10 (123)") and build
+        // metadata ("3.0.10+123") do not affect precedence.
+        while let open = text.firstIndex(of: "("),
+              let close = text[open...].firstIndex(of: ")") {
+            text.removeSubrange(open...close)
+        }
+        if let plusIndex = text.firstIndex(of: "+") {
+            text = String(text[..<plusIndex])
+        }
+        text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // The numeric core may sit behind a tag prefix
+        // ("v3.0.10", "release-3.0.10"); start parsing at its
+        // first digit. A lone number glued to a word ("app3")
+        // is not a version, so a prefixed core must be dotted.
+        guard let firstDigit = text.firstIndex(where: { $0.isNumber }) else {
+            return nil
+        }
+        let hasPrefix = firstDigit != text.startIndex
+        let body = String(text[firstDigit...])
+        var core: [Int] = []
+        var suffix = ""
+        for component in body.split(separator: ".", omittingEmptySubsequences: false) {
+            let digits = component.prefix(while: { $0.isNumber })
+            if suffix.isEmpty, !digits.isEmpty, let number = Int(digits) {
+                // "1.2beta" / "1.2-rc1": numeric part joins the
+                // core, the rest becomes the suffix.
+                core.append(number)
+                suffix = String(component.dropFirst(digits.count))
+            } else {
+                suffix += (suffix.isEmpty ? "" : ".") + component
+            }
+        }
+        guard !core.isEmpty, !hasPrefix || core.count > 1 else {
+            return nil
+        }
+        suffix = suffix.trimmingCharacters(in: CharacterSet(charactersIn: "-._ "))
+        // A purely numeric suffix is a build/revision number
+        // ("3.0.10-1"); the installed copy rarely reports it, so
+        // counting it would pin the app in "update" forever.
+        if !suffix.isEmpty, suffix.allSatisfy({ $0.isNumber }) {
+            suffix = ""
+        }
+        let rank: Int?
+        if suffix.contains("alpha") {
+            rank = 0
+        } else if suffix.contains("beta") {
+            rank = 1
+        } else if suffix.contains("rc") || suffix.contains("preview") {
+            rank = 2
+        } else if ["pre", "dev", "nightly", "snapshot", "canary", "testflight"]
+            .contains(where: { suffix.contains($0) }) {
+            rank = 1
+        } else {
+            rank = nil
+        }
+        let suffixDigits = suffix.drop(while: { !$0.isNumber }).prefix(while: { $0.isNumber })
+        return ParsedVersion(
+            core: core,
+            suffix: suffix,
+            prereleaseRank: rank,
+            suffixNumber: Int(suffixDigits) ?? 0
+        )
+    }
+}
+
+
+extension SharedModel {
+    /// Install-button state for a source app. Matches installed
+    /// apps (including hidden and 32-bit lists) by bundle
+    /// identifier, case-insensitively; with several copies the
+    /// newest installed version wins. No source version info or
+    /// an uncomparable installed version shows "update" instead
+    /// of hiding the button; a latest version with no numeric
+    /// core (commit hash) shows "open" instead of a permanent
+    /// "update" — this already covers AltStore sources, not just
+    /// GitHub ones.
+    ///
+    /// Sources do not always declare the bundle identifier the
+    /// IPA actually carries: one source lists two entries under
+    /// the same declared identifier, one of them a different
+    /// build of the app whose real identifier differs only in
+    /// the vendor prefix. Bundle-identifier matching then sees
+    /// only the older copy under the declared identifier and
+    /// shows "update" forever, even with the new build
+    /// installed. A narrow fallback covers that: an installed
+    /// app whose bundle identifier's last component matches the
+    /// declared one's and whose display name is a prefix of the
+    /// source name (or vice versa, "Kazumi" vs "Kazumi for
+    /// iOS") also counts, but only ever to show "open" — at or
+    /// past the latest version, or when the latest version is a
+    /// hash with no ordering. It never produces "update", so a
+    /// same-named older copy cannot pin the entry in the
+    /// updatable list; with no bundle-identifier match it shows
+    /// "install" instead. Exact-name matching was tried first
+    /// and did nothing here, because the source name carries a
+    /// suffix the installed display name does not.
+    func sourceInstallState(bundleIdentifier: String, name: String, latestVersion: String?) -> LCSourceInstallState {
+        let target = bundleIdentifier.lowercased()
+        let installed = apps + hiddenApps + arm32EmuApps
+        let matches = installed.filter {
+            $0.bundleIdentifier.lowercased() == target
+        }
+        let targetLastComponent = Self.normalizedAppName(
+            bundleIdentifier.components(separatedBy: ".").last ?? ""
+        )
+        let targetName = Self.normalizedAppName(name)
+        let fallbackMatches = installed.filter { model in
+            guard model.bundleIdentifier.lowercased() != target,
+                  targetLastComponent.count >= 4,
+                  Self.normalizedAppName(
+                      model.bundleIdentifier.components(separatedBy: ".").last ?? ""
+                  ) == targetLastComponent else {
+                return false
+            }
+            let displayName = Self.normalizedAppName(model.displayName)
+            let shorter = min(displayName.count, targetName.count)
+            guard shorter >= 4 else { return false }
+            return displayName.hasPrefix(targetName) || targetName.hasPrefix(displayName)
+        }
+        guard !matches.isEmpty || !fallbackMatches.isEmpty else {
+            return .install
+        }
+        guard let latestVersion, !latestVersion.isEmpty else {
+            return matches.isEmpty ? .install : .update
+        }
+        // Latest "version" is a commit hash or otherwise has no
+        // numeric core (unreleased workflow build): it cannot be
+        // ordered against the installed copy, and showing
+        // "update" would pin it in the updatable list forever.
+        // Installed means open; not installed never reaches here.
+        // The bundle-identifier match wins the launch when both
+        // copies exist, since that is the build this entry's
+        // download actually is.
+        guard LCVersionCompare.hasComparableCore(latestVersion) else {
+            return .open(matches.first ?? fallbackMatches[0])
+        }
+        for match in matches + fallbackMatches {
+            guard let result = LCVersionCompare.compare(match.version, latestVersion) else {
+                continue
+            }
+            if result == .orderedSame || result == .orderedDescending {
+                return .open(match)
+            }
+        }
+        return matches.isEmpty ? .install : .update
+    }
+
+    private static func normalizedAppName(_ name: String) -> String {
+        name.lowercased().filter { $0.isLetter || $0.isNumber }
+    }}
+
+extension LCAppModel {
+    /// The home-screen tap-to-launch path, shared with the sources
+    /// "open" button: bring an existing multitask window to the
+    /// front when there is one, authenticate locked apps, then
+    /// launch with the selected (default/last) container.
+    func launchFromHomeScreen(onError: @escaping (String) -> Void) {
+        if #available(iOS 16.0, *),
+           let currentDataFolder = uiSelectedContainer?.folderName,
+           MultitaskManager.isUsing(container: currentDataFolder) {
+            var found = false
+            if #available(iOS 16.1, *) {
+                found = MultitaskWindowManager.openExistingAppWindow(dataUUID: currentDataFolder)
+            }
+            if !found {
+                found = MultitaskDockManager.shared.bringMultitaskViewToFront(uuid: currentDataFolder)
+            }
+            if found {
+                return
+            }
+        }
+
+        Task {
+            if appInfo.isLocked && !DataManager.shared.model.isHiddenAppUnlocked {
+                do {
+                    if !(try await LCUtils.authenticateUser()) {
+                        return
+                    }
+                } catch {
+                    onError(error.localizedDescription)
+                    return
+                }
+            }
+            do {
+                try await runApp(multitask: nil)
+            } catch {
+                onError(error.localizedDescription)
+            }
+        }
+    }
 }
 
 class AlertHelper<T> : ObservableObject {
@@ -330,31 +716,31 @@ enum BatchMoveError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .emptySource(let url):
-            return "Source URL is invalid: \(url)"
+            return "lc.batchMove.emptySource %@".localizeWithFormat(url.absoluteString)
         case .sourceDoesNotExist(let url):
-            return "Source does not exist: \(url.path)"
+            return "lc.batchMove.sourceDoesNotExist %@".localizeWithFormat(url.path)
         case .sourceIsNotReachable(let url, let error):
-            return "Source is not reachable: \(url.path). \(error)"
+            return "lc.batchMove.sourceNotReachable %@ %@".localizeWithFormat(url.path, String(describing: error))
         case .sourceParentIsNotWritable(let url):
-            return "Source parent is not writable: : \(url.path)"
+            return "lc.batchMove.sourceParentNotWritable %@".localizeWithFormat(url.path)
         case .destinationAlreadyExists(let url):
-            return "Destination already exists: \(url.path). Delete or rename this file/folder to continue."
+            return "lc.batchMove.destinationExists %@".localizeWithFormat(url.path)
         case .destinationParentDoesNotExist(let url):
-            return "Destination parent directory does not exist: \(url.path)"
+            return "lc.batchMove.destinationParentMissing %@".localizeWithFormat(url.path)
         case .destinationParentIsNotDirectory(let url):
-            return "Destination parent is not a directory: \(url.path)"
+            return "lc.batchMove.destinationParentNotDirectory %@".localizeWithFormat(url.path)
         case .destinationParentIsNotWritable(let url):
-            return "Destination parent is not writable: \(url.path)"
+            return "lc.batchMove.destinationParentNotWritable %@".localizeWithFormat(url.path)
         case .duplicateSource(let url):
-            return "Duplicate source URL in move list: \(url.path)"
+            return "lc.batchMove.duplicateSource %@".localizeWithFormat(url.path)
         case .duplicateDestination(let url):
-            return "Duplicate destination URL in move list: \(url.path)"
+            return "lc.batchMove.duplicateDestination %@".localizeWithFormat(url.path)
         case .sourceEqualsDestination(let url):
-            return "Source and destination are the same: \(url.path)"
+            return "lc.batchMove.sourceEqualsDestination %@".localizeWithFormat(url.path)
         case .moveWouldPlaceDirectoryInsideItself(let source, let destination):
-            return "Cannot move directory \(source.path) inside itself at \(destination.path)"
+            return "lc.batchMove.moveInsideItself %@ %@".localizeWithFormat(source.path, destination.path)
         case .moveFailed(let source, let destination, let error):
-            return "Failed to move \(source.path) to \(destination.path). \(error)"
+            return "lc.batchMove.moveFailed %@ %@ %@".localizeWithFormat(source.path, destination.path, String(describing: error))
         }
     }
 

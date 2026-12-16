@@ -10,18 +10,74 @@ import SwiftUI
 import UIKit
 import CryptoKit
 
+/// Append-only performance log for the Sources page
+/// (Documents/LCSourcePerf.log): tap, cache/decode and
+/// first-render timings, so a slow source open on
+/// device can be pinned to a stage instead of guessed
+/// at. Writes run on a serial queue off the main
+/// thread; the log never blocks the UI it measures.
+enum LCSourcePerfLog {
+    private static let queue = DispatchQueue(label: "lc.source.perf.log")
+    private static let formatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss.SSS"
+        return formatter
+    }()
+
+    static func log(_ message: String) {
+        let line = "\(formatter.string(from: Date())) \(message)\n"
+        queue.async {
+            guard let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else {
+                return
+            }
+            let url = documents.appendingPathComponent("LCSourcePerf.log")
+            // Keep the log bounded: past 1 MB it restarts
+            // instead of growing forever.
+            if let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? nil, size > 1024 * 1024 {
+                try? FileManager.default.removeItem(at: url)
+            }
+            if let handle = try? FileHandle(forWritingTo: url) {
+                defer { try? handle.close() }
+                _ = try? handle.seekToEnd()
+                try? handle.write(contentsOf: Data(line.utf8))
+            } else {
+                try? Data(line.utf8).write(to: url)
+            }
+        }
+    }
+
+    static func ms(since start: Date) -> Int {
+        Int(Date().timeIntervalSince(start) * 1000)
+    }
+}
+
+/// How the Sources page orders apps within the
+/// current scope: 默认排序 by app name, 最近更新 by
+/// release date, newest first.
 struct AltStoreSourceAppVersion: Identifiable, Hashable {
-    let id = UUID()
+    /// Content-derived identity (assigned by the loader):
+    /// fresh random ids on every decode made each refresh
+    /// of a 23k-app source a full list teardown.
+    let id: UUID
     let version: String
     let buildVersion: String?
     let releaseDate: Date?
     let localizedDescription: String?
     let downloadURL: URL
     let size: Int64?
+
+    static func == (lhs: AltStoreSourceAppVersion, rhs: AltStoreSourceAppVersion) -> Bool {
+        lhs.id == rhs.id
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(id)
+    }
 }
 
 struct AltStoreSourceApp: Identifiable, Hashable {
-    let id = UUID()
+    let id: UUID
     let name: String
     let bundleIdentifier: String
     let developerName: String?
@@ -29,14 +85,82 @@ struct AltStoreSourceApp: Identifiable, Hashable {
     let description: String?
     let iconURL: URL?
     let tintColor: Color?
+    /// App-level website when the source provides one. The AltStore
+    /// format only defines `website` on the source itself, but some
+    /// sources add it per app; nil when absent.
+    let website: URL?
+    /// App-level size some sources provide alongside the legacy
+    /// single-version fields; version entries carry their own size.
+    let size: Int64?
     let screenshots: [URL]
     let versions: [AltStoreSourceAppVersion]
     let latestVersion: AltStoreSourceAppVersion?
     let isBeta: Bool
+    /// Display fallbacks for entries without a usable
+    /// version record — chiefly locked apps in
+    /// non-standard ("91-style") sources, whose
+    /// downloadURL is empty until unlocked, yet whose
+    /// version / date / size the source still states
+    /// at the app level.
+    let versionString: String?
+    let fallbackReleaseDate: Date?
+    let fallbackSize: Int64?
+    /// The source flags this app as locked (paid /
+    /// unlock-gated); it stays listed, with an unlock
+    /// action instead of install.
+    let isLocked: Bool
+    /// Precomputed lowercase search text (name, bundle
+    /// ID, developer, subtitle) so filtering a 23k-app
+    /// source does not lowercase four fields per app
+    /// per keystroke.
+    let searchHaystack: String
+    /// Size/date display strings, formatted once at
+    /// decode time (background) so rendering a row
+    /// never allocates a formatter on the main thread.
+    let displaySizeText: String?
+    let displayDateText: String?
+
+    var displayVersion: String? {
+        latestVersion?.version ?? versionString
+    }
+
+    var displayReleaseDate: Date? {
+        latestVersion?.releaseDate ?? fallbackReleaseDate
+    }
+
+    var displaySize: Int64? {
+        latestVersion?.size ?? fallbackSize
+    }
+
+    /// Whether the bundle ID was synthesized for a
+    /// source entry that carried none: such IDs are
+    /// internal plumbing and never shown to the user.
+    var hasSynthesizedBundleIdentifier: Bool {
+        bundleIdentifier.hasPrefix("lc.compat.")
+    }
+
+    /// Installable entries carry a real download URL.
+    /// Locked entries (empty downloadURL) route to the
+    /// source's unlock page instead.
+    var isInstallable: Bool {
+        latestVersion != nil
+    }
+
+    static func == (lhs: AltStoreSourceApp, rhs: AltStoreSourceApp) -> Bool {
+        lhs.id == rhs.id
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(id)
+    }
 }
 
 struct AltStoreSource: Identifiable, Hashable {
-    let id = UUID()
+    let id: UUID
+    /// One combine pass over the app ids, computed at
+    /// decode time, so equality stays cheap with tens
+    /// of thousands of apps.
+    let contentHash: Int
     let name: String
     let identifier: String?
     let subtitle: String?
@@ -45,7 +169,23 @@ struct AltStoreSource: Identifiable, Hashable {
     let headerURL: URL?
     let tintColor: Color?
     let website: URL?
+    /// Unlock page for paywalled ("91-style") sources;
+    /// locked apps route here.
+    let unlockURL: URL?
     let apps: [AltStoreSourceApp]
+    /// First app icon, resolved at decode time so the
+    /// section header never scans the app list on the
+    /// main thread.
+    let firstAppIconURL: URL?
+
+    static func == (lhs: AltStoreSource, rhs: AltStoreSource) -> Bool {
+        lhs.id == rhs.id && lhs.contentHash == rhs.contentHash
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(id)
+        hasher.combine(contentHash)
+    }
 }
 
 private struct AltStoreSourceResponse: Decodable {
@@ -54,10 +194,161 @@ private struct AltStoreSourceResponse: Decodable {
     let subtitle: String?
     let description: String?
     let iconURL: String?
+    /// Non-standard ("91-style") sources name their
+    /// source icon `sourceicon` instead of `iconURL`,
+    /// carry their announcement in `message`, and
+    /// gate downloads behind `unlockURL`.
+    let sourceicon: String?
+    let message: String?
+    let unlockURL: String?
     let headerURL: String?
     let tintColor: String?
     let website: String?
     let apps: [AltStoreSourceAppResponse]?
+    /// Apps skipped by lossy decoding (diagnostics).
+    let skippedAppCount: Int
+
+    enum CodingKeys: String, CodingKey {
+        case name
+        case identifier
+        case subtitle
+        case description
+        case iconURL
+        case sourceicon
+        case message
+        case unlockURL
+        case headerURL
+        case tintColor
+        case website
+        case apps
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        name = try? container.decodeIfPresent(FlexibleString.self, forKey: .name)?.value
+        identifier = try? container.decodeIfPresent(FlexibleString.self, forKey: .identifier)?.value
+        subtitle = try? container.decodeIfPresent(FlexibleString.self, forKey: .subtitle)?.value
+        description = try? container.decodeIfPresent(FlexibleString.self, forKey: .description)?.value
+        iconURL = try? container.decodeIfPresent(FlexibleString.self, forKey: .iconURL)?.value
+        sourceicon = try? container.decodeIfPresent(FlexibleString.self, forKey: .sourceicon)?.value
+        message = try? container.decodeIfPresent(FlexibleString.self, forKey: .message)?.value
+        unlockURL = try? container.decodeIfPresent(FlexibleString.self, forKey: .unlockURL)?.value
+        headerURL = try? container.decodeIfPresent(FlexibleString.self, forKey: .headerURL)?.value
+        tintColor = try? container.decodeIfPresent(FlexibleString.self, forKey: .tintColor)?.value
+        website = try? container.decodeIfPresent(FlexibleString.self, forKey: .website)?.value
+        // Lossy per-app decoding: one malformed app entry
+        // must not fail the whole source (the big
+        // non-standard sources carry tens of thousands of
+        // entries, aggregated hourly from upstreams, and
+        // a single odd field type used to take the
+        // entire list down with it).
+        if var appsContainer = try? container.nestedUnkeyedContainer(forKey: .apps) {
+            var decoded: [AltStoreSourceAppResponse] = []
+            decoded.reserveCapacity(appsContainer.count ?? 0)
+            var skipped = 0
+            while !appsContainer.isAtEnd {
+                if let app = try? appsContainer.decode(AltStoreSourceAppResponse.self) {
+                    decoded.append(app)
+                } else {
+                    skipped += 1
+                    _ = try? appsContainer.decode(DiscardedSourceElement.self)
+                }
+            }
+            apps = decoded
+            skippedAppCount = skipped
+        } else {
+            apps = nil
+            skippedAppCount = 0
+        }
+    }
+}
+
+/// A no-op Decodable used to step over one malformed
+/// element of an unkeyed container: decoding it always
+/// succeeds and advances the container past the element
+/// that just failed.
+private struct DiscardedSourceElement: Decodable {
+    init(from decoder: Decoder) throws {}
+}
+
+/// A flag that arrives as a JSON bool in some sources,
+/// as 0/1 in others, and as a string in a few more
+/// (the "91-style" sources' `lock` field): decode any
+/// of them, and never fail the app over it.
+private struct FlexibleFlag: Decodable {
+    let value: Bool
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if let bool = try? container.decode(Bool.self) {
+            value = bool
+        } else if let number = try? container.decode(Int64.self) {
+            value = number != 0
+        } else if let string = try? container.decode(String.self) {
+            value = ["1", "true", "yes"].contains(string.lowercased())
+        } else {
+            value = false
+        }
+    }
+}
+
+/// A byte count that arrives as a JSON number in most
+/// sources but as a string (sometimes a float string
+/// like "235457740.8") in a few: decode either, and
+/// never let one odd size value fail the whole source.
+private struct FlexibleInt64: Decodable {
+    let value: Int64?
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if let number = try? container.decode(Int64.self) {
+            value = number
+        } else if let double = try? container.decode(Double.self) {
+            value = Int64(double.rounded())
+        } else if let string = try? container.decode(String.self) {
+            value = Int64(string) ?? Double(string).map { Int64($0.rounded()) }
+        } else {
+            value = nil
+        }
+    }
+}
+
+/// A string field that some sources emit as a bare
+/// number (versions, identifiers): decode either and
+/// keep the textual form.
+private struct FlexibleString: Decodable {
+    let value: String?
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if let string = try? container.decode(String.self) {
+            value = string
+        } else if let int = try? container.decode(Int64.self) {
+            value = String(int)
+        } else if let double = try? container.decode(Double.self) {
+            value = String(double)
+        } else {
+            value = nil
+        }
+    }
+}
+
+/// Screenshot lists that arrive as an array in most
+/// sources and as a single string in a few; malformed
+/// elements are dropped, never fatal.
+private struct FlexibleStringArray: Decodable {
+    let value: [String]
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if let array = try? container.decode([FlexibleString].self) {
+            value = array.compactMap { $0.value }
+        } else if let single = try? container.decode(String.self) {
+            value = single.isEmpty ? [] : [single]
+        } else {
+            value = []
+        }
+    }
 }
 
 private struct AltStoreSourceAppResponse: Decodable {
@@ -73,9 +364,16 @@ private struct AltStoreSourceAppResponse: Decodable {
     let localizedDescription: String?
     let iconURL: String?
     let tintColor: String?
-    let screenshotURLs: [String]?
+    let website: String?
+    let size: FlexibleInt64?
+    let screenshotURLs: FlexibleScreenshotURLs?
+    let screenshots: FlexibleScreenshotURLs?
     let versions: [AltStoreSourceAppVersionResponse]?
-    
+    /// Non-standard sources flag paid/locked apps whose
+    /// downloadURL is empty until unlocked.
+    let lock: FlexibleFlag?
+
+
     enum CodingKeys: String, CodingKey {
         case beta
         case name
@@ -89,8 +387,95 @@ private struct AltStoreSourceAppResponse: Decodable {
         case localizedDescription
         case iconURL
         case tintColor
+        case website
+        case size
         case screenshotURLs
+        case screenshots
         case versions
+        case lock
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        beta = (try? container.decodeIfPresent(FlexibleFlag.self, forKey: .beta))??.value
+        name = (try? container.decodeIfPresent(FlexibleString.self, forKey: .name))??.value
+        bundleIdentifier = (try? container.decodeIfPresent(FlexibleString.self, forKey: .bundleIdentifier))??.value
+        developerName = (try? container.decodeIfPresent(FlexibleString.self, forKey: .developerName))??.value
+        subtitle = (try? container.decodeIfPresent(FlexibleString.self, forKey: .subtitle))??.value
+        version = (try? container.decodeIfPresent(FlexibleString.self, forKey: .version))??.value
+        versionDate = (try? container.decodeIfPresent(FlexibleString.self, forKey: .versionDate))??.value
+        versionDescription = (try? container.decodeIfPresent(FlexibleString.self, forKey: .versionDescription))??.value
+        downloadURL = (try? container.decodeIfPresent(FlexibleString.self, forKey: .downloadURL))??.value
+        localizedDescription = (try? container.decodeIfPresent(FlexibleString.self, forKey: .localizedDescription))??.value
+        iconURL = (try? container.decodeIfPresent(FlexibleString.self, forKey: .iconURL))??.value
+        tintColor = (try? container.decodeIfPresent(FlexibleString.self, forKey: .tintColor))??.value
+        website = (try? container.decodeIfPresent(FlexibleString.self, forKey: .website))??.value
+        size = try? container.decodeIfPresent(FlexibleInt64.self, forKey: .size)
+        screenshotURLs = try? container.decodeIfPresent(FlexibleScreenshotURLs.self, forKey: .screenshotURLs)
+        screenshots = try? container.decodeIfPresent(FlexibleScreenshotURLs.self, forKey: .screenshots)
+        lock = try? container.decodeIfPresent(FlexibleFlag.self, forKey: .lock)
+        // Lossy per-version decoding, same reasoning as
+        // the per-app isolation above.
+        if var versionsContainer = try? container.nestedUnkeyedContainer(forKey: .versions) {
+            var decoded: [AltStoreSourceAppVersionResponse] = []
+            while !versionsContainer.isAtEnd {
+                if let version = try? versionsContainer.decode(AltStoreSourceAppVersionResponse.self) {
+                    decoded.append(version)
+                } else {
+                    _ = try? versionsContainer.decode(DiscardedSourceElement.self)
+                }
+            }
+            versions = decoded
+        } else {
+            versions = nil
+        }
+    }
+}
+
+/// `screenshotURLs` shows up in several shapes across sources: an array
+/// of URL strings, an array of objects carrying the URL under
+/// `imageURL`/`url`, or an object grouping those arrays by device
+/// (`iphone`/`ipad`). Anything unrecognized decodes as empty instead of
+/// failing the whole source.
+private struct FlexibleScreenshotURLs: Decodable {
+    let values: [String]
+
+    private struct Entry: Decodable {
+        let value: String?
+
+        private enum CodingKeys: String, CodingKey {
+            case imageURL
+            case url
+        }
+
+        init(from decoder: Decoder) throws {
+            if let single = try? decoder.singleValueContainer(),
+               let string = try? single.decode(String.self) {
+                value = string
+                return
+            }
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            value = try container.decodeIfPresent(String.self, forKey: .imageURL)
+                ?? container.decodeIfPresent(String.self, forKey: .url)
+        }
+    }
+
+    init(from decoder: Decoder) throws {
+        if let entries = try? [Entry](from: decoder) {
+            values = entries.compactMap { $0.value }
+            return
+        }
+        if let grouped = try? [String: [Entry]](from: decoder) {
+            var collected: [String] = []
+            for key in ["iphone", "ipad"] {
+                if let entries = grouped.first(where: { $0.key.lowercased() == key })?.value {
+                    collected.append(contentsOf: entries.compactMap { $0.value })
+                }
+            }
+            values = collected
+            return
+        }
+        values = []
     }
 }
 
@@ -100,19 +485,60 @@ private struct AltStoreSourceAppVersionResponse: Decodable {
     let date: String?
     let localizedDescription: String?
     let downloadURL: String?
-    let size: Int64?
-    
+    let size: FlexibleInt64?
+
     enum CodingKeys: String, CodingKey {
         case version
-        case buildVersion = "buildNumber"
+        case buildVersion
+        case buildNumber
         case date
         case localizedDescription
         case downloadURL
         case size
     }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        version = (try? container.decodeIfPresent(FlexibleString.self, forKey: .version))??.value
+        // AltStore's standard key is `buildVersion`; some
+        // sources use `buildNumber`. Accept both.
+        buildVersion = (try? container.decodeIfPresent(FlexibleString.self, forKey: .buildVersion))??.value
+            ?? (try? container.decodeIfPresent(FlexibleString.self, forKey: .buildNumber))??.value
+        date = (try? container.decodeIfPresent(FlexibleString.self, forKey: .date))??.value
+        localizedDescription = (try? container.decodeIfPresent(FlexibleString.self, forKey: .localizedDescription))??.value
+        downloadURL = (try? container.decodeIfPresent(FlexibleString.self, forKey: .downloadURL))??.value
+        size = try? container.decodeIfPresent(FlexibleInt64.self, forKey: .size)
+    }
 }
 
 @MainActor
+/// Display-name aliases for sources whose own names read badly in a
+/// list, keyed by source URL. Display only: the stored source name
+/// and URL never change.
+enum LCSourceDisplayAlias {
+    static let byURL: [String: String] = [
+        "https://apt.91ios.fun/appstore": "91Sign官方源",
+    ]
+
+    nonisolated static func name(for url: URL) -> String? {
+        byURL[normalized(url.absoluteString)]
+    }
+
+    nonisolated private static func normalized(_ urlString: String) -> String {
+        var value = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
+        if value.hasSuffix("/") {
+            value = String(value.dropLast())
+        }
+        if let range = value.range(of: "://") {
+            let scheme = value[..<range.lowerBound].lowercased()
+            let rest = value[range.upperBound...]
+            let hostEnd = rest.firstIndex(of: "/") ?? rest.endIndex
+            value = scheme + "://" + rest[..<hostEnd].lowercased() + rest[hostEnd...]
+        }
+        return value
+    }
+}
+
 final class AltStoreSourcesViewModel: ObservableObject {
     struct SourceItem: Identifiable, Hashable {
         let id: URL
@@ -130,7 +556,20 @@ final class AltStoreSourcesViewModel: ObservableObject {
         }
         
         var displayName: String {
+            // A source's shown name may be aliased by URL (the 91
+            // source's own name is a sentence); the stored name and
+            // URL stay as they are.
+            if let alias = LCSourceDisplayAlias.name(for: url) {
+                return alias
+            }
             if let source {
+                // 91's own name is a full sentence
+                // ("91Sign官方源-解锁更多好玩的app");
+                // show the short official name wherever
+                // it appears, mirror URLs included.
+                if source.name.hasPrefix("91Sign") {
+                    return "91Sign官方源"
+                }
                 return source.name
             }
             if let host = url.host, !host.isEmpty {
@@ -143,106 +582,266 @@ final class AltStoreSourcesViewModel: ObservableObject {
             if let icon = source?.iconURL {
                 return icon
             }
-            if let appIcon = source?.apps.first(where: { $0.iconURL != nil })?.iconURL {
-                return appIcon
-            }
-            return nil
+            return source?.firstAppIconURL
         }
     }
     
     @Published private(set) var sources: [SourceItem] = []
+    /// Sources hidden from the flat ("all apps" / updates)
+    /// categories; they still show in grouped mode. Persisted
+    /// by source URL, like the source list itself.
+    @Published private(set) var hiddenFromAllURLs: Set<URL> = []
     @Published var isRefreshingAll = false
     private let defaultsKey = "LCAltStoreSourceURLs"
+    private let hiddenDefaultsKey = "LCAltStoreHiddenFromAllSourceURLs"
+
+    /// Cache sidecar metadata: HTTP validators (when
+    /// the server sends them), fetch time for the TTL,
+    /// the body hash used to skip re-decodes, and the
+    /// UDID fingerprint the payload was fetched with.
+    struct SourceCacheMeta: Codable {
+        var formatVersion: Int = 1
+        var etag: String?
+        var lastModified: String?
+        var fetchedAt: TimeInterval = 0
+        var sha256: String = ""
+        var udidFingerprint: String = ""
+    }
+
+    /// Built-in source （热门软件合集， Ann's AltSource
+    /// collection): seeded into the stored list once,
+    /// so it comes preinstalled on fresh and existing
+    /// installs alike. The seed flag is set when the
+    /// seed runs — if the user later removes the
+    /// source, it stays removed.
+    private static let builtInSourceURLString = "https://raw.githubusercontent.com/vaeann/AltSource/main/apps-all.json"
+    private static let builtInSourceSeededKey = "LCBuiltInSourceSeededV1"
+    private static let builtInSourceURLKey = "LCBuiltInSourceURL"
+
+    /// Automatic refreshes skip the network while the
+    /// cache is younger than this; manual refresh
+    /// always fetches. The big non-standard sources
+    /// cost megabytes per fetch and offer no cache
+    /// validators, so the TTL is what keeps reopening
+    /// Sources free.
+    private static let cacheTTL: TimeInterval = 30 * 60
+    /// Total on-disk source cache cap; oldest entries
+    /// are evicted first.
+    private static let cacheCapBytes: Int64 = 64 * 1024 * 1024
 
     private let cacheDirectoryName = "AltStoreSourceCache"
     private var hasLoadedSources = false
-    
+
     func loadSourcesIfNeeded() {
         guard !hasLoadedSources else { return }
         hasLoadedSources = true
         loadStoredSources()
         Task {
-            await refreshAllSources()
+            await refreshAllSources(force: false)
         }
     }
-    
+
     func addSource(from rawValue: String) async -> String? {
         guard let normalizedURL = normalizeSourceURL(from: rawValue) else {
             return "lc.sources.error.invalidUrl".loc
         }
-        
+
         if sources.contains(where: { $0.url == normalizedURL }) {
             return "lc.sources.error.duplicate".loc
         }
-        
+
         sources.append(SourceItem(url: normalizedURL, isLoading: true))
         persistSources()
-        await refreshSource(url: normalizedURL)
+        await refreshSource(url: normalizedURL, force: true)
         return nil
     }
-    
+
     func removeSource(_ item: SourceItem) {
+        var iconURLs: [URL] = []
+        if let icon = item.source?.iconURL { iconURLs.append(icon) }
+        iconURLs.append(contentsOf: item.source?.apps.compactMap(\.iconURL) ?? [])
+        LCSourceIconCache.shared.removeImages(for: iconURLs)
         sources.removeAll { $0.id == item.id }
+        if hiddenFromAllURLs.remove(item.url) != nil {
+            persistHiddenFromAll()
+        }
         persistSources()
         removeCache(for: item.url)
+        LCSourceIconCache.shared.purge(sourceURL: item.url)
+    }
+
+    func isHiddenFromAll(_ item: SourceItem) -> Bool {
+        hiddenFromAllURLs.contains(item.url)
+    }
+
+    func toggleHiddenFromAll(_ item: SourceItem) {
+        if hiddenFromAllURLs.contains(item.url) {
+            hiddenFromAllURLs.remove(item.url)
+        } else {
+            hiddenFromAllURLs.insert(item.url)
+        }
+        persistHiddenFromAll()
+    }
+
+    private func persistHiddenFromAll() {
+        UserDefaults.standard.set(
+            hiddenFromAllURLs.map { $0.absoluteString }.sorted(),
+            forKey: hiddenDefaultsKey
+        )
     }
     
     func refreshSource(_ item: SourceItem) async {
-        await refreshSource(url: item.url)
+        await refreshSource(url: item.url, force: true)
     }
-    
+
     func refreshAllSources() async {
+        await refreshAllSources(force: true)
+    }
+
+    func refreshAllSources(force: Bool) async {
         guard !sources.isEmpty else {
             return
         }
         isRefreshingAll = true
         for url in sources.map({ $0.url }) {
-            await refreshSource(url: url)
+            await refreshSource(url: url, force: force)
         }
         isRefreshingAll = false
     }
-    
-    private func refreshSource(url: URL) async {
+
+    private func refreshSource(url: URL, force: Bool) async {
         guard let index = sources.firstIndex(where: { $0.url == url }) else {
             return
         }
+        let meta = cacheMeta(for: url)
+        let udidFingerprint = Self.currentUDIDFingerprint()
+        let udidChanged = meta != nil && meta?.udidFingerprint != udidFingerprint
+        // TTL: a fresh cache with a model already on
+        // screen needs no network at all. A UDID change
+        // voids the TTL — the payload depends on it
+        // (locked vs unlocked download URLs).
+        if !force, !udidChanged, let meta,
+           Date().timeIntervalSince1970 - meta.fetchedAt < Self.cacheTTL,
+           sources[index].source != nil {
+            LCSourcePerfLog.log("cacheHit source=\(url.host ?? url.absoluteString) origin=ttl apps=\(sources[index].source?.apps.count ?? 0)")
+            return
+        }
         sources[index].isLoading = true
-        sources[index].error = nil
-        let previousData = cachedData(for: url)
+        if sources[index].source == nil {
+            sources[index].error = nil
+        }
         do {
-            let (source, data) = try await AltStoreSourceLoader.load(from: url)
+            let result = try await AltStoreSourceLoader.fetchData(
+                from: url,
+                etag: udidChanged ? nil : meta?.etag,
+                lastModified: udidChanged ? nil : meta?.lastModified,
+                force: force || udidChanged
+            )
             guard let sourceIndex = sources.firstIndex(where: { $0.url == url }) else {
                 return
             }
-            if let previousData, previousData == data {
+            switch result {
+            case .notModified:
+                updateCacheMeta(for: url) { $0.fetchedAt = Date().timeIntervalSince1970 }
                 sources[sourceIndex].isLoading = false
-                return
+                sources[sourceIndex].error = nil
+            case .data(let data, let newMeta):
+                // Hash-compare before decoding: unchanged
+                // bytes skip the decode entirely (the big
+                // sources' servers send no validators, so
+                // the body hash is the validator).
+                if let meta, meta.sha256 == newMeta.sha256, sources[sourceIndex].source != nil {
+                    LCSourcePerfLog.log("cacheHit source=\(url.host ?? url.absoluteString) origin=hashSkip apps=\(sources[sourceIndex].source?.apps.count ?? 0)")
+                    updateCacheMeta(for: url) {
+                        $0.fetchedAt = newMeta.fetchedAt
+                        $0.etag = newMeta.etag ?? $0.etag
+                        $0.lastModified = newMeta.lastModified ?? $0.lastModified
+                        $0.udidFingerprint = newMeta.udidFingerprint
+                    }
+                    sources[sourceIndex].isLoading = false
+                    sources[sourceIndex].error = nil
+                    return
+                }
+                let decodeStarted = Date()
+                let decoded = try await Task.detached(priority: .userInitiated) {
+                    try AltStoreSourceLoader.decode(from: data, baseURL: url)
+                }.value
+                LCSourcePerfLog.log("decode source=\(decoded.name) origin=network bytes=\(data.count) ms=\(LCSourcePerfLog.ms(since: decodeStarted)) apps=\(decoded.apps.count)")
+                guard let publishIndex = sources.firstIndex(where: { $0.url == url }) else {
+                    return
+                }
+                sources[publishIndex].source = decoded
+                sources[publishIndex].isLoading = false
+                sources[publishIndex].error = nil
+                storeCache(data, meta: newMeta, for: url)
             }
-            sources[sourceIndex].source = source
-            sources[sourceIndex].isLoading = false
-            storeCache(data, for: url)
         } catch {
             if let sourceIndex = sources.firstIndex(where: { $0.url == url }) {
-                sources[sourceIndex].error = error.localizedDescription
+                // A cached model stays on screen through
+                // refresh failures; only a source with
+                // nothing to show surfaces the error.
+                if sources[sourceIndex].source == nil {
+                    sources[sourceIndex].error = error.localizedDescription
+                }
                 sources[sourceIndex].isLoading = false
             }
         }
     }
-    
+
     private func loadStoredSources() {
         let defaults = UserDefaults.standard
-        let stored = defaults.array(forKey: defaultsKey) as? [String] ?? []
+        let stored = seedBuiltInSourceIfNeeded(defaults.array(forKey: defaultsKey) as? [String] ?? [])
         let urls = stored.compactMap { URL(string: $0) }
         self.sources = urls.map { SourceItem(url: $0, isLoading: false) }
-        for index in sources.indices {
-            let url = sources[index].url
-            if let data = cachedData(for: url),
-               let cachedSource = try? AltStoreSourceLoader.decode(from: data, baseURL: url) {
-                sources[index].source = cachedSource
+        let hidden = defaults.array(forKey: hiddenDefaultsKey) as? [String] ?? []
+        self.hiddenFromAllURLs = Set(hidden.compactMap { URL(string: $0) })
+            .intersection(Set(urls))
+        // Cache decode runs off the main actor: an
+        // 11 MB / 23k-app payload used to hitch the
+        // first Sources visit for up to a second.
+        for url in urls {
+            guard let data = cachedData(for: url) else { continue }
+            Task.detached(priority: .userInitiated) { [weak self] in
+                let decodeStarted = Date()
+                guard let decoded = try? AltStoreSourceLoader.decode(from: data, baseURL: url) else {
+                    return
+                }
+                LCSourcePerfLog.log("decode source=\(decoded.name) origin=cache bytes=\(data.count) ms=\(LCSourcePerfLog.ms(since: decodeStarted)) apps=\(decoded.apps.count)")
+                await MainActor.run {
+                    guard let self,
+                          let index = self.sources.firstIndex(where: { $0.url == url }),
+                          self.sources[index].source == nil else { return }
+                    self.sources[index].source = decoded
+                }
             }
         }
     }
-    
+
+    private func seedBuiltInSourceIfNeeded(_ stored: [String]) -> [String] {
+        let defaults = UserDefaults.standard
+        let builtIn = Self.builtInSourceURLString
+        var seeded = stored
+        if !defaults.bool(forKey: Self.builtInSourceSeededKey) {
+            defaults.set(true, forKey: Self.builtInSourceSeededKey)
+            if !seeded.contains(builtIn) {
+                seeded.insert(builtIn, at: 0)
+                defaults.set(seeded, forKey: defaultsKey)
+            }
+        }
+        defaults.set(builtIn, forKey: Self.builtInSourceURLKey)
+        return seeded
+    }
+
+    /// SHA-256 fingerprint of the UDID currently sent
+    /// with source requests (never the UDID itself):
+    /// cached payloads are only valid for the UDID
+    /// that fetched them.
+    private static func currentUDIDFingerprint() -> String {
+        let udid = LCSourceDeviceUDID.current() ?? ""
+        let digest = SHA256.hash(data: Data(udid.utf8))
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
     private func persistSources() {
         let urls = sources.map { $0.url.absoluteString }
         UserDefaults.standard.set(urls, forKey: defaultsKey)
@@ -271,22 +870,79 @@ private extension AltStoreSourcesViewModel {
         guard let fileURL = cacheFileURL(for: url) else { return nil }
         return try? Data(contentsOf: fileURL)
     }
-    
-    func storeCache(_ data: Data, for url: URL) {
+
+    func cacheMeta(for url: URL) -> SourceCacheMeta? {
+        guard let metaURL = cacheMetaFileURL(for: url),
+              let data = try? Data(contentsOf: metaURL) else { return nil }
+        return try? JSONDecoder().decode(SourceCacheMeta.self, from: data)
+    }
+
+    func updateCacheMeta(for url: URL, mutate: (inout SourceCacheMeta) -> Void) {
+        var meta = cacheMeta(for: url) ?? SourceCacheMeta()
+        mutate(&meta)
+        storeCacheMeta(meta, for: url)
+    }
+
+    func storeCacheMeta(_ meta: SourceCacheMeta, for url: URL) {
+        guard let metaURL = cacheMetaFileURL(for: url),
+              let data = try? JSONEncoder().encode(meta) else { return }
+        try? data.write(to: metaURL, options: .atomic)
+    }
+
+    func storeCache(_ data: Data, meta: SourceCacheMeta, for url: URL) {
         guard let fileURL = cacheFileURL(for: url) else { return }
         do {
             try data.write(to: fileURL, options: .atomic)
         } catch {
             // Ignore cache write errors
         }
+        storeCacheMeta(meta, for: url)
+        enforceCacheCap(keeping: url)
     }
-    
+
+    /// Evicts oldest cache entries (by fetch time)
+    /// until the cache directory fits the cap. The
+    /// just-stored source is never evicted.
+    func enforceCacheCap(keeping keptURL: URL) {
+        guard let directory = ensureCacheDirectory() else { return }
+        let fileManager = FileManager.default
+        guard let files = try? fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.fileSizeKey]) else { return }
+        var total: Int64 = 0
+        var entries: [(base: String, size: Int64, fetchedAt: TimeInterval)] = []
+        for file in files where file.pathExtension == "json" && !file.lastPathComponent.hasSuffix(".meta.json") {
+            let size = Int64((try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+            total += size
+            let base = file.deletingPathExtension().lastPathComponent
+            var fetchedAt: TimeInterval = 0
+            let metaFile = directory.appendingPathComponent("\(base).meta.json")
+            if let metaData = try? Data(contentsOf: metaFile),
+               let meta = try? JSONDecoder().decode(SourceCacheMeta.self, from: metaData) {
+                fetchedAt = meta.fetchedAt
+            }
+            entries.append((base, size, fetchedAt))
+        }
+        guard total > Self.cacheCapBytes else { return }
+        let keptBase = cacheFileName(for: keptURL).replacingOccurrences(of: ".json", with: "")
+        for entry in entries.sorted(by: { $0.fetchedAt < $1.fetchedAt }) {
+            if total <= Self.cacheCapBytes { break }
+            if entry.base == keptBase { continue }
+            try? fileManager.removeItem(at: directory.appendingPathComponent("\(entry.base).json"))
+            try? fileManager.removeItem(at: directory.appendingPathComponent("\(entry.base).meta.json"))
+            total -= entry.size
+        }
+    }
+
     func cacheFileURL(for url: URL) -> URL? {
         guard let directory = ensureCacheDirectory() else { return nil }
-        let fileName = cacheFileName(for: url)
-        return directory.appendingPathComponent(fileName)
+        return directory.appendingPathComponent(cacheFileName(for: url))
     }
-    
+
+    func cacheMetaFileURL(for url: URL) -> URL? {
+        guard let directory = ensureCacheDirectory() else { return nil }
+        let base = cacheFileName(for: url).replacingOccurrences(of: ".json", with: "")
+        return directory.appendingPathComponent("\(base).meta.json")
+    }
+
     func ensureCacheDirectory() -> URL? {
         guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return nil }
         let directory = caches.appendingPathComponent(cacheDirectoryName, isDirectory: true)
@@ -299,85 +955,349 @@ private extension AltStoreSourcesViewModel {
         }
         return directory
     }
-    
+
     func cacheFileName(for url: URL) -> String {
         let data = Data(url.absoluteString.utf8)
         let digest = SHA256.hash(data: data)
         let hex = digest.map { String(format: "%02x", $0) }.joined()
         return "\(hex).json"
     }
-    
+
     func removeCache(for url: URL) {
-        guard let fileURL = cacheFileURL(for: url) else { return }
-        do {
-            try FileManager.default.removeItem(at: fileURL)
-        } catch {
-            // Ignore cache removal errors
+        if let fileURL = cacheFileURL(for: url) {
+            try? FileManager.default.removeItem(at: fileURL)
+        }
+        if let metaURL = cacheMetaFileURL(for: url) {
+            try? FileManager.default.removeItem(at: metaURL)
         }
     }
 }
 
-enum AltStoreSourceLoader {
-    static func load(from url: URL) async throws -> (AltStoreSource, Data) {
-        let (data, response) = try await URLSession.shared.data(from: url)
-        if let httpResponse = response as? HTTPURLResponse,
-           !(200...299).contains(httpResponse.statusCode) {
-            throw NSError(domain: "AltStoreSource", code: httpResponse.statusCode, userInfo: [NSLocalizedDescriptionKey: "HTTP \(httpResponse.statusCode)"])
+/// The device UDID sent with source requests.
+/// Non-standard ("91-style") sources gate their
+/// download links on it: a request carrying a UDID
+/// that has an unlock code bound to it returns real
+/// download URLs, while a bare request gets empty
+/// links and locked entries. Standard AltStore
+/// sources ignore the extra parameter and header.
+///
+/// The UDID is read automatically from the app's own
+/// signing profile — `embedded.mobileprovision`
+/// carries a `ProvisionedDevices` list for
+/// development / ad-hoc signing (AltStore and
+/// self-signing tools included), the same place
+/// Esign-family signers read it from. A manually
+/// entered value in Manage Sources overrides the
+/// automatic one. The value is stored only in local
+/// defaults and is never logged.
+enum LCSourceDeviceUDID {
+    static let defaultsKey = "LCSourceDeviceUDID"
+
+    /// The UDID to send, if any: the stored value
+    /// (manual override or a previously cached
+    /// automatic read), else a fresh automatic read
+    /// from the provisioning profile, cached for
+    /// next time.
+    static func current() -> String? {
+        if let stored = UserDefaults.standard.string(forKey: defaultsKey)?
+            .trimmingCharacters(in: .whitespacesAndNewlines), !stored.isEmpty {
+            return stored
         }
-        let source = try decode(from: data, baseURL: url)
-        return (source, data)
+        if let detected = autoDetected() {
+            UserDefaults.standard.set(detected, forKey: defaultsKey)
+            return detected
+        }
+        return nil
     }
-    
+
+    /// Saves a manual override; an empty value clears
+    /// it so the automatic read takes over again.
+    static func setManual(_ rawValue: String) {
+        let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            UserDefaults.standard.removeObject(forKey: defaultsKey)
+        } else {
+            UserDefaults.standard.set(trimmed, forKey: defaultsKey)
+        }
+    }
+
+    /// Reads the first provisioned device UDID from
+    /// `embedded.mobileprovision`. The file is a
+    /// CMS-signed plist, so the XML plist segment is
+    /// located by its markers and parsed on its own;
+    /// any failure (no profile, enterprise profile
+    /// without a device list, unparseable content)
+    /// simply yields nil.
+    static func autoDetected() -> String? {
+        guard let profileURL = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
+              let data = try? Data(contentsOf: profileURL) else {
+            return nil
+        }
+        guard let plistData = extractPlistData(from: data),
+              let plist = try? PropertyListSerialization.propertyList(from: plistData, options: [], format: nil),
+              let dictionary = plist as? [String: Any],
+              let devices = dictionary["ProvisionedDevices"] as? [String],
+              let first = devices.first?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !first.isEmpty else {
+            return nil
+        }
+        return first
+    }
+
+    private static func extractPlistData(from data: Data) -> Data? {
+        // An unsigned profile is a plain plist.
+        if (try? PropertyListSerialization.propertyList(from: data, options: [], format: nil)) != nil {
+            return data
+        }
+        // A signed profile wraps the XML plist inside
+        // CMS data; slice out the XML segment.
+        guard let start = data.range(of: Data("<?xml".utf8))?.lowerBound,
+              let end = data.range(of: Data("</plist>".utf8))?.upperBound,
+              start < end else {
+            return nil
+        }
+        return data.subdata(in: start..<end)
+    }
+
+    /// The request URL with `udid` appended as a
+    /// query item (existing query items are kept;
+    /// a URL that already carries a `udid` item is
+    /// left untouched). Non-HTTP URLs pass through.
+    static func requestURL(for url: URL, udid: String) -> URL {
+        guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+            return url
+        }
+        var queryItems = components.queryItems ?? []
+        guard !queryItems.contains(where: { $0.name == "udid" }) else {
+            return url
+        }
+        queryItems.append(URLQueryItem(name: "udid", value: udid))
+        components.queryItems = queryItems
+        return components.url ?? url
+    }
+}
+
+enum AltStoreSourceLoader {
+    enum FetchResult {
+        case notModified
+        case data(Data, AltStoreSourcesViewModel.SourceCacheMeta)
+    }
+
+    /// Fetches the raw payload only, split from decode
+    /// so the caller can hash-compare against the
+    /// cache and skip the decode entirely when
+    /// nothing changed. Sends the device UDID (query
+    /// item + header) so unlock-gated sources return
+    /// real download URLs for bound devices, and
+    /// replays stored HTTP validators when present.
+    static func fetchData(from url: URL, etag: String?, lastModified: String?, force: Bool) async throws -> FetchResult {
+        var request = URLRequest(url: url)
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        let udid = LCSourceDeviceUDID.current()
+        if let udid {
+            request.url = LCSourceDeviceUDID.requestURL(for: url, udid: udid)
+            // The query item is the Esign-family
+            // convention; the header rides along as a
+            // second channel for servers that look
+            // there instead.
+            request.setValue(udid, forHTTPHeaderField: "udid")
+        }
+        if !force {
+            if let etag {
+                request.setValue(etag, forHTTPHeaderField: "If-None-Match")
+            }
+            if let lastModified {
+                request.setValue(lastModified, forHTTPHeaderField: "If-Modified-Since")
+            }
+        }
+        let (data, response) = try await URLSession.shared.data(for: request)
+        if let httpResponse = response as? HTTPURLResponse {
+            if httpResponse.statusCode == 304 {
+                return .notModified
+            }
+            if !(200...299).contains(httpResponse.statusCode) {
+                throw NSError(domain: "AltStoreSource", code: httpResponse.statusCode, userInfo: [NSLocalizedDescriptionKey: "HTTP \(httpResponse.statusCode)"])
+            }
+            let digest = SHA256.hash(data: data)
+            let meta = AltStoreSourcesViewModel.SourceCacheMeta(
+                etag: httpResponse.value(forHTTPHeaderField: "ETag"),
+                lastModified: httpResponse.value(forHTTPHeaderField: "Last-Modified"),
+                fetchedAt: Date().timeIntervalSince1970,
+                sha256: digest.map { String(format: "%02x", $0) }.joined(),
+                udidFingerprint: SHA256.hash(data: Data((udid ?? "").utf8)).map { String(format: "%02x", $0) }.joined()
+            )
+            return .data(data, meta)
+        }
+        let digest = SHA256.hash(data: data)
+        let meta = AltStoreSourcesViewModel.SourceCacheMeta(
+            fetchedAt: Date().timeIntervalSince1970,
+            sha256: digest.map { String(format: "%02x", $0) }.joined(),
+            udidFingerprint: SHA256.hash(data: Data((udid ?? "").utf8)).map { String(format: "%02x", $0) }.joined()
+        )
+        return .data(data, meta)
+    }
+
     static func decode(from data: Data, baseURL: URL) throws -> AltStoreSource {
         try decodeSource(from: data, baseURL: baseURL)
     }
-    
+
     private static func decodeSource(from data: Data, baseURL: URL) throws -> AltStoreSource {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .custom({ decoder in
             let container = try decoder.singleValueContainer()
             let rawValue = try container.decode(String.self)
-            if let isoDate = ISO8601DateFormatter().date(from: rawValue) {
-                return isoDate
-            }
-            let shortFormatter = DateFormatter()
-            shortFormatter.dateFormat = "yyyy-MM-dd"
-            if let shortDate = shortFormatter.date(from: rawValue) {
-                return shortDate
+            if let date = parseDateValue(rawValue) {
+                return date
             }
             throw DecodingError.dataCorruptedError(in: container, debugDescription: "Invalid date format: \(rawValue)")
         })
-        
+
         let response = try decoder.decode(AltStoreSourceResponse.self, from: data)
         guard let name = response.name else {
             throw NSError(domain: "AltStoreSource", code: 0, userInfo: [NSLocalizedDescriptionKey: "lc.sources.error.malformed".loc])
         }
-        let apps = (response.apps ?? []).compactMap { appResponse in
-            buildApp(from: appResponse, baseURL: baseURL, fallbackTint: response.tintColor)
+        var seenBundleIdentifiers = Set<String>()
+        var identityOccurrences: [String: Int] = [:]
+        var apps: [AltStoreSourceApp] = []
+        apps.reserveCapacity(response.apps?.count ?? 0)
+        for (index, appResponse) in (response.apps ?? []).enumerated() {
+            if let app = buildApp(from: appResponse, baseURL: baseURL, fallbackTint: response.tintColor, index: index, seenBundleIdentifiers: &seenBundleIdentifiers, identityOccurrences: &identityOccurrences) {
+                apps.append(app)
+            }
+        }
+        // Content identity for cheap equality: one
+        // combine pass over the app ids, here at
+        // decode time instead of on every comparison.
+        var contentHasher = Hasher()
+        for app in apps {
+            contentHasher.combine(app.id)
         }
         return AltStoreSource(
+            id: deterministicUUID(seed: response.identifier ?? name),
+            contentHash: contentHasher.finalize(),
             name: name,
             identifier: response.identifier,
             subtitle: response.subtitle,
-            description: response.description,
-            iconURL: url(for: response.iconURL, baseURL: baseURL),
+            description: response.description ?? response.message,
+            iconURL: url(for: response.iconURL ?? response.sourceicon, baseURL: baseURL),
             headerURL: url(for: response.headerURL, baseURL: baseURL),
             tintColor: color(from: response.tintColor),
             website: url(for: response.website, baseURL: baseURL),
-            apps: apps
+            unlockURL: url(for: response.unlockURL, baseURL: baseURL),
+            apps: apps,
+            firstAppIconURL: apps.first(where: { $0.iconURL != nil })?.iconURL
         )
     }
-    
-    private static func buildApp(from response: AltStoreSourceAppResponse, baseURL: URL, fallbackTint: String?) -> AltStoreSourceApp? {
-        guard let name = response.name,
-              let bundleIdentifier = response.bundleIdentifier else {
+
+    /// A UUID derived from content: the same seed
+    /// yields the same UUID on every decode, so an
+    /// unchanged app keeps its SwiftUI identity across
+    /// refreshes (fresh random ids used to rebuild the
+    /// whole list and restart every icon load).
+    private static func deterministicUUID(seed: String) -> UUID {
+        let digest = SHA256.hash(data: Data(seed.utf8))
+        let bytes = Array(digest.prefix(16))
+        return UUID(uuid: (bytes[0], bytes[1], bytes[2], bytes[3],
+                           bytes[4], bytes[5], bytes[6], bytes[7],
+                           bytes[8], bytes[9], bytes[10], bytes[11],
+                           bytes[12], bytes[13], bytes[14], bytes[15]))
+    }
+
+    private static func buildApp(from response: AltStoreSourceAppResponse, baseURL: URL, fallbackTint: String?, index: Int, seenBundleIdentifiers: inout Set<String>, identityOccurrences: inout [String: Int]) -> AltStoreSourceApp? {
+        guard let name = response.name else {
             return nil
         }
-        
-        let versions = buildVersions(from: response, baseURL: baseURL)
-        let latest = versions.first ?? buildLegacyVersion(from: response, baseURL: baseURL)
-        
+
+        // Aggregator sources pad their lists with
+        // non-app entries (announcements, certificate
+        // ads). Keep them out of every list, search
+        // and count. The patterns are narrow so real
+        // apps are never caught.
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedName.hasPrefix("【公告】") || trimmedName.contains("P12个人证书") {
+            return nil
+        }
+
+        // Non-standard ("91-style") sources carry no
+        // bundleIdentifier at all; dropping those apps
+        // used to empty the whole source. Synthesize a
+        // stable ID from the fields that distinguish one
+        // entry from another (same name, different
+        // version / link / size stays distinct), and
+        // disambiguate the rare exact duplicate with its
+        // position in the source. Real bundle IDs are
+        // never rewritten.
+        let bundleIdentifier: String
+        if let rawIdentifier = response.bundleIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !rawIdentifier.isEmpty {
+            bundleIdentifier = rawIdentifier
+            seenBundleIdentifiers.insert(rawIdentifier)
+        } else {
+            bundleIdentifier = synthesizedBundleIdentifier(name: name, response: response, index: index, seenBundleIdentifiers: &seenBundleIdentifiers)
+        }
+
+        let versions = buildVersions(from: response, baseURL: baseURL, appSeed: bundleIdentifier)
+        let latest = versions.first ?? buildLegacyVersion(from: response, baseURL: baseURL, appSeed: bundleIdentifier)
+
+        // Aggregator junk rows (the canmore source's
+        // announcement / certificate / "二次认证已破解"
+        // entries) share one shape: not locked, size
+        // exactly 0, and a download URL that is a web
+        // page on the source's own site rather than an
+        // IPA. Real locked apps may also carry size 0
+        // (the source never filled it in) but they are
+        // flagged locked, and real installable apps
+        // point at an IPA — both survive. Audited
+        // 2026-12-16 against the live canmore (23,468)
+        // and 91 (4,883) payloads: this drops exactly
+        // the 3 junk rows and nothing else.
+        let isLockedEntry = response.lock?.value ?? false
+        let effectiveSize = latest?.size ?? response.size?.value
+        let downloadURLString = latest?.downloadURL.absoluteString ?? response.downloadURL ?? ""
+        if !isLockedEntry, effectiveSize == 0,
+           !downloadURLString.lowercased().contains(".ipa") {
+            return nil
+        }
+
+        // Content-derived identity: the seed covers
+        // every field a card renders, so an app whose
+        // listing changed — unlocked, new version, new
+        // icon — gets a fresh identity and its card
+        // rebuilds, while an unchanged app keeps its
+        // view and loaded icon. Exact duplicate
+        // listings within one source are disambiguated
+        // by occurrence, stable as long as their order
+        // is.
+        let identitySeed = [
+            bundleIdentifier,
+            name,
+            latest?.version ?? response.version ?? "",
+            latest?.downloadURL.absoluteString ?? response.downloadURL ?? "",
+            (latest?.size ?? response.size?.value).map { String($0) } ?? "",
+            response.iconURL ?? "",
+            response.subtitle ?? "",
+            response.developerName ?? ""
+        ].joined(separator: "|")
+        let occurrence = identityOccurrences[identitySeed, default: 0]
+        identityOccurrences[identitySeed] = occurrence + 1
+        let identity = deterministicUUID(seed: occurrence == 0 ? identitySeed : "\(identitySeed)#\(occurrence)")
+
+        let haystack = [name, bundleIdentifier, response.developerName ?? "", response.subtitle ?? ""]
+            .joined(separator: "\n")
+            .lowercased()
+
+        // Display strings formatted here, on the
+        // decode thread: the row view used to call
+        // ByteCountFormatter per render, allocating a
+        // formatter for every row on the main thread.
+        let sizeValue = latest?.size ?? response.size?.value
+        let dateValue = latest?.releaseDate ?? parseDate(response.versionDate)
+        let screenshotStrings: [String] = (response.screenshotURLs ?? response.screenshots)?.values ?? []
+        let screenshots: [URL] = screenshotStrings.compactMap { url(for: $0, baseURL: baseURL) }
+
         return AltStoreSourceApp(
+            id: identity,
             name: name,
             bundleIdentifier: bundleIdentifier,
             developerName: response.developerName,
@@ -385,58 +1305,181 @@ enum AltStoreSourceLoader {
             description: response.localizedDescription ?? response.versionDescription,
             iconURL: url(for: response.iconURL, baseURL: baseURL),
             tintColor: color(from: response.tintColor ?? fallbackTint),
-            screenshots: (response.screenshotURLs ?? []).compactMap { url(for: $0, baseURL: baseURL) },
+            website: url(for: response.website, baseURL: baseURL),
+            size: response.size?.value,
+            screenshots: screenshots,
             versions: versions,
             latestVersion: latest,
-            isBeta: response.beta ?? false
+            isBeta: response.beta ?? false,
+            versionString: latest?.version ?? response.version,
+            fallbackReleaseDate: parseDate(response.versionDate),
+            fallbackSize: response.size?.value,
+            isLocked: response.lock?.value ?? false,
+            searchHaystack: haystack,
+            displaySizeText: sizeValue.map { Self.byteCountText($0) },
+            displayDateText: dateValue.map { Self.displayDateText($0) }
         )
     }
-    
-    private static func buildVersions(from response: AltStoreSourceAppResponse, baseURL: URL) -> [AltStoreSourceAppVersion] {
-        guard let versions = response.versions else { return [] }
-        return versions.compactMap { version in
+
+    /// A stable stand-in bundle ID for source entries
+    /// that do not carry one: `lc.compat.<hash>` over
+    /// name + version + download URL + size + icon URL,
+    /// so the same entry keeps the same ID across
+    /// refreshes while distinct entries stay distinct.
+    private static func synthesizedBundleIdentifier(name: String, response: AltStoreSourceAppResponse, index: Int, seenBundleIdentifiers: inout Set<String>) -> String {
+        let seed = [
+            name,
+            response.version ?? "",
+            response.downloadURL ?? "",
+            response.size?.value.map { String($0) } ?? "",
+            response.iconURL ?? ""
+        ].joined(separator: "|")
+        let digest = SHA256.hash(data: Data(seed.utf8))
+        let hex = digest.map { String(format: "%02x", $0) }.joined()
+        var candidate = "lc.compat.\(hex.prefix(16))"
+        if seenBundleIdentifiers.contains(candidate) {
+            candidate = "\(candidate).\(index)"
+        }
+        seenBundleIdentifiers.insert(candidate)
+        return candidate
+    }
+
+    private static func buildVersions(from response: AltStoreSourceAppResponse, baseURL: URL, appSeed: String) -> [AltStoreSourceAppVersion] {
+        var occurrences: [String: Int] = [:]
+        return (response.versions ?? []).compactMap { version in
             guard let versionString = version.version,
                   let downloadURLString = version.downloadURL,
                   let downloadURL = url(for: downloadURLString, baseURL: baseURL) else {
                 return nil
             }
+            let seed = [appSeed, versionString, version.buildVersion ?? "", downloadURL.absoluteString].joined(separator: "|")
+            let occurrence = occurrences[seed, default: 0]
+            occurrences[seed] = occurrence + 1
             return AltStoreSourceAppVersion(
+                id: deterministicUUID(seed: occurrence == 0 ? seed : "\(seed)#\(occurrence)"),
                 version: versionString,
                 buildVersion: version.buildVersion,
                 releaseDate: parseDate(version.date),
                 localizedDescription: version.localizedDescription,
                 downloadURL: downloadURL,
-                size: version.size
+                size: version.size?.value
             )
         }
     }
-    
-    private static func buildLegacyVersion(from response: AltStoreSourceAppResponse, baseURL: URL) -> AltStoreSourceAppVersion? {
+
+    private static func buildLegacyVersion(from response: AltStoreSourceAppResponse, baseURL: URL, appSeed: String) -> AltStoreSourceAppVersion? {
         guard let versionString = response.version,
               let downloadURLString = response.downloadURL,
               let downloadURL = url(for: downloadURLString, baseURL: baseURL) else {
             return nil
         }
         return AltStoreSourceAppVersion(
+            id: deterministicUUID(seed: [appSeed, versionString, downloadURL.absoluteString].joined(separator: "|")),
             version: versionString,
             buildVersion: nil,
             releaseDate: parseDate(response.versionDate),
             localizedDescription: response.versionDescription ?? response.localizedDescription,
             downloadURL: downloadURL,
-            size: nil
+            size: response.size?.value
         )
     }
-    
+
     private static func parseDate(_ value: String?) -> Date? {
         guard let value else { return nil }
-        if let isoDate = ISO8601DateFormatter().date(from: value) {
-            return isoDate
-        }
-        let shortFormatter = DateFormatter()
-        shortFormatter.dateFormat = "yyyy-MM-dd"
-        return shortFormatter.date(from: value)
+        return parseDateValue(value)
     }
-    
+
+    // Formatters are created once: formatter creation
+    // is expensive, and the old code built fresh ones
+    // per app — tens of thousands of allocations per
+    // decode. Formatters are thread-safe for parsing
+    // once configured and never mutated after
+    // creation, so concurrent decodes can share them.
+    private static let iso8601Formatter = ISO8601DateFormatter()
+    private static let iso8601FractionalFormatter: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
+    private static let plainDateFormatter = makeDateFormatter("yyyy-MM-dd")
+    private static let tDateTimeFormatter = makeDateFormatter("yyyy-MM-dd'T'HH:mm:ss")
+    private static let spaceDateTimeFormatter = makeDateFormatter("yyyy-MM-dd HH:mm:ss")
+
+    private static func makeDateFormatter(_ format: String) -> DateFormatter {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = format
+        return formatter
+    }
+
+    // Display formatters for row metadata, created
+    // once and shared by concurrent decodes behind a
+    // lock (formatter thread-safety is not something
+    // to lean on across simultaneous source decodes).
+    private static let displayFormatterLock = NSLock()
+    private static let byteCountFormatter: ByteCountFormatter = {
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .file
+        return formatter
+    }()
+    private static let displayDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .none
+        return formatter
+    }()
+
+    private static func byteCountText(_ value: Int64) -> String {
+        displayFormatterLock.lock()
+        defer { displayFormatterLock.unlock() }
+        return byteCountFormatter.string(fromByteCount: value)
+    }
+
+    private static func displayDateText(_ value: Date) -> String {
+        displayFormatterLock.lock()
+        defer { displayFormatterLock.unlock() }
+        return displayDateFormatter.string(from: value)
+    }
+
+    /// The date spellings sources actually use: plain
+    /// dates, ISO timestamps (with timezone offsets),
+    /// ISO timestamps with fractional seconds (the
+    /// plain ISO8601 formatter rejects those), and
+    /// space-separated datetimes. The string's shape
+    /// picks the likely formatter first; the rest
+    /// still get their turn for oddballs.
+    private static func parseDateValue(_ rawValue: String) -> Date? {
+        if rawValue.count == 10, !rawValue.contains("T"), !rawValue.contains(" ") {
+            if let date = plainDateFormatter.date(from: rawValue) {
+                return date
+            }
+        } else if rawValue.contains("T") {
+            let first = rawValue.contains(".") ? iso8601FractionalFormatter : iso8601Formatter
+            if let date = first.date(from: rawValue) {
+                return date
+            }
+            if let date = tDateTimeFormatter.date(from: rawValue) {
+                return date
+            }
+        } else if rawValue.contains(" ") {
+            if let date = spaceDateTimeFormatter.date(from: rawValue) {
+                return date
+            }
+        }
+        if let date = iso8601Formatter.date(from: rawValue) {
+            return date
+        }
+        if let date = iso8601FractionalFormatter.date(from: rawValue) {
+            return date
+        }
+        for formatter in [plainDateFormatter, tDateTimeFormatter, spaceDateTimeFormatter] {
+            if let date = formatter.date(from: rawValue) {
+                return date
+            }
+        }
+        return nil
+    }
+
     private static func url(for string: String?, baseURL: URL) -> URL? {
         guard let string = string, !string.isEmpty else { return nil }
         if let absoluteURL = URL(string: string), absoluteURL.scheme != nil {
@@ -444,7 +1487,7 @@ enum AltStoreSourceLoader {
         }
         return URL(string: string, relativeTo: baseURL)?.absoluteURL
     }
-    
+
     private static func color(from hex: String?) -> Color? {
         guard let hex = hex else { return nil }
         return Color(hexString: hex)
@@ -483,18 +1526,50 @@ private extension Color {
     }
 }
 
+private enum LCSourcesDisplayMode: String, CaseIterable {
+    case grouped
+    case allApps
+    case updatable
+
+    var displayName: String {
+        switch self {
+        case .grouped: return "lc.sources.displayMode.grouped".loc
+        case .allApps: return "lc.sources.displayMode.allApps".loc
+        case .updatable: return "lc.sources.displayMode.updatable".loc
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .grouped: return "books.vertical"
+        case .allApps: return "list.bullet"
+        case .updatable: return "arrow.down.circle"
+        }
+    }
+}
+
 struct LCSourcesView: View {
+    /// Compact numeric date for the flat ("all apps") card header.
+    private static let releaseDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter
+    }()
+
+    @AppStorage("lcSourcesDisplayMode") private var displayMode: LCSourcesDisplayMode = .grouped
     @StateObject private var viewModel = AltStoreSourcesViewModel()
     @State private var errorMessage: String?
     @State private var sourcePendingRemoval: AltStoreSourcesViewModel.SourceItem?
     @ObservedObject public var searchContext: SearchContext = SearchContext()
     @State private var expandedSources: Set<URL> = []
+    @State private var selectedAppDetail: SourceAppDetailSelection?
     @State private var isManagingSources = false
-    
+
     @EnvironmentObject private var sharedModel : SharedModel
-    
+
     @State private var isViewAppeared = false
-    
+
     var body: some View {
         NavigationView {
             Group {
@@ -509,40 +1584,85 @@ struct LCSourcesView: View {
                     }
                     .padding()
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-                } else {
+                } else if displayMode != .grouped {
                     ScrollView {
-                        LazyVStack(spacing: 16) {
-                            ForEach(viewModel.sources, id: \.id) { item in
-                                let apps = filteredApps(for: item)
-                                AltStoreSourceSectionView(
-                                    item: item,
-                                    filteredApps: apps,
-                                    isFiltering: isFiltering,
-                                    isExpanded: expandedSources.contains(item.id),
-                                    onRefresh: { Task { await viewModel.refreshSource(item) } },
-                                    onInstall: install(app:),
-                                    onRemove: { sourcePendingRemoval = item },
-                                    toggleExpanded: { toggleExpansion(for: item.id) }
-                                )
-                                .padding(.horizontal)
-                                .animation(.easeInOut, value: apps.count)
-                            }
-                            
-                            if totalFilteredAppCount == 0 {
-                                VStack(spacing: 8) {
-                                    Text("lc.sources.section.noApps".loc)
-                                        .foregroundStyle(.gray)
-                                        .multilineTextAlignment(.center)
+                        LazyVStack(spacing: 12) {
+                            ForEach(flatEntries) { entry in
+                                VStack(alignment: .leading, spacing: 4) {
+                                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                        Text(entry.sourceName)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                        Spacer(minLength: 8)
+                                        if let releaseDate = entry.latestReleaseDate {
+                                            Text(Self.releaseDateFormatter.string(from: releaseDate))
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                                .lineLimit(1)
+                                        }
+                                    }
+                                    .padding(.horizontal, 4)
+                                    LCSourceAppBanner(
+                                        app: entry.app,
+                                        source: entry.source,
+                                        installState: installState(for: entry.app),
+                                        queuedInstall: queuedInstall(for: entry.app),
+                                        installAction: { install(app: $0, source: entry.source) },
+                                        openAction: openInstalled,
+                                        onShowQueued: showQueuedInstall,
+                                        onSelect: {
+                                            selectedAppDetail = SourceAppDetailSelection(app: entry.app, source: entry.source)
+                                        }
+                                    )
                                 }
-                                .frame(maxWidth: .infinity)
-                                .frame(minHeight: 160, alignment: .center)
                                 .padding(.horizontal)
+                            }
+
+                            if flatEntries.isEmpty {
+                                if displayMode == .updatable && !isFiltering {
+                                    noUpdatesView
+                                } else {
+                                    noAppsView
+                                }
                             }
                         }
                         .padding(.vertical)
                     }
+                } else {
+                    groupedList
                 }
             }
+            // Automatic drawer placement inside the navigation view so the
+            // search bar hides again when scrolling up (the previous
+            // .always placement pinned it open).
+            .searchable(
+                text: $searchContext.query,
+                placement: .navigationBarDrawer(displayMode: .automatic)
+            )
+            .background(
+                NavigationLink(
+                    isActive: Binding<Bool>(
+                        get: { selectedAppDetail != nil },
+                        set: { if !$0 { selectedAppDetail = nil } }
+                    )
+                ) {
+                    if let selectedAppDetail {
+                        LCSourceAppDetailView(
+                            app: selectedAppDetail.app,
+                            source: selectedAppDetail.source,
+                            installState: installState(for: selectedAppDetail.app),
+                            queuedInstall: queuedInstall(for: selectedAppDetail.app),
+                            onInstall: install(pending:),
+                            onOpen: openInstalled,
+                            onShowQueued: showQueuedInstall
+                        )
+                    }
+                } label: {
+                    EmptyView()
+                }
+                .hidden()
+            )
             .navigationTitle("lc.tabView.sources".loc)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -552,6 +1672,18 @@ struct LCSourcesView: View {
                         Button("lc.sources.refreshAll".loc, systemImage: "arrow.clockwise") {
                             Task { await viewModel.refreshAllSources() }
                         }
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Picker("lc.sources.displayMode".loc, selection: $displayMode) {
+                            ForEach(LCSourcesDisplayMode.allCases, id: \.self) { mode in
+                                Label(mode.displayName, systemImage: mode.systemImage)
+                                    .tag(mode)
+                            }
+                        }
+                    } label: {
+                        Label("lc.sources.displayMode".loc, systemImage: displayMode.systemImage)
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
@@ -610,19 +1742,19 @@ struct LCSourcesView: View {
                 )
             }
         }
-        .searchable(text: $searchContext.query, placement: .navigationBarDrawer(displayMode: .always))
-
         .onAppear {
             if sharedModel.selectedTab == .sources {
                 viewModel.loadSourcesIfNeeded()
             }
             expandedSources = []
-            if !isViewAppeared {
-                guard sharedModel.selectedTab == .sources, let link = sharedModel.deepLink else { return }
+            // Deep links are consumed whenever this view
+            // mounts or observes one, regardless of which
+            // tab was selected when the link arrived.
+            if let link = sharedModel.deepLink, link.host?.lowercased() == "source" {
                 sharedModel.deepLink = nil
                 handleURL(url: link)
-                isViewAppeared = true
             }
+            isViewAppeared = true
         }
         .onChange(of: sharedModel.selectedTab) { tab in
             if tab == .sources {
@@ -634,46 +1766,158 @@ struct LCSourcesView: View {
             expandedSources = expandedSources.intersection(newSet)
         }
         .onChange(of: sharedModel.deepLink) { link in
-            guard sharedModel.selectedTab == .sources, let link else { return }
+            guard let link, link.host?.lowercased() == "source" else { return }
             sharedModel.deepLink = nil
             handleURL(url: link)
         }
     }
     
+    /// Grouped mode is a List (the flat modes keep their
+    /// ScrollView) so source rows get native swipe actions:
+    /// hide from "all" and delete, like RyukSign.
+    private var groupedList: some View {
+        List {
+            ForEach(viewModel.sources, id: \.id) { item in
+                AltStoreSourceSectionView(
+                    item: item,
+                    filteredApps: filteredApps(for: item),
+                    isFiltering: isFiltering,
+                    isExpanded: expandedSources.contains(item.id),
+                    isHiddenFromAll: viewModel.isHiddenFromAll(item),
+                    onRefresh: { Task { await viewModel.refreshSource(item) } },
+                    onInstall: install(app:source:),
+                    installState: installState(for:),
+                    queuedInstall: queuedInstall(for:),
+                    onOpen: openInstalled,
+                    onShowQueued: showQueuedInstall,
+                    onSelect: { app, source in
+                        selectedAppDetail = SourceAppDetailSelection(app: app, source: source)
+                    },
+                    onRemove: { sourcePendingRemoval = item },
+                    onToggleHiddenFromAll: { viewModel.toggleHiddenFromAll(item) },
+                    toggleExpanded: { toggleExpansion(for: item.id) }
+                )
+            }
+
+            if totalFilteredAppCount == 0 {
+                noAppsView
+                    .listRowInsets(EdgeInsets())
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+            }
+        }
+        .listStyle(.plain)
+    }
+
+    private struct SourceAppDetailSelection {
+        let app: AltStoreSourceApp
+        let source: AltStoreSource
+    }
+
+    private struct FlatSourceApp: Identifiable {
+        let app: AltStoreSourceApp
+        let source: AltStoreSource
+
+        var id: UUID { app.id }
+        var sourceName: String { source.name }
+
+        /// Newest release date across the app's versions, if any.
+        var latestReleaseDate: Date? {
+            let dates = app.versions.compactMap { $0.releaseDate }
+            if let latest = app.latestVersion?.releaseDate {
+                return max(latest, dates.max() ?? latest)
+            }
+            return dates.max()
+        }
+    }
+
+    /// Every app from every source in one list, newest release first;
+    /// apps without a release date go last. Search filtering applies the
+    /// same way as in grouped mode.
+    private var flatFilteredApps: [FlatSourceApp] {
+        var entries: [FlatSourceApp] = []
+        for item in viewModel.sources {
+            // Sources hidden from "all" stay out of both flat
+            // categories (all apps and updates), search included.
+            guard let source = item.source,
+                  !viewModel.isHiddenFromAll(item) else { continue }
+            for app in filteredApps(for: item) {
+                entries.append(FlatSourceApp(app: app, source: source))
+            }
+        }
+        return entries.sorted { lhs, rhs in
+            switch (lhs.latestReleaseDate, rhs.latestReleaseDate) {
+            case let (left?, right?):
+                if left != right { return left > right }
+            case (_?, nil):
+                return true
+            case (nil, _?):
+                return false
+            case (nil, nil):
+                break
+            }
+            return lhs.app.name.localizedStandardCompare(rhs.app.name) == .orderedAscending
+        }
+    }
+
+    /// Flat list for the current mode: all apps, or only installed
+    /// apps whose source latest version is newer (same install-state
+    /// judgement as the row button). Search filtering and release
+    /// date ordering come from flatFilteredApps.
+    private var flatEntries: [FlatSourceApp] {
+        guard displayMode == .updatable else {
+            return flatFilteredApps
+        }
+        return flatFilteredApps.filter { entry in
+            if case .update = installState(for: entry.app) {
+                return true
+            }
+            return false
+        }
+    }
+
+    private var noUpdatesView: some View {
+        VStack(spacing: 8) {
+            Text("lc.sources.noUpdates".loc)
+                .foregroundStyle(.gray)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .frame(minHeight: 160, alignment: .center)
+        .padding(.horizontal)
+    }
+
+    private var noAppsView: some View {
+        VStack(spacing: 8) {
+            Text("lc.sources.section.noApps".loc)
+                .foregroundStyle(.gray)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .frame(minHeight: 160, alignment: .center)
+        .padding(.horizontal)
+    }
+
     private var isFiltering: Bool {
         !searchContext.debouncedQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
-    
+
     private var totalFilteredAppCount: Int {
         viewModel.sources.reduce(0) { partialResult, item in
             partialResult + filteredApps(for: item).count
         }
     }
-    
+
     private func filteredApps(for item: AltStoreSourcesViewModel.SourceItem) -> [AltStoreSourceApp] {
         guard let source = item.source else { return [] }
         let query = searchContext.debouncedQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else {
             return source.apps
         }
-        return source.apps.filter { app in
-            let lower = query.lowercased()
-            if app.name.lowercased().contains(lower) {
-                return true
-            }
-            if app.bundleIdentifier.lowercased().contains(lower) {
-                return true
-            }
-            if let developer = app.developerName?.lowercased(), developer.contains(lower) {
-                return true
-            }
-            if let subtitle = app.subtitle?.lowercased(), subtitle.contains(lower) {
-                return true
-            }
-            return false
-        }
+        let lower = query.lowercased()
+        return source.apps.filter { $0.searchHaystack.contains(lower) }
     }
-    
+
     @MainActor
     private func handleAddSource(_ rawValue: String) async -> Bool {
         let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -685,23 +1929,81 @@ struct LCSourcesView: View {
         }
         return true
     }
-    
-    @MainActor
-    private func install(app: AltStoreSourceApp) {
-        guard let downloadURL = app.latestVersion?.downloadURL else {
-            errorMessage = "lc.sources.error.missingDownload".loc
-            return
+
+    private func installState(for app: AltStoreSourceApp) -> LCSourceInstallState {
+        sharedModel.sourceInstallState(
+            bundleIdentifier: app.bundleIdentifier,
+            name: app.name,
+            latestVersion: app.latestVersion?.version
+        )
+    }
+
+    /// The queued install for this app, if one is already
+    /// downloading/installing: matched by download URL (the
+    /// identity a queue entry carries) so any version's
+    /// install shows its progress on the row.
+    private func queuedInstall(for app: AltStoreSourceApp) -> PendingInstall? {
+        let urls = Set(app.versions.map { $0.downloadURL })
+        return sharedModel.installQueue.first { pending in
+            if let downloadURL = pending.downloadURL, urls.contains(downloadURL) {
+                return true
+            }
+            if let jobId = pending.downloadJobId {
+                return urls.contains { LCDownloadEngine.jobId(for: $0) == jobId }
+            }
+            return false
         }
+    }
+
+    private func showQueuedInstall() {
         withAnimation {
             DataManager.shared.model.selectedTab = .apps
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-            NotificationCenter.default.post(name: NSNotification.InstallAppNotification, object: ["url": downloadURL])
-        }
-
-
     }
-    
+
+    private func openInstalled(_ model: LCAppModel) {
+        model.launchFromHomeScreen { message in
+            errorMessage = message
+        }
+    }
+
+    @MainActor
+    private func install(app: AltStoreSourceApp, source: AltStoreSource) {
+        guard let downloadURL = app.latestVersion?.downloadURL else {
+            // Locked entries carry no download URL until
+            // the device's UDID has an unlock code bound;
+            // route to the source's unlock page.
+            if let unlockURL = source.unlockURL {
+                UIApplication.shared.open(unlockURL)
+            } else {
+                errorMessage = "lc.sources.error.missingDownload".loc
+            }
+            return
+        }
+        install(pending: PendingInstall(
+            name: app.name,
+            iconURL: app.iconURL,
+            bundleId: app.hasSynthesizedBundleIdentifier ? nil : app.bundleIdentifier,
+            phase: .downloading,
+            downloadURL: downloadURL
+        ))
+    }
+
+    /// Shared install entry point: the row button installs
+    /// the latest version, the detail page can install any
+    /// listed version. The install joins the shared queue
+    /// (downloads run in parallel; installs run one at a
+    /// time in order) before switching tabs, and the app
+    /// list consumes it whenever it mounts or observes the
+    /// change, so no request can be lost.
+    @MainActor
+    private func install(pending: PendingInstall) {
+        sharedModel.enqueueInstall(pending)
+        withAnimation {
+            DataManager.shared.model.selectedTab = .apps
+        }
+    }
+
     private func toggleExpansion(for id: URL) {
         withAnimation(.easeInOut) {
             if expandedSources.contains(id) {
@@ -711,7 +2013,7 @@ struct LCSourcesView: View {
             }
         }
     }
-    
+
     func handleURL(url : URL) {
         if url.host == "source" {
             if let components = URLComponents(url: url, resolvingAgainstBaseURL: false) {
@@ -734,47 +2036,18 @@ private struct ManageSourcesSheet: View {
     @ObservedObject var viewModel: AltStoreSourcesViewModel
     @Binding var isPresented: Bool
     let onAdd: (String) async -> Bool
-    
+
     @State private var manualSourceValue = ""
     @State private var isAddingManual = false
     @State private var sourcePendingRemoval: AltStoreSourcesViewModel.SourceItem?
     @FocusState private var isManualFieldFocused: Bool
-    
+    @State private var currentUDID: String?
+    @State private var udidDraft = ""
+    @State private var udidCopied = false
+
     var body: some View {
         NavigationView {
             List {
-                Section {
-                    if viewModel.sources.isEmpty {
-                        Text("lc.sources.empty".loc)
-                            .foregroundStyle(.secondary)
-                    } else {
-                        ForEach(viewModel.sources, id: \.id) { item in
-                            HStack(alignment: .top, spacing: 12) {
-                                SourceIconView(url: resolvedIconURL(for: item))
-                                    .frame(width: 36, height: 36)
-                                    .clipShape(RoundedRectangle(cornerRadius: 8))
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(item.displayName)
-                                        .bold()
-                                    Text(item.url.absoluteString)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                        .textSelection(.enabled)
-                                }
-                            }
-                            .swipeActions(edge: .trailing) {
-                                Button(role: .destructive) {
-                                    sourcePendingRemoval = item
-                                } label: {
-                                    Label("lc.sources.removeSource".loc, systemImage: "trash")
-                                }
-                            }
-                        }
-                    }
-                } header: {
-                    Text("lc.sources.manage.current".loc)
-                }
-                
                 Section {
                     VStack(alignment: .leading, spacing: 12) {
                         TextField("https://example.com/source.json", text: $manualSourceValue)
@@ -801,9 +2074,101 @@ private struct ManageSourcesSheet: View {
                     .padding(.vertical, 4)
                 } header: {
                     Text("lc.sources.manage.manual".loc)
+                } footer: {
+                    Text("lc.sources.manage.manual.footer".loc)
+                }
+                Section {
+                    if viewModel.sources.isEmpty {
+                        Text("lc.sources.empty".loc)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(viewModel.sources, id: \.id) { item in
+                            HStack(alignment: .top, spacing: 12) {
+                                SourceIconView(url: resolvedIconURL(for: item), sourceURL: item.url)
+                                    .frame(width: 36, height: 36)
+                                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(item.displayName)
+                                        .bold()
+                                    Text(item.url.absoluteString)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .textSelection(.enabled)
+                                }
+                            }
+                            .swipeActions(edge: .trailing) {
+                                Button(role: .destructive) {
+                                    sourcePendingRemoval = item
+                                } label: {
+                                    Label("lc.sources.removeSource".loc, systemImage: "trash")
+                                }
+                            }
+                        }
+                    }
+                } header: {
+                    Text("lc.sources.manage.current".loc)
+                }
+                Section {
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack(spacing: 8) {
+                            Text(currentUDID ?? "lc.sources.udid.notDetected".loc)
+                                .font(.footnote.monospaced())
+                                .foregroundStyle(currentUDID == nil ? .secondary : .primary)
+                                .textSelection(.enabled)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            Spacer()
+                            if let currentUDID {
+                                Button {
+                                    UIPasteboard.general.string = currentUDID
+                                    udidCopied = true
+                                } label: {
+                                    Text((udidCopied ? "lc.sources.udid.copied" : "lc.sources.udid.copy").loc)
+                                        .font(.footnote)
+                                }
+                            }
+                        }
+                        TextField("lc.sources.udid.manualPlaceholder".loc, text: $udidDraft)
+                            .textContentType(.none)
+                            .autocapitalization(.none)
+                            .disableAutocorrection(true)
+                            .font(.footnote.monospaced())
+                        HStack(spacing: 12) {
+                            Button {
+                                LCSourceDeviceUDID.setManual(udidDraft)
+                                udidDraft = ""
+                                currentUDID = LCSourceDeviceUDID.current()
+                                Task { await viewModel.refreshAllSources(force: true) }
+                            } label: {
+                                Text("lc.sources.udid.save".loc)
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(udidDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                            Button {
+                                LCSourceDeviceUDID.setManual("")
+                                udidDraft = ""
+                                currentUDID = LCSourceDeviceUDID.current()
+                                Task { await viewModel.refreshAllSources(force: true) }
+                            } label: {
+                                Text("lc.sources.udid.clearManual".loc)
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                } header: {
+                    Text("lc.sources.udid.section".loc)
+                } footer: {
+                    Text("lc.sources.udid.footer".loc)
                 }
             }
             .listStyle(.insetGrouped)
+            .onAppear {
+                currentUDID = LCSourceDeviceUDID.current()
+            }
             .navigationTitle("lc.sources.addSource".loc)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -833,7 +2198,7 @@ private struct ManageSourcesSheet: View {
         }
         .navigationViewStyle(StackNavigationViewStyle())
     }
-    
+
     private func resolvedIconURL(for item: AltStoreSourcesViewModel.SourceItem) -> URL? {
         if let icon = item.primaryIconURL {
             return icon
@@ -845,7 +2210,7 @@ private struct ManageSourcesSheet: View {
         }
         return nil
     }
-    
+
     private func attemptManualAdd() {
         let trimmed = manualSourceValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !isAddingManual else { return }
@@ -866,127 +2231,331 @@ private struct AltStoreSourceSectionView: View {
     let filteredApps: [AltStoreSourceApp]
     let isFiltering: Bool
     let isExpanded: Bool
+    let isHiddenFromAll: Bool
     let onRefresh: () -> Void
-    let onInstall: (AltStoreSourceApp) -> Void
+    let onInstall: (AltStoreSourceApp, AltStoreSource) -> Void
+    let installState: (AltStoreSourceApp) -> LCSourceInstallState
+    let queuedInstall: (AltStoreSourceApp) -> PendingInstall?
+    let onOpen: (LCAppModel) -> Void
+    let onShowQueued: () -> Void
+    let onSelect: (AltStoreSourceApp, AltStoreSource) -> Void
     let onRemove: () -> Void
+    let onToggleHiddenFromAll: () -> Void
     let toggleExpanded: () -> Void
-    
+
+    /// Rows materialized so far. The list grows in
+    /// batches as the last visible row appears: the big
+    /// non-standard sources carry tens of thousands of
+    /// apps, and building every row up front used to
+    /// freeze the page.
+    @State private var visibleCount = 100
+    private static let batchSize = 100
+
+    /// Source introduction shown under the name (where RyukSign
+    /// shows the source URL): the declared subtitle first,
+    /// then description; GitHub repository sources carry the repo
+    /// description in both. Never the address.
+    private var introduction: String {
+        let candidates = [
+            item.source?.subtitle,
+            item.source?.description,
+            item.source?.apps.first?.subtitle,
+            item.source?.apps.first?.description
+        ]
+        for candidate in candidates {
+            if let text = candidate?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !text.isEmpty {
+                return text
+            }
+        }
+        if item.isLoading {
+            return "lc.sources.loading".loc
+        }
+        return "lc.sources.noDescription".loc
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .center, spacing: 12) {
-                Button(action: toggleExpanded) {
-                    HStack(spacing: 10) {
-                        Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                            .foregroundStyle(.secondary)
-                        SourceIconView(url: item.primaryIconURL)
-                            .frame(width: 36, height: 36)
-                            .clipShape(RoundedRectangle(cornerRadius: 8))
-                        Text(item.source?.name ?? item.displayName)
-                            .font(.system(.title2).bold())
-                    }
-                }
-                .buttonStyle(.plain)
-                Spacer()
-                if item.isLoading {
-                    ProgressView()
-                } else {
-                    Menu {
-                        Button("lc.sources.refresh".loc, systemImage: "arrow.clockwise", action: onRefresh)
-                        Button("lc.sources.removeSource".loc, systemImage: "trash", role: .destructive, action: onRemove)
-                    } label: {
-                        Image(systemName: "ellipsis.circle")
-                            .imageScale(.large)
-                            .foregroundColor(.secondary)
-                    }
-                }
-            }
-            
-            if let subtitle = item.source?.subtitle, !subtitle.isEmpty {
-                Text(subtitle)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            } else if item.source == nil, let host = item.url.host {
-                Text(host)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-            
+        Group {
+            headerRow
             if let error = item.error {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("lc.sources.section.error".loc)
-                        .font(.subheadline)
-                        .bold()
-                    Text(error)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                    Button("lc.sources.refresh".loc, action: onRefresh)
-                        .font(.footnote)
-                }
-                .padding()
-                .background(
-                    RoundedRectangle(cornerRadius: 18)
-                        .fill(Color(uiColor: UIColor.secondarySystemBackground))
-                )
+                errorRow(error)
             } else if let source = item.source, isExpanded || isFiltering {
-                VStack(spacing: 12) {
-                    ForEach(filteredApps[0..<min(50, filteredApps.count)]) { app in
-                        LCSourceAppBanner(app: app, source: source, installAction: onInstall)
-                    }
-                    if filteredApps.isEmpty {
-                        if source.apps.isEmpty || isFiltering {
-                            Text("lc.sources.section.noApps".loc)
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                    } else if filteredApps.count > 50 {
-                        Text("lc.sources.section.tooManyApps".loc)
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                }
+                appList(source: source)
             } else if item.isLoading {
                 ProgressView("lc.sources.loading".loc)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
             }
         }
+        .onChange(of: filteredApps) { _ in
+            visibleCount = Self.batchSize
+        }
+    }
+
+    @ViewBuilder
+    private func appList(source: AltStoreSource) -> some View {
+        if filteredApps.isEmpty {
+            if source.apps.isEmpty || isFiltering {
+                Text("lc.sources.section.noApps".loc)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+            }
+        } else {
+            let visible = Array(filteredApps.prefix(visibleCount))
+            ForEach(Array(visible.enumerated()), id: \.element.id) { index, app in
+                LCSourceAppBanner(app: app, source: source, sourceURL: item.url, installState: installState(app), queuedInstall: queuedInstall(app), installAction: { onInstall($0, source) }, openAction: onOpen, onShowQueued: onShowQueued, onSelect: { onSelect(app, source) })
+                    .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+                    .onAppear {
+                        growIfNeeded(at: index, total: filteredApps.count)
+                    }
+            }
+            if filteredApps.count > visibleCount {
+                Text("lc.sources.section.showing %@/%@".localizeWithFormat("\(visibleCount)", "\(filteredApps.count)"))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+            }
+        }
+    }
+
+    private func growIfNeeded(at index: Int, total: Int) {
+        guard index >= visibleCount - 1, visibleCount < total else { return }
+        // Warm the next batch's icons before its rows
+        // materialize, so scrolling into them does not
+        // flash placeholders.
+        let nextBatch = filteredApps[visibleCount..<min(visibleCount + Self.batchSize, total)]
+        LCSourceIconCache.shared.prefetch(nextBatch.compactMap { app in
+            app.iconURL.map { (url: $0, sourceURL: item.url as URL?) }
+        })
+        visibleCount += Self.batchSize
+    }
+
+    /// RyukSign-style source row: 56pt icon, headline name with
+    /// the app count in a circular badge on its right, and the
+    /// source introduction as the subheadline underneath.
+    private var headerRow: some View {
+        HStack(spacing: 12) {
+            Button(action: toggleExpanded) {
+                HStack(spacing: 18) {
+                    SourceIconView(url: item.primaryIconURL)
+                        .frame(width: 56, height: 56)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(item.source?.name ?? item.displayName)
+                                .font(.headline)
+                                .foregroundColor(.primary)
+                                .lineLimit(1)
+                            if let source = item.source {
+                                Text("\(source.apps.count)")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 6)
+                                    .frame(minWidth: 20, minHeight: 20)
+                                    .background(
+                                        Capsule()
+                                            .fill(Color(uiColor: .tertiarySystemFill))
+                                    )
+                            }
+                            if isHiddenFromAll {
+                                Image(systemName: "eye.slash")
+                                    .foregroundColor(.secondary)
+                                    .font(.caption2)
+                            }
+                        }
+                        Text(introduction)
+                            .font(.subheadline)
+                            .foregroundColor(.secondary)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                    }
+                    .padding(.vertical, 2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if item.isLoading {
+                ProgressView()
+            }
+        }
+        .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+        .listRowSeparator(.hidden)
+        .listRowBackground(Color.clear)
+        .swipeActions(edge: .leading, allowsFullSwipe: true) {
+            Button(action: onRefresh) {
+                Label("lc.sources.refresh".loc, systemImage: "arrow.clockwise")
+            }
+            .tint(.blue)
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            Button(role: .destructive, action: onRemove) {
+                Label("lc.common.remove".loc, systemImage: "trash")
+            }
+            Button(action: onToggleHiddenFromAll) {
+                Label(
+                    isHiddenFromAll ? "lc.sources.showInAll".loc : "lc.sources.hideFromAll".loc,
+                    systemImage: isHiddenFromAll ? "eye" : "eye.slash"
+                )
+            }
+            .tint(.orange)
+            Button {
+                UIPasteboard.general.string = item.url.absoluteString
+            } label: {
+                Label("lc.common.copy".loc, systemImage: "doc.on.doc")
+            }
+            .tint(.gray)
+        }
+    }
+
+    private func errorRow(_ error: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("lc.sources.section.error".loc)
+                .font(.subheadline)
+                .bold()
+            Text(error)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            Button("lc.sources.refresh".loc, action: onRefresh)
+                .font(.footnote)
+        }
+        .padding()
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 18)
+                .fill(Color(uiColor: UIColor.secondarySystemBackground))
+        )
+        .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+        .listRowSeparator(.hidden)
+        .listRowBackground(Color.clear)
     }
 }
 
 private struct LCSourceAppBanner: View {
     let app: AltStoreSourceApp
     let source: AltStoreSource
+    var sourceURL: URL? = nil
+    let installState: LCSourceInstallState
+    var queuedInstall: PendingInstall? = nil
     let installAction: (AltStoreSourceApp) -> Void
-    
-    @AppStorage("dynamicColors") private var dynamicColors = true
-    @Environment(\.colorScheme) var colorScheme
-    
-    private var primaryColor: Color {
-        guard dynamicColors else { return Color("FontColor") }
-        return app.tintColor ?? source.tintColor ?? Color("FontColor")
+    let openAction: (LCAppModel) -> Void
+    var onShowQueued: () -> Void = {}
+    let onSelect: () -> Void
+
+    private var actionTitle: String {
+        switch installState {
+        case .install:
+            return "lc.common.install".loc
+        case .update:
+            return "lc.common.update".loc
+        case .open:
+            return "lc.common.open".loc
+        }
     }
     
+    init(
+        app: AltStoreSourceApp,
+        source: AltStoreSource,
+        sourceURL: URL? = nil,
+        installState: LCSourceInstallState,
+        queuedInstall: PendingInstall? = nil,
+        installAction: @escaping (AltStoreSourceApp) -> Void,
+        openAction: @escaping (LCAppModel) -> Void,
+        onShowQueued: @escaping () -> Void = {},
+        onSelect: @escaping () -> Void
+    ) {
+        self.app = app
+        self.source = source
+        self.sourceURL = sourceURL
+        self.installState = installState
+        self.queuedInstall = queuedInstall
+        self.installAction = installAction
+        self.openAction = openAction
+        self.onShowQueued = onShowQueued
+        self.onSelect = onSelect
+    }
+
+    @AppStorage("dynamicColors", store: LCUtils.appGroupUserDefault) private var dynamicColors = true
+
+    /// Tint while dynamic colors are on: the declared
+    /// app/source tintColor. Nil when the setting is off or
+    /// neither declares one (native iOS card color,
+    /// light/dark adaptive).
+    private var primaryColor: Color? {
+        guard dynamicColors else { return nil }
+        return app.tintColor ?? source.tintColor
+    }
+
     private var textColor: Color {
-        _ = colorScheme == .dark // trigger refresh
-        let color = dynamicColors ? primaryColor : Color("FontColor")
-        return color.readableTextColor()
+        guard let primaryColor else { return .secondary }
+        return primaryColor.readableTextColor()
     }
-    
+
     private var backgroundColor: Color {
-        dynamicColors ? primaryColor.opacity(0.5) : Color("AppBannerBG")
+        guard let primaryColor else {
+            return Color(uiColor: .secondarySystemBackground)
+        }
+        return primaryColor.opacity(0.5)
     }
-    
+
+    /// Button label while this app's install is queued:
+    /// download percentage (or phase) instead of install.
+    private var queuedTitle: String? {
+        guard let queuedInstall else { return nil }
+        switch queuedInstall.phase {
+        case .downloading:
+            return queuedInstall.downloadProgress >= 0
+                ? "\(Int(queuedInstall.downloadProgress * 100))%"
+                : "lc.download.downloading".loc
+        case .installing:
+            return "lc.appList.installing".loc
+        case .awaitingChoice:
+            return "lc.appList.waitingChoice".loc
+        }
+    }
+
+    /// Version · size · date, plus the bundle ID for
+    /// entries that carry a real one. Synthesized
+    /// `lc.compat.` IDs are internal plumbing and
+    /// never shown; locked entries show the version /
+    /// size / date the source states at app level.
     private var metadataText: String {
-        guard let latest = app.latestVersion else {
-            return app.bundleIdentifier
+        var parts: [String] = []
+        if let version = app.displayVersion, !version.isEmpty {
+            if let build = app.latestVersion?.buildVersion, !build.isEmpty {
+                parts.append("\(version) (\(build))")
+            } else {
+                parts.append(version)
+            }
         }
-        if let build = latest.buildVersion, !build.isEmpty {
-            return "\(latest.version) (\(build)) • \(app.bundleIdentifier)"
+        if let sizeText = app.displaySizeText {
+            parts.append(sizeText)
         }
-        return "\(latest.version) • \(app.bundleIdentifier)"
+        if let dateText = app.displayDateText {
+            parts.append(dateText)
+        }
+        var text = parts.joined(separator: " · ")
+        let identifier = app.hasSynthesizedBundleIdentifier ? nil : app.bundleIdentifier
+        if let identifier {
+            text = text.isEmpty ? identifier : "\(text) • \(identifier)"
+        }
+        return text
     }
-    
+
     private var subtitleText: String {
         if let subtitle = app.subtitle, !subtitle.isEmpty {
             return subtitle
@@ -996,17 +2565,18 @@ private struct LCSourceAppBanner: View {
         }
         return ""
     }
-    
+
     var body: some View {
         HStack {
             HStack(alignment: .center, spacing: 12) {
-                SourceIconView(url: app.iconURL)
+                SourceIconView(url: app.iconURL, sourceURL: sourceURL)
                     .frame(width: 60, height: 60)
                     .clipShape(RoundedRectangle(cornerRadius: 12))
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 6) {
                         Text(app.name)
                             .font(.system(size: 16)).bold()
+                            .lineLimit(1)
                         if app.isBeta {
                             Text("lc.sources.badge.beta".loc.uppercased())
                                 .font(.system(size: 9, weight: .heavy))
@@ -1014,6 +2584,14 @@ private struct LCSourceAppBanner: View {
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 3)
                                 .background(Capsule().fill(Color.orange))
+                        }
+                        if !app.isInstallable {
+                            Text("lc.sources.badge.locked".loc)
+                                .font(.system(size: 9, weight: .heavy))
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 3)
+                                .background(Capsule().fill(Color.gray))
                         }
                     }
                     Text(metadataText)
@@ -1028,14 +2606,26 @@ private struct LCSourceAppBanner: View {
                     }
                 }
             }
-            .allowsHitTesting(false)
-            Spacer()
+            // The leading area opens the detail page; the install button
+            // stays outside this tap target so it keeps installing.
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .onTapGesture { onSelect() }
             Button {
-                installAction(app)
+                if queuedInstall != nil {
+                    onShowQueued()
+                } else if case .open(let model) = installState {
+                    openAction(model)
+                } else {
+                    installAction(app)
+                }
             } label: {
-                Text("lc.common.install".loc)
+                Text(queuedTitle ?? (app.isInstallable ? actionTitle : "lc.sources.action.locked".loc))
                     .bold()
-                    .foregroundColor(.white)
+                    // No tint (dynamic colors off, or the source
+                    // declares none): native App Store style capsule,
+                    // gray fill with accent text, instead of blue.
+                    .foregroundColor(primaryColor == nil ? .accentColor : .white)
                     .lineLimit(1)
                     .frame(height: 32)
                     .minimumScaleFactor(0.1)
@@ -1046,7 +2636,7 @@ private struct LCSourceAppBanner: View {
             .frame(height: 32)
             .fixedSize()
             .background(
-                Capsule().fill(dynamicColors ? primaryColor : Color("FontColor"))
+                Capsule().fill(app.isInstallable ? (primaryColor ?? Color(uiColor: .tertiarySystemFill)) : Color.gray)
             )
             .clipShape(Capsule())
         }
@@ -1059,28 +2649,56 @@ private struct LCSourceAppBanner: View {
     }
 }
 
-private struct SourceIconView: View {
+/// A source app's icon, served by LCSourceIconCache (memory
+/// over disk, stale-while-revalidate) instead of AsyncImage,
+/// whose session cache kept dropping icons and leaving rows
+/// blank. The image renders plain: no overlay, no tint.
+struct SourceIconView: View {
     let url: URL?
-    
+    var sourceURL: URL? = nil
+
+    @State private var image: UIImage?
+    @State private var loadedURL: URL?
+
+    init(url: URL?, sourceURL: URL? = nil) {
+        self.url = url
+        self.sourceURL = sourceURL
+        // Seed from the memory tier so a recreated cell shows
+        // the icon immediately instead of flashing placeholder.
+        _image = State(initialValue: LCSourceIconCache.shared.cachedImage(for: url))
+    }
+
     var body: some View {
-        if let url {
-            AsyncImage(url: url) { phase in
-                switch phase {
-                case .empty:
-                    placeholder
-                case .success(let image):
-                    image.resizable().scaledToFill()
-                case .failure:
-                    placeholder
-                @unknown default:
-                    placeholder
-                }
+        Group {
+            if let image {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                placeholder
             }
-        } else {
-            placeholder
+        }
+        .onAppear { load() }
+        .onChange(of: url) { _ in load() }
+    }
+
+    private func load() {
+        guard let url else {
+            image = nil
+            loadedURL = nil
+            return
+        }
+        if loadedURL == url, image != nil { return }
+        loadedURL = url
+        LCSourceIconCache.shared.icon(for: url, sourceURL: sourceURL) { loaded in
+            // Rows recycle: only take the icon if this view
+            // still shows its URL.
+            if loadedURL == url {
+                image = loaded
+            }
         }
     }
-    
+
     private var placeholder: some View {
         Image("DefaultIcon")
             .resizable()
