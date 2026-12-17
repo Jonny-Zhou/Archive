@@ -483,7 +483,10 @@ final class LCAppBannerRootView: UIView {
         }
         preparedIconKey = key
         guard icon.cgImage != nil else {
-            iconImageView.image = icon
+            // Vector/CIImage-backed art (no imageRef)
+            // throws in UIKit drawing; normalize to a
+            // bitmap, placeholder when unrenderable.
+            iconImageView.image = LCIconBitmapImage(icon) ?? LCIconPlaceholderImage()
             return
         }
         let side = layout.iconSize
@@ -512,7 +515,9 @@ final class LCAppBannerRootView: UIView {
         traitCollection: UITraitCollection,
         hasUpdate: Bool = false
     ) {
-        let icon = appInfo.iconIsDarkIcon(darkModeIcon) ?? UIImage()
+        // Never an empty UIImage(): it has no imageRef
+        // and UIKit/SwiftUI throw when drawing it.
+        let icon = appInfo.iconIsDarkIcon(darkModeIcon) ?? LCIconPlaceholderImage()
 
         currentModel = model
         // The size key costs a stat; take it once per

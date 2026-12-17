@@ -6520,7 +6520,9 @@ struct SourceIconView: View {
     var body: some View {
         Group {
             if let image = loader.image {
-                Image(uiImage: image)
+                // No imageRef, no SwiftUI Image: normalize
+                // vector/CIImage-backed art first.
+                Image(uiImage: image.cgImage != nil ? image : (LCIconBitmapImage(image) ?? LCIconPlaceholderImage()))
                     .resizable()
                     .scaledToFill()
             } else {

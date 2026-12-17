@@ -362,13 +362,47 @@ static BOOL LCIconCornersTransparent(UIImage* image) {
     return YES;
 }
 
+// A CGImage-backed bitmap of the image. Asset-catalog
+// renditions (vector AppIcons, Icon Composer output)
+// can arrive with no CGImage — size valid, imageRef
+// missing — and SwiftUI/UIKit throw "Need an imageRef"
+// when such an image reaches layout/drawing. Redraw
+// those once here; CGImage-backed art passes through.
+UIImage* LCIconBitmapImage(UIImage* image) {
+    if(!image) return nil;
+    if(image.CGImage && image.size.width > 0 && image.size.height > 0) return image;
+    @try {
+        CGFloat scale = image.scale > 0 ? image.scale : 1;
+        CGFloat side = MAX(image.size.width, image.size.height) * scale;
+        if(side <= 0) side = 180;
+        side = MIN(side, 512);
+        UIGraphicsImageRendererFormat* format = [UIGraphicsImageRendererFormat preferredFormat];
+        format.scale = 1;
+        format.opaque = NO;
+        UIGraphicsImageRenderer* renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(side, side) format:format];
+        UIImage* bitmap = [renderer imageWithActions:^(UIGraphicsImageRendererContext * _Nonnull context) {
+            [image drawInRect:CGRectMake(0, 0, side, side)];
+        }];
+        if(bitmap.CGImage) {
+            NSLog(@"LCIcon bitmap: normalized image without imageRef (%.0fx%.0fpt)", image.size.width, image.size.height);
+            return bitmap;
+        }
+        NSLog(@"LCIcon bitmap: redraw produced no imageRef, dropping");
+        return nil;
+    } @catch(NSException* e) {
+        NSLog(@"LCIcon bitmap: exception %@, dropping", e.name);
+        return nil;
+    }
+}
+
 // The one rounding a raw bundle icon gets: the standard iOS
 // system squircle corner SpringBoard itself applies
 // (continuous corner, radius 0.2237 of the side). No crop,
 // no rim, no baked shadow. Artwork that already carries a
 // rounded alpha shape passes through untouched.
 UIImage* LCIconSystemCornerImage(UIImage* image) {
-    if(!image.CGImage) return image;
+    image = LCIconBitmapImage(image);
+    if(!image) return LCIconPlaceholderImage();
     @try {
     if(LCIconCornersTransparent(image)) return image;
     CGSize px = LCIconPixelSize(image);
@@ -659,7 +693,7 @@ static UIImage* LCFallbackIconForBundleURL(NSURL* url, BOOL hasBorder) {
         return nil;
     }
     if(!image) return nil;
-    if(!hasBorder) return image;
+    if(!hasBorder) return LCIconBitmapImage(image);
     return LCIconSystemCornerImage(image);
 }
 

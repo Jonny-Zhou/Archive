@@ -72,14 +72,21 @@ typedef NS_ENUM(NSInteger, GeneratedIconStyle){
 // Applies the standard iOS squircle corner to full-bleed
 // square art; art with its own rounded alpha shape passes
 // through untouched.
-UIImage *LCIconSystemCornerImage(UIImage *image);
+UIImage * _Nonnull LCIconSystemCornerImage(UIImage * _Nullable image);
+// A CGImage-backed bitmap of the image, redrawing
+// vector/CIImage-backed art (asset-catalog renditions
+// can carry no CGImage until drawn). nil when the
+// image cannot be rendered at all. Every icon handed
+// to the UI must pass through here: SwiftUI/UIKit
+// throw "Need an imageRef" for images without one.
+UIImage * _Nullable LCIconBitmapImage(UIImage * _Nullable image);
 // Posted on the main queue after an icon finishes its
 // background generation and lands in the caches.
 // userInfo: @"bundlePath" (NSString), @"dark" (NSNumber).
 extern NSNotificationName const LCAppIconDidGenerateNotification;
 // Neutral stand-in shown while a guest's icon is still
 // being generated in the background.
-UIImage *LCIconPlaceholderImage(void);
+UIImage * _Nonnull LCIconPlaceholderImage(void);
 BOOL saveCGImage(CGImageRef image, NSURL *url);
 CGImageRef loadCGImageFromURL(NSURL *url);
 NSNumber *LCGetDefaultClassicMode(NSURL *appURL);

@@ -251,7 +251,7 @@ static NSMutableSet<NSString*>* LCIconGenerationsInFlight(void) {
     NSString* path = [_bundlePath stringByAppendingPathComponent:@"LCAltIcon.png"];
     UIImage* image = [UIImage imageWithContentsOfFile:path];
     if(!image || !hasBorder) {
-        return image;
+        return LCIconBitmapImage(image);
     }
     // Only the system squircle corner; the alternate icon
     // file is the guest's own raw artwork.
@@ -339,6 +339,10 @@ static NSMutableSet<NSString*>* LCIconGenerationsInFlight(void) {
         @synchronized(inFlight) {
             [inFlight removeObject:key];
         }
+        // Nothing without an imageRef may enter the
+        // caches or reach the UI (SwiftUI throws
+        // "Need an imageRef" for vector-backed art).
+        generated = LCIconBitmapImage(generated);
         if(!generated) {
             NSLog(@"LCIcon generate: %@ dark=%d produced nothing, interim icon stays", bundlePath.lastPathComponent, isDarkIcon);
             return;

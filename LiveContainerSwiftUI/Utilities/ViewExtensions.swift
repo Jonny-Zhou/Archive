@@ -254,8 +254,12 @@ struct IconImageView: View {
     var icon: UIImage
 
     var body: some View {
+        // SwiftUI throws "Need an imageRef" for images
+        // without a CGImage (vector catalog art);
+        // normalize before it reaches Image.
+        let safeIcon = icon.cgImage != nil ? icon : (LCIconBitmapImage(icon) ?? LCIconPlaceholderImage())
         GeometryReader { g in
-            Image(uiImage: icon)
+            Image(uiImage: safeIcon)
                 .resizable()
                 .aspectRatio(contentMode: .fill)
                 .frame(width: g.size.width, height: g.size.height)

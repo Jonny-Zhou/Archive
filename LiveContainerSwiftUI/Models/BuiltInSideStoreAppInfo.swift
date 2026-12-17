@@ -70,7 +70,9 @@ final class BuiltInSideStoreAppInfo : LCAppInfo {
         Self.generationQueue.async { [weak self] in
             let generated = UIImage.rawIcon(forBundleURL: URL(fileURLWithPath: path), isDarkIcon: isDarkIcon)
             Self.generationsInFlight.remove(isDarkIcon)
-            guard let generated else {
+            // Nothing without an imageRef may enter the
+            // caches or reach the UI.
+            guard let generated = LCIconBitmapImage(generated) else {
                 NSLog("LCIcon generate: SideStore dark=%d produced nothing, interim icon stays", isDarkIcon ? 1 : 0)
                 return
             }
