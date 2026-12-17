@@ -338,10 +338,29 @@ final class LCAppBannerRootView: UIView {
         format.scale = scale
         format.opaque = false
         let renderer = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format)
-        iconImageView.image = renderer.image { _ in
-            let rect = CGRect(x: 0, y: 0, width: side, height: side)
-            UIBezierPath(roundedRect: rect, cornerRadius: iconCornerRadius).addClip()
-            icon.draw(in: rect)
+        iconImageView.image = renderer.image { ctx in
+            // Bake through a layer with the continuous
+            // corner curve instead of a Bézier clip:
+            // the circular-arc path joins its segments
+            // at each corner's 45° point, and at the
+            // grid size (60pt, radius 13.2pt = 39.6px
+            // at 3x) the fractional-pixel joins showed
+            // as a diagonal seam across the corner.
+            // The layer mask is the system's own
+            // squircle — one continuous curve, system
+            // antialiasing — so the baked icon matches
+            // a layer-clipped icon exactly, at any
+            // radius, with no seam and no double clip.
+            ctx.cgContext.interpolationQuality = .high
+            let iconLayer = CALayer()
+            iconLayer.frame = CGRect(x: 0, y: 0, width: side, height: side)
+            iconLayer.contents = icon.cgImage
+            iconLayer.contentsGravity = .resizeAspectFill
+            iconLayer.contentsScale = scale
+            iconLayer.cornerRadius = iconCornerRadius
+            iconLayer.cornerCurve = .continuous
+            iconLayer.masksToBounds = true
+            iconLayer.render(in: ctx.cgContext)
         }
     }
 

@@ -348,12 +348,26 @@ static UIImage* LCFallbackIconForBundleURL(NSURL* url, BOOL hasBorder) {
     return [renderer imageWithActions:^(UIGraphicsImageRendererContext * _Nonnull context) {
         CGRect rect = CGRectMake(0, 0, size.width, size.height);
         CGFloat radius = size.width * 0.2237;
-        UIBezierPath* mask = [UIBezierPath bezierPathWithRoundedRect:rect cornerRadius:radius];
-        [mask addClip];
-        [image drawInRect:rect];
+        // Mask through a continuous-corner layer, not
+        // a Bézier clip: circular arcs join at each
+        // corner's 45° point and the fractional-pixel
+        // joins show as a diagonal seam. The layer
+        // mask is the system squircle, seam-free at
+        // any radius.
+        CGContextSetInterpolationQuality(context.CGContext, kCGInterpolationHigh);
+        CALayer* iconLayer = [CALayer layer];
+        iconLayer.frame = rect;
+        iconLayer.contents = (id)image.CGImage;
+        iconLayer.contentsGravity = kCAGravityResizeAspectFill;
+        iconLayer.contentsScale = image.scale;
+        iconLayer.cornerRadius = radius;
+        iconLayer.cornerCurve = kCACornerCurveContinuous;
+        iconLayer.masksToBounds = YES;
+        [iconLayer renderInContext:context.CGContext];
+        UIBezierPath* border = [UIBezierPath bezierPathWithRoundedRect:rect cornerRadius:radius];
         [[UIColor colorWithWhite:1 alpha:0.08] setStroke];
-        mask.lineWidth = 1;
-        [mask stroke];
+        border.lineWidth = 1;
+        [border stroke];
     }];
 }
 

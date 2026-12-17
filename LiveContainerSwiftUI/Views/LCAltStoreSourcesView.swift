@@ -2302,9 +2302,17 @@ struct LCSourcesView: View {
     /// all-updates list is the unfiltered set the
     /// 全部更新 bar acts on; the displayed updates
     /// list is its search-filtered subset.
-    @State private var cachedAppsEntries: [FlatSourceApp] = []
+    /// Both 软件 orders from the last background
+    /// pass; the page shows one of them, so a sort
+    /// switch is an array pick, never a recompute.
+    @State private var cachedAppsByName: [FlatSourceApp] = []
+    @State private var cachedAppsByRecent: [FlatSourceApp] = []
     @State private var cachedUpdateEntries: [FlatSourceApp] = []
     @State private var cachedAllUpdateEntries: [FlatSourceApp] = []
+
+    private var cachedAppsEntries: [FlatSourceApp] {
+        sortMode == .name ? cachedAppsByName : cachedAppsByRecent
+    }
 
     /// Download-engine records for the 下载 page,
     /// refreshed when the page shows, when the
@@ -2527,6 +2535,11 @@ struct LCSourcesView: View {
             guard let link, link.host?.lowercased() == "source" else { return }
             sharedModel.deepLink = nil
             handleURL(url: link)
+        }
+        .onChange(of: sortMode) { _ in
+            // The other order is already computed;
+            // just warm its first screen of icons.
+            warmEntryIcons(from: 0, in: cachedAppsEntries)
         }
         .task(id: flatCacheKey) {
             await refreshFlatEntries()
@@ -3055,7 +3068,8 @@ struct LCSourcesView: View {
         _ entries: [FlatSourceApp],
         @ViewBuilder emptyContent: () -> EmptyContent
     ) -> some View {
-        ScrollView {
+        let installedByBID = installedModelsByBID
+        return ScrollView {
             if layoutMode == .grid {
                 LazyVGrid(
                     columns: [
@@ -3071,7 +3085,7 @@ struct LCSourcesView: View {
                             sourceURL: entry.sourceURL,
                             sourceName: entry.sourceName,
                             dateText: entry.shortDateText,
-                            installState: installState(for: entry),
+                            installState: installState(for: entry, installedByBID: installedByBID),
                             queuedInstall: queuedInstall(for: entry),
                             installAction: { install(app: $0, source: entry.source) },
                             openAction: openInstalled,
@@ -3114,7 +3128,7 @@ struct LCSourcesView: View {
                                 app: entry.app,
                                 source: entry.source,
                                 sourceURL: entry.sourceURL,
-                                installState: installState(for: entry),
+                                installState: installState(for: entry, installedByBID: installedByBID),
                                 queuedInstall: queuedInstall(for: entry),
                                 installAction: { install(app: $0, source: entry.source) },
                                 openAction: openInstalled,
@@ -3188,6 +3202,18 @@ struct LCSourcesView: View {
     /// install decision. All display strings are
     /// resolved when the entry is built, off the main
     /// thread.
+    /// The merged install verdict, reduced to what a
+    /// row render needs: the launch target is carried
+    /// as a bundle identifier and resolved to its
+    /// model at render time, so the verdict itself is
+    /// computed once per entry build (off the main
+    /// thread) instead of once per cell per render.
+    private enum EntryInstallVerdict {
+        case install
+        case update
+        case open(bundleIdentifier: String)
+    }
+
     private struct FlatSourceApp: Identifiable {
         let app: AltStoreSourceApp
         let source: AltStoreSource
@@ -3195,6 +3221,17 @@ struct LCSourcesView: View {
         let variants: [LCSourceAppVariant]
         let latestReleaseDate: Date?
         let shortDateText: String?
+        /// Precomputed at entry build: the merged
+        /// install verdict and every variant version's
+        /// download identity, so a cell render never
+        /// rebuilds installed records, re-runs the
+        /// evaluator, or re-collects version URLs.
+        /// Entries rebuild whenever the installed set
+        /// changes (it is part of the cache key), so
+        /// the verdict cannot go stale on screen.
+        let installVerdict: EntryInstallVerdict
+        let downloadURLs: Set<URL>
+        let downloadJobIDs: Set<String>
 
         var id: UUID { app.id }
 
@@ -3210,7 +3247,7 @@ struct LCSourcesView: View {
             return primary
         }
 
-        init(variants: [LCSourceAppVariant], shortDateFormatter: DateFormatter) {
+        init(variants: [LCSourceAppVariant], shortDateFormatter: DateFormatter, installVerdict: EntryInstallVerdict) {
             let sorted = LCSourceAppVariant.mergedOrder(variants)
             self.variants = sorted
             let primary = sorted[0]
@@ -3219,21 +3256,32 @@ struct LCSourcesView: View {
             self.sourceURL = primary.sourceURL
             self.latestReleaseDate = sorted.compactMap { $0.latestReleaseDate }.max()
             self.shortDateText = self.latestReleaseDate.map { shortDateFormatter.string(from: $0) }
+            self.installVerdict = installVerdict
+            var urls = Set<URL>()
+            var jobIDs = Set<String>()
+            for variant in sorted {
+                for version in variant.app.versions {
+                    urls.insert(version.downloadURL)
+                    jobIDs.insert(LCDownloadEngine.jobId(for: version.downloadURL))
+                }
+            }
+            self.downloadURLs = urls
+            self.downloadJobIDs = jobIDs
         }
     }
 
     /// Everything the entry lists depend on, folded
     /// into one string: recomputation runs only when
     /// one of these actually changes, never per
-    /// render. Page, chip and sort are part of the
-    /// fingerprint, so switching any of them
-    /// recomputes off the main thread while the
-    /// previous entries stay on screen.
+    /// render. Page and chip are part of the
+    /// fingerprint; sort is not — both orders are
+    /// computed in the same pass, so switching sort
+    /// never recomputes while the previous entries
+    /// stay on screen.
     private var flatCacheKey: String {
         var parts: [String] = [
             selectedPage.rawValue,
             selectedSourceURL?.absoluteString ?? "all",
-            sortMode.rawValue,
             searchContext.debouncedQuery,
             viewModel.hiddenFromAllURLs.map { $0.absoluteString }.sorted().joined(separator: ","),
             viewModel.sources.map {
@@ -3252,7 +3300,12 @@ struct LCSourcesView: View {
     }
 
     private struct EntriesComputation {
-        let apps: [FlatSourceApp]
+        /// Both 软件 orders, sorted in the same
+        /// background pass: a sort switch then only
+        /// picks the other array instead of redoing
+        /// the merge, the verdicts and the sort.
+        let appsByName: [FlatSourceApp]
+        let appsByRecent: [FlatSourceApp]
         let updates: [FlatSourceApp]
         let allUpdates: [FlatSourceApp]
     }
@@ -3281,17 +3334,17 @@ struct LCSourcesView: View {
             Self.computeEntries(
                 items: items,
                 selectedSourceURL: selectedURL,
-                sort: sort,
                 query: query,
                 hiddenFromAll: hiddenFromAll,
                 installed: installed
             )
         }.value
         if Task.isCancelled { return }
-        cachedAppsEntries = result.apps
+        cachedAppsByName = result.appsByName
+        cachedAppsByRecent = result.appsByRecent
         cachedUpdateEntries = result.updates
         cachedAllUpdateEntries = result.allUpdates
-        warmEntryIcons(from: 0, in: page == .updates ? result.updates : result.apps)
+        warmEntryIcons(from: 0, in: page == .updates ? result.updates : (sort == .name ? result.appsByName : result.appsByRecent))
     }
 
     /// Entry computation for both list pages from one
@@ -3310,7 +3363,6 @@ struct LCSourcesView: View {
     private static func computeEntries(
         items: [AltStoreSourcesViewModel.SourceItem],
         selectedSourceURL: URL?,
-        sort: LCSourcesSortMode,
         query: String,
         hiddenFromAll: Set<URL>,
         installed: [InstalledAppSnapshot]
@@ -3324,6 +3376,8 @@ struct LCSourcesView: View {
             lowerQuery.isEmpty
                 || entry.variants.contains { $0.app.searchHaystack.contains(lowerQuery) }
         }
+
+        let index = InstalledIndex(installed: installed)
 
         func mergedEntries(for scopedItems: [AltStoreSourcesViewModel.SourceItem], respectHidden: Bool) -> [FlatSourceApp] {
             var variantsByKey: [String: [LCSourceAppVariant]] = [:]
@@ -3342,14 +3396,18 @@ struct LCSourcesView: View {
                 }
             }
             return variantsByKey.values.map {
-                FlatSourceApp(variants: $0, shortDateFormatter: shortDateFormatter)
+                FlatSourceApp(
+                    variants: $0,
+                    shortDateFormatter: shortDateFormatter,
+                    installVerdict: index.verdict(for: $0)
+                )
             }
         }
 
         let allMerged = mergedEntries(for: items, respectHidden: true)
-        let index = InstalledIndex(installed: installed)
         let allUpdates = sortedByRecentUpdate(allMerged.filter { entry in
-            index.isUpdatable(variants: entry.variants)
+            if case .update = entry.installVerdict { return true }
+            return false
         })
         let updates = lowerQuery.isEmpty ? allUpdates : allUpdates.filter(matches)
 
@@ -3361,10 +3419,12 @@ struct LCSourcesView: View {
             appsBase = allMerged
         }
         let filteredApps = lowerQuery.isEmpty ? appsBase : appsBase.filter(matches)
-        let apps = sort == .name
-            ? sortedByName(filteredApps)
-            : sortedByRecentUpdate(filteredApps)
-        return EntriesComputation(apps: apps, updates: updates, allUpdates: allUpdates)
+        return EntriesComputation(
+            appsByName: sortedByName(filteredApps),
+            appsByRecent: sortedByRecentUpdate(filteredApps),
+            updates: updates,
+            allUpdates: allUpdates
+        )
     }
 
     /// Name order; ties fall back to source name.
@@ -3423,13 +3483,19 @@ struct LCSourcesView: View {
             }
         }
 
-        /// True when the merged entry's button would
-        /// show "update".
-        func isUpdatable(variants: [LCSourceAppVariant]) -> Bool {
-            if case .update = LCMergedInstallEvaluator.verdict(variants: variants, installed: records) {
-                return true
+        /// The merged entry's verdict, with the launch
+        /// target carried as a bundle identifier so
+        /// the entry can hold it without holding the
+        /// installed model itself.
+        func verdict(for variants: [LCSourceAppVariant]) -> EntryInstallVerdict {
+            switch LCMergedInstallEvaluator.verdict(variants: variants, installed: records) {
+            case .install:
+                return .install
+            case .update:
+                return .update
+            case .open(let index):
+                return .open(bundleIdentifier: records[index].bundleIdentifier)
             }
-            return false
         }
     }
 
@@ -3561,15 +3627,39 @@ struct LCSourcesView: View {
     }
 
     /// Install state for a merged entry, from the
-    /// shared evaluator: matching considers every
-    /// variant's identifiers, but the version
-    /// comparison runs against the install target
-    /// (the highest-version installable variant) —
-    /// the same listing the button installs — so
-    /// 更新 appears exactly when installing the
-    /// target moves the installed copy forward.
-    private func installState(for entry: FlatSourceApp) -> LCSourceInstallState {
-        installState(forVariants: entry.variants)
+    /// verdict precomputed at entry build (the same
+    /// shared evaluator, run off the main thread):
+    /// matching considers every variant's
+    /// identifiers, but the version comparison runs
+    /// against the install target (the
+    /// highest-version installable variant) — the
+    /// same listing the button installs — so 更新
+    /// appears exactly when installing the target
+    /// moves the installed copy forward. Only the
+    /// launch target's model is resolved here, from
+    /// the per-render lookup the list built once.
+    private func installState(for entry: FlatSourceApp, installedByBID: [String: LCAppModel]) -> LCSourceInstallState {
+        switch entry.installVerdict {
+        case .install:
+            return .install
+        case .update:
+            return .update
+        case .open(let bundleIdentifier):
+            if let model = installedByBID[bundleIdentifier] {
+                return .open(model)
+            }
+            return .install
+        }
+    }
+
+    /// Installed models by bundle identifier, built
+    /// once per list render for verdict resolution.
+    private var installedModelsByBID: [String: LCAppModel] {
+        var models: [String: LCAppModel] = [:]
+        for model in sharedModel.apps + sharedModel.hiddenApps + sharedModel.arm32EmuApps {
+            models[model.bundleIdentifier] = model
+        }
+        return models
     }
 
     private func installState(for selection: SourceAppDetailSelection) -> LCSourceInstallState {
@@ -3599,12 +3689,20 @@ struct LCSourcesView: View {
     }
 
     private func queuedInstall(for entry: FlatSourceApp) -> PendingInstall? {
-        for variant in entry.variants {
-            if let queued = queuedInstall(for: variant.app) {
-                return queued
+        // The entry carries every variant version's
+        // download identity precomputed, so this is
+        // one scan of the (small) install queue
+        // instead of a URL set rebuilt per variant
+        // per render.
+        sharedModel.installQueue.first { pending in
+            if let downloadURL = pending.downloadURL, entry.downloadURLs.contains(downloadURL) {
+                return true
             }
+            if let jobId = pending.downloadJobId {
+                return entry.downloadJobIDs.contains(jobId)
+            }
+            return false
         }
-        return nil
     }
 
     private func queuedInstall(for selection: SourceAppDetailSelection) -> PendingInstall? {
@@ -4795,6 +4893,18 @@ private struct LCSourceAppBanner: View {
 /// over disk, stale-while-revalidate) instead of AsyncImage,
 /// whose session cache kept dropping icons and leaving rows
 /// blank. The image renders plain: no overlay, no tint.
+///
+/// The load state lives in an ObservableObject, not in
+/// view @State: chips and cards sit inside Button labels,
+/// where a label subview's own @State change does not
+/// reliably re-render the label — a chip created before
+/// its icon landed stayed on the placeholder forever
+/// (chips never recycle, so nothing re-triggered the
+/// load). Object observation invalidates the label
+/// correctly, and the task below retries while the
+/// placeholder shows, so a transient first failure
+/// (cold-start race, negative cache) heals itself
+/// instead of waiting for a recycle that never comes.
 struct SourceIconView: View {
     let url: URL?
     var sourceURL: URL? = nil
@@ -4805,26 +4915,11 @@ struct SourceIconView: View {
     /// at first draw.
     var targetPointSize: CGFloat? = nil
 
-    @State private var image: UIImage?
-    @State private var loadedKey: String?
-
-    init(url: URL?, sourceURL: URL? = nil, targetPointSize: CGFloat? = nil) {
-        self.url = url
-        self.sourceURL = sourceURL
-        self.targetPointSize = targetPointSize
-        // Seed from the caches so a recreated cell shows
-        // the icon immediately instead of flashing
-        // placeholder: thumbnail tier, then the disk
-        // seed (a stored icon decodes synchronously),
-        // so even a cold start paints cached icons on
-        // the first frame.
-        _image = State(initialValue: LCSourceIconThumbnailCache.shared.cachedThumbnail(for: url, targetPointSize: targetPointSize)
-            ?? LCSourceIconCache.shared.seedImage(for: url, targetPointSize: targetPointSize))
-    }
+    @StateObject private var loader = SourceIconLoader()
 
     var body: some View {
         Group {
-            if let image {
+            if let image = loader.image {
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFill()
@@ -4832,11 +4927,33 @@ struct SourceIconView: View {
                 placeholder
             }
         }
-        .onAppear { load() }
-        .onChange(of: url) { _ in load() }
+        .task(id: taskKey) {
+            await loader.load(url: url, sourceURL: sourceURL, targetPointSize: targetPointSize)
+        }
     }
 
-    private func load() {
+    private var taskKey: String {
+        "\(url?.absoluteString ?? "nil")@\(targetPointSize ?? 0)"
+    }
+
+    private var placeholder: some View {
+        Image("DefaultIcon")
+            .resizable()
+            .scaledToFill()
+    }
+}
+
+@MainActor
+private final class SourceIconLoader: ObservableObject {
+    @Published private(set) var image: UIImage?
+    private var loadedKey: String?
+
+    /// Seeds from the caches, then loads through the
+    /// shared cache; while nothing is on screen the
+    /// attempt repeats with backoff (the task is
+    /// cancelled when the view leaves or its URL
+    /// changes, so the loop never outlives its row).
+    func load(url: URL?, sourceURL: URL?, targetPointSize: CGFloat?) async {
         guard let url else {
             image = nil
             loadedKey = nil
@@ -4855,41 +4972,49 @@ struct SourceIconView: View {
             // still runs so a stale icon revalidates
             // behind the scenes and swaps in if changed.
         }
-        LCSourceIconCache.shared.icon(for: url, sourceURL: sourceURL) { loaded in
-            // Rows recycle: only take the icon if this view
-            // still shows its URL.
-            guard loadedKey == key else { return }
+        var attempt = 0
+        while !Task.isCancelled {
+            attempt += 1
+            let loaded = await LCSourceIconCache.shared.image(for: url, sourceURL: sourceURL)
+            if Task.isCancelled || loadedKey != key { return }
+            if let loaded {
+                await publish(loaded, for: url, key: key, targetPointSize: targetPointSize)
+                return
+            }
             // A nil here means "nothing better than
             // what you have": never blank an icon
             // already on screen (a failed background
             // revalidation used to wipe seeded icons).
-            guard let loaded else { return }
-            guard let targetPointSize else {
-                image = loaded
-                return
-            }
-            // Decode + downscale off the main thread,
-            // then swap the placeholder for the prepared
-            // thumbnail (a full-size image set here would
-            // decode at first draw, on the main thread).
-            Task.detached(priority: .utility) {
-                let thumbnail = LCSourceIconThumbnailCache.shared.storeThumbnail(
-                    from: loaded,
-                    for: url,
-                    targetPointSize: targetPointSize
-                )
-                await MainActor.run {
-                    if loadedKey == key {
-                        image = thumbnail
-                    }
-                }
-            }
+            if image != nil { return }
+            // Nothing on screen yet: the first attempt
+            // may have raced the cache index load or a
+            // transient failure's negative cache. Retry
+            // with backoff instead of sitting on the
+            // placeholder until a recycle that, for
+            // chips, never happens.
+            if attempt >= 5 { return }
+            try? await Task.sleep(nanoseconds: UInt64(2 << (attempt - 1)) * 1_000_000_000)
         }
     }
 
-    private var placeholder: some View {
-        Image("DefaultIcon")
-            .resizable()
-            .scaledToFill()
+    private func publish(_ loaded: UIImage, for url: URL, key: String, targetPointSize: CGFloat?) async {
+        guard let targetPointSize else {
+            image = loaded
+            return
+        }
+        // Decode + downscale off the main thread,
+        // then swap the placeholder for the prepared
+        // thumbnail (a full-size image set here would
+        // decode at first draw, on the main thread).
+        let thumbnail = await Task.detached(priority: .utility) {
+            LCSourceIconThumbnailCache.shared.storeThumbnail(
+                from: loaded,
+                for: url,
+                targetPointSize: targetPointSize
+            )
+        }.value
+        if loadedKey == key {
+            image = thumbnail
+        }
     }
 }

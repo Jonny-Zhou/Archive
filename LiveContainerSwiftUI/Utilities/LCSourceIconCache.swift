@@ -251,8 +251,14 @@ final class LCSourceIconCache {
     /// callers that don't track a source (dominant-color
     /// extraction, detail pages).
     func image(for url: URL) async -> UIImage? {
+        await image(for: url, sourceURL: nil)
+    }
+
+    /// Async form carrying the referencing source, for
+    /// the icon views' task-driven loads.
+    func image(for url: URL, sourceURL: URL?) async -> UIImage? {
         await withCheckedContinuation { continuation in
-            icon(for: url, sourceURL: nil) { image in
+            icon(for: url, sourceURL: sourceURL) { image in
                 continuation.resume(returning: image)
             }
         }
