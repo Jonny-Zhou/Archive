@@ -39,6 +39,9 @@ struct LCAppSkeletonCell: View {
                 RoundedRectangle(cornerRadius: 4)
                     .fill(Color.gray.opacity(0.3))
                     .frame(width: layout.iconSize * 0.8, height: 10)
+                RoundedRectangle(cornerRadius: 4)
+                    .fill(Color.gray.opacity(0.3))
+                    .frame(width: layout.iconSize * 0.5, height: 8)
             }
             .frame(height: layout.height)
         }

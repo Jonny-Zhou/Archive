@@ -180,7 +180,9 @@ enum LCAppBannerLayout: Equatable {
         case .card: return 72
         case .grid:
             let scale = LCAppIconSizeSetting.scale(forIconSize: iconSize)
-            return gridHeadroom + iconSize + 5 * scale + ceil(28.6 * scale) + 19
+            // name (two lines) + version line + the
+            // mini-badge row
+            return gridHeadroom + iconSize + 5 * scale + ceil(28.6 * scale) + 1 + ceil(12 * scale) + 19
         }
     }
 }

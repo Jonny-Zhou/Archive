@@ -55,7 +55,7 @@ struct LCWallpaperSettingsView: View {
                             selection: wallpaper.videoResolution,
                             label: { "\($0)P" },
                             isEnabled: { _ in true },
-                            onSelect: { wallpaper.setVideoResolution($0) }
+                            onSelect: { wallpaper.setVideoResolution($0, userInitiated: true) }
                         )
                     }
                     VStack(alignment: .leading, spacing: 8) {
@@ -69,7 +69,7 @@ struct LCWallpaperSettingsView: View {
                             selection: wallpaper.videoFPS,
                             label: { "\($0)Hz" },
                             isEnabled: { $0 <= wallpaper.maxSelectableVideoFPS },
-                            onSelect: { wallpaper.setVideoFPS($0) }
+                            onSelect: { wallpaper.setVideoFPS($0, userInitiated: true) }
                         )
                     }
                 } footer: {

@@ -55,6 +55,7 @@ final class LCAppBannerRootView: UIView {
     // detail stack is a left-aligned column and can't
     // double as the centered grid caption.
     private let gridNameLabel = UILabel()
+    private let gridVersionLabel = UILabel()
     private let gridSharedBadge = LCAppBannerBadgeView(symbolName: "arrowshape.turn.up.left.fill")
     private let gridJitBadge = LCAppBannerBadgeView(symbolName: "bolt.fill")
     private let gridLockBadge = LCAppBannerBadgeView(symbolName: "lock.fill")
@@ -96,21 +97,8 @@ final class LCAppBannerRootView: UIView {
         CGSize(width: UIView.noIntrinsicMetric, height: layout.height)
     }
 
-    /// Icon frame the current shadowPath was built
-    /// for, so the path is rebuilt only when the
-    /// icon's bounds or corner radius move.
-    private var shadowPathBounds: CGRect = .null
-    private var shadowPathRadius: CGFloat = -1
-
     override func layoutSubviews() {
         super.layoutSubviews()
-        let bounds = iconImageView.bounds
-        let radius = iconCornerRadius
-        if bounds.width > 0, (bounds != shadowPathBounds || radius != shadowPathRadius) {
-            shadowPathBounds = bounds
-            shadowPathRadius = radius
-            iconImageView.layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: radius).cgPath
-        }
     }
 
     override func accessibilityActivate() -> Bool {
@@ -142,19 +130,10 @@ final class LCAppBannerRootView: UIView {
 
         iconImageView.translatesAutoresizingMaskIntoConstraints = false
         iconImageView.contentMode = .scaleAspectFit
-        // No layer corner clipping: the rounded corners
-        // are baked into the prepared icon (see
-        // preparedIcon), so scrolling doesn't pay an
-        // offscreen clip pass per cell per frame.
-        // iOS home-screen soft shadow (shared with
-        // LCDesktop): black 0.22, radius 2.5, offset
-        // (0, 1); the shape comes from shadowPath
-        // (the icon squircle, set in layoutSubviews),
-        // not the layer alpha.
-        iconImageView.layer.shadowColor = UIColor.black.cgColor
-        iconImageView.layer.shadowOpacity = 0.22
-        iconImageView.layer.shadowRadius = 2.5
-        iconImageView.layer.shadowOffset = CGSize(width: 0, height: 1)
+        // Native icon: the IconServices image fills
+        // the frame as-is — no corner clipping, no
+        // crop, no added shadow (the image carries
+        // its own baked mask and shadow).
         iconImageView.isAccessibilityElement = false
 
         configureLabel(nameLabel, font: .systemFont(ofSize: 16, weight: .bold))
@@ -196,6 +175,17 @@ final class LCAppBannerRootView: UIView {
         gridNameLabel.numberOfLines = 2
         gridNameLabel.lineBreakMode = .byTruncatingTail
         gridNameLabel.isAccessibilityElement = false
+
+        // The guest's version under its name, in a
+        // smaller secondary line (the card layout
+        // already carries version · size there).
+        gridVersionLabel.translatesAutoresizingMaskIntoConstraints = false
+        gridVersionLabel.font = .systemFont(ofSize: 10)
+        gridVersionLabel.textColor = .secondaryLabel
+        gridVersionLabel.textAlignment = .center
+        gridVersionLabel.numberOfLines = 1
+        gridVersionLabel.lineBreakMode = .byTruncatingTail
+        gridVersionLabel.isAccessibilityElement = false
 
         gridBadgeStack.translatesAutoresizingMaskIntoConstraints = false
         gridBadgeStack.axis = .horizontal
@@ -244,6 +234,7 @@ final class LCAppBannerRootView: UIView {
         addSubview(iconImageView)
         addSubview(detailStack)
         addSubview(gridNameLabel)
+        addSubview(gridVersionLabel)
         addSubview(gridBadgeStack)
         addSubview(signingOverlayView)
         addSubview(signingProgressView)
@@ -356,6 +347,9 @@ final class LCAppBannerRootView: UIView {
             if !gridNameLabel.isHidden {
                 path.append(UIBezierPath(rect: gridNameLabel.frame))
             }
+            if !gridVersionLabel.isHidden {
+                path.append(UIBezierPath(rect: gridVersionLabel.frame))
+            }
             if !gridBadgeStack.isHidden {
                 path.append(UIBezierPath(rect: gridBadgeStack.frame))
             }
@@ -383,6 +377,7 @@ final class LCAppBannerRootView: UIView {
             visualBackgroundView.isHidden = false
             detailStack.isHidden = false
             gridNameLabel.isHidden = true
+            gridVersionLabel.isHidden = true
             gridBadgeStack.isHidden = true
             isAccessibilityElement = true
             accessibilityTraits = .button
@@ -390,6 +385,7 @@ final class LCAppBannerRootView: UIView {
             let iconSize = newLayout.iconSize
             let scale = LCAppIconSizeSetting.scale(forIconSize: iconSize)
             gridNameLabel.font = .systemFont(ofSize: 12 * scale)
+            gridVersionLabel.font = .systemFont(ofSize: 10 * scale)
             gridConstraints = [
                 // Headroom = the badge's top
                 // overhang: the update badge
@@ -405,7 +401,11 @@ final class LCAppBannerRootView: UIView {
                 gridNameLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
                 gridNameLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2),
 
-                gridBadgeStack.topAnchor.constraint(equalTo: gridNameLabel.bottomAnchor, constant: 3),
+                gridVersionLabel.topAnchor.constraint(equalTo: gridNameLabel.bottomAnchor, constant: 1),
+                gridVersionLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
+                gridVersionLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2),
+
+                gridBadgeStack.topAnchor.constraint(equalTo: gridVersionLabel.bottomAnchor, constant: 3),
                 gridBadgeStack.centerXAnchor.constraint(equalTo: centerXAnchor)
             ]
             NSLayoutConstraint.activate(gridConstraints)
@@ -414,6 +414,7 @@ final class LCAppBannerRootView: UIView {
             visualBackgroundView.isHidden = true
             detailStack.isHidden = true
             gridNameLabel.isHidden = false
+            gridVersionLabel.isHidden = false
             gridBadgeStack.isHidden = false
             isAccessibilityElement = true
             accessibilityTraits = .button
@@ -421,7 +422,7 @@ final class LCAppBannerRootView: UIView {
         signingOverlayView.layer.cornerRadius = iconCornerRadius
         signingOverlayView.clipsToBounds = true
         applyBadgeMetrics()
-        // The baked icon corners are layout-sized;
+        // The prepared icon is layout-sized;
         // re-prepare for the new layout.
         preparedIconKey = nil
         applyPreparedIcon()
@@ -429,15 +430,13 @@ final class LCAppBannerRootView: UIView {
         setNeedsLayout()
     }
 
-    /// The icon's corner radius in points for the
-    /// current layout: baked into the prepared icon,
-    /// and matched by the signing overlay and the
-    /// shadow path. 0.2237 of the side, continuous
-    /// — the shared spec's squircle mask, identical
-    /// on LCDesktop's desktop and in both layouts
-    /// here (grid and card), so no surface diverges.
+    /// Corner radius matching the IconServices
+    /// image's own baked squircle (0.2237 of the
+    /// side), used only to shape the signing
+    /// overlay and the context-menu preview path —
+    /// the icon art itself is never clipped.
     private var iconCornerRadius: CGFloat {
-        layout.iconSize * LCIconFill.cornerFraction
+        layout.iconSize * 0.2237
     }
 
     /// The icon most recently passed to update(), kept
@@ -448,29 +447,22 @@ final class LCAppBannerRootView: UIView {
     /// source identity, layout size, and scale.
     private var preparedIconKey: String?
 
-    /// Shows `currentIcon` decoded at display size
-    /// with its rounded corners baked in. Icons arrive
-    /// larger than they display (and lazily decoded);
-    /// handing the raw image to the image view makes
-    /// every scroll frame resample and clip it.
-    /// Preparing once per icon/layout/scale — the
-    /// renderer draw decodes and scales in one pass —
-    /// leaves the scroll path with a plain texture.
-    /// The art is content-cropped first (LCIconFill,
-    /// shared with LCDesktop 1.0.43): IconServices
-    /// images carry baked inset margins, and drawing
-    /// them raw leaves the art inset inside the mask
-    /// — the margin reads as a rim ring. Cropped, the
-    /// art bleeds to the mask edge like the iOS home
-    /// screen; odd bounding boxes fail closed to the
-    /// raw image.
+    /// Shows `currentIcon` decoded at display size.
+    /// Icons arrive larger than they display (and
+    /// lazily decoded); preparing once per
+    /// icon/layout/scale — the renderer draw decodes
+    /// and scales in one pass — leaves the scroll
+    /// path with a plain texture. The art is native:
+    /// the IconServices image drawn as-is, filling
+    /// the frame with its own baked mask and
+    /// shadow — no content crop, no re-masking.
     private func applyPreparedIcon() {
         guard let icon = currentIcon else {
             iconImageView.image = nil
             return
         }
         let scale = traitCollection.displayScale > 0 ? traitCollection.displayScale : UIScreen.main.scale
-        let key = "v3|\(ObjectIdentifier(icon))|\(layout.iconSize)|\(scale)"
+        let key = "v4|\(ObjectIdentifier(icon))|\(layout.iconSize)|\(scale)"
         guard key != preparedIconKey else {
             return
         }
@@ -479,68 +471,15 @@ final class LCAppBannerRootView: UIView {
             iconImageView.image = icon
             return
         }
-        let art = LCIconFill.croppedToContent(icon)
         let side = layout.iconSize
         let format = UIGraphicsImageRendererFormat()
         format.scale = scale
         format.opaque = false
         let renderer = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format)
         iconImageView.image = renderer.image { ctx in
-            // Draw the content-cropped icon art clipped
-            // by a continuous-corner mask. The mask is
-            // rendered once per size by Core Animation
-            // (the system's squircle, seam-free at
-            // fractional-pixel radii where a Bézier
-            // arc clip showed a diagonal seam), then
-            // the art itself is drawn with UIImage
-            // drawing — no layer compositing, no
-            // background fill, no border or highlight
-            // over the face. What shows is the icon's
-            // own pixels, corners transparent.
             ctx.cgContext.interpolationQuality = .high
-            let rect = CGRect(x: 0, y: 0, width: side, height: side)
-            if let mask = Self.cornerMask(side: side, radius: iconCornerRadius, scale: scale) {
-                ctx.cgContext.clip(to: rect, mask: mask)
-            }
-            art.draw(in: rect)
+            icon.draw(in: CGRect(x: 0, y: 0, width: side, height: side))
         }
-    }
-
-    /// Continuous-corner (squircle) alpha masks,
-    /// rendered once per size/radius/scale by Core
-    /// Animation and reused by every cell. The mask
-    /// carries only shape; icon art is drawn through
-    /// it untouched.
-    private static var cornerMaskCache: [String: CGImage] = [:]
-
-    private static func cornerMask(side: CGFloat, radius: CGFloat, scale: CGFloat) -> CGImage? {
-        let key = "\(side)|\(radius)|\(scale)"
-        if let cached = cornerMaskCache[key] {
-            return cached
-        }
-        let pixels = Int((side * scale).rounded())
-        guard pixels > 0,
-              let context = CGContext(
-                data: nil, width: pixels, height: pixels,
-                bitsPerComponent: 8, bytesPerRow: 0,
-                space: CGColorSpaceCreateDeviceRGB(),
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-              ) else {
-            return nil
-        }
-        context.scaleBy(x: scale, y: scale)
-        let layer = CALayer()
-        layer.frame = CGRect(x: 0, y: 0, width: side, height: side)
-        layer.backgroundColor = UIColor.white.cgColor
-        layer.cornerRadius = radius
-        layer.cornerCurve = .continuous
-        layer.masksToBounds = true
-        layer.render(in: context)
-        guard let mask = context.makeImage() else {
-            return nil
-        }
-        cornerMaskCache[key] = mask
-        return mask
     }
 
     private func configureLabel(_ label: UILabel, font: UIFont) {
@@ -595,6 +534,7 @@ final class LCAppBannerRootView: UIView {
         containerLabel.textColor = textColor
         containerLabel.isHidden = true
         gridNameLabel.text = model.displayName
+        gridVersionLabel.text = model.version
 
         sharedBadge.isHidden = !model.uiIsShared
         sharedBadge.backgroundColor = Self.badgeColor

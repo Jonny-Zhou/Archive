@@ -261,6 +261,15 @@ struct LCWallpaperVideoView: UIViewRepresentable {
         private var coverageTimer: Timer?
         private var windowObservers: [NSObjectProtocol] = []
 
+        /// Whether playback is actually running right
+        /// now (the applied state, after coverage),
+        /// so pause/play transitions can persist and
+        /// restore the shared playback position.
+        private var isCurrentlyPlaying = false
+        /// When the position was last persisted, for
+        /// the periodic save while playing.
+        private var lastPositionSave = Date.distantPast
+
         func attach(to view: LCWallpaperPlayerView, url: URL, isPlaying: Bool, revision: Int, onFirstFrame: @escaping () -> Void) {
             self.view = view
             // Clear, so the poster under this view shows
@@ -293,6 +302,7 @@ struct LCWallpaperVideoView: UIViewRepresentable {
         }
 
         func detach() {
+            saveSharedPosition()
             coverageTimer?.invalidate()
             coverageTimer = nil
             for observer in windowObservers {
@@ -350,6 +360,18 @@ struct LCWallpaperVideoView: UIViewRepresentable {
             let slot = PlayerSlot(player: player, looper: looper, layer: layer)
             incoming = slot
 
+            // Continue the shared loop: seek to where
+            // the position (saved by whichever side
+            // played last) has advanced to by now,
+            // before the first frame can show.
+            if let target = LCWallpaperPlaybackState.resumePosition(for: url), target > 0.05 {
+                player.seek(
+                    to: CMTime(seconds: target, preferredTimescale: 600),
+                    toleranceBefore: .zero,
+                    toleranceAfter: .zero
+                )
+            }
+
             // The looper plays copies of the template, so
             // readiness is read from the item it put in
             // front; the layer reporting a frame ready
@@ -400,6 +422,7 @@ struct LCWallpaperVideoView: UIViewRepresentable {
             incoming = nil
             let replaced = current
             current = slot
+            restoreSharedPosition()
             slot.layerObservation?.invalidate()
             slot.layerObservation = nil
             slot.itemObservation?.invalidate()
@@ -420,13 +443,75 @@ struct LCWallpaperVideoView: UIViewRepresentable {
         }
 
         private func applyPlayback() {
-            if wantsPlayback, !isDesktopCovering, !isGuestCovering, isInKeyWindow {
+            let shouldPlay = wantsPlayback && !isDesktopCovering && !isGuestCovering && isInKeyWindow
+            if shouldPlay {
+                if !isCurrentlyPlaying {
+                    // Resuming: the desktop may have
+                    // advanced the loop meanwhile —
+                    // seek to the shared position
+                    // before playing.
+                    restoreSharedPosition()
+                }
                 current?.player.play()
                 incoming?.player.play()
             } else {
+                if isCurrentlyPlaying {
+                    saveSharedPosition()
+                }
                 current?.player.pause()
                 incoming?.player.pause()
             }
+            isCurrentlyPlaying = shouldPlay
+        }
+
+        // MARK: - Shared playback position
+
+        /// Persists the current slot's position for
+        /// the desktop (and the next resume here).
+        private func saveSharedPosition() {
+            guard let url, let slot = current ?? incoming else {
+                return
+            }
+            let position = slot.player.currentTime().seconds
+            let duration = slot.player.currentItem?.duration.seconds ?? .nan
+            guard position.isFinite, duration.isFinite, duration > 0 else {
+                return
+            }
+            LCWallpaperPlaybackState.save(
+                position: position,
+                duration: duration,
+                wallpaperID: LCWallpaperPlaybackState.wallpaperID(for: url)
+            )
+            lastPositionSave = Date()
+        }
+
+        /// Seeks the current slot to the shared
+        /// position (advanced by wall-clock elapsed,
+        /// wrapped into the loop) when it has drifted
+        /// from it — the desktop played meanwhile, or
+        /// this side sat paused.
+        private func restoreSharedPosition() {
+            guard let url, let slot = current ?? incoming,
+                  let target = LCWallpaperPlaybackState.resumePosition(for: url) else {
+                return
+            }
+            let duration = slot.player.currentItem?.duration.seconds ?? .nan
+            let position = slot.player.currentTime().seconds
+            guard position.isFinite else {
+                return
+            }
+            if duration.isFinite, duration > 0 {
+                var drift = abs(position - target)
+                drift = min(drift, duration - drift)
+                guard drift > 0.35 else {
+                    return
+                }
+            }
+            slot.player.seek(
+                to: CMTime(seconds: target, preferredTimescale: 600),
+                toleranceBefore: .zero,
+                toleranceAfter: .zero
+            )
         }
 
         // MARK: - Coverage
@@ -489,6 +574,9 @@ struct LCWallpaperVideoView: UIViewRepresentable {
                     return
                 }
                 self.refreshCoverage()
+                if self.isCurrentlyPlaying, Date().timeIntervalSince(self.lastPositionSave) >= 2 {
+                    self.saveSharedPosition()
+                }
             }
             RunLoop.main.add(timer, forMode: .common)
             coverageTimer = timer

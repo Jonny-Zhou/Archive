@@ -151,6 +151,28 @@ final class LCWallpaperStore: ObservableObject {
         return source <= 30 ? 30 : source <= 60 ? 60 : 120
     }
 
+    /// Applies the default selection for a newly
+    /// picked video: 720P and 60Hz — 30Hz when the
+    /// source itself runs slower than 60, so the
+    /// default never sits above the source's tier.
+    /// A choice the user made explicitly in settings
+    /// is preserved (the commit's clamp still keeps
+    /// it inside what the source can use). The
+    /// explicit flags are materialized either way,
+    /// so later picks read them directly.
+    private func applyNewVideoDefaults(sourceFPS: Int?) {
+        let resolutionExplicit = LCWallpaperFile.videoResolutionIsExplicit
+        let fpsExplicit = LCWallpaperFile.videoFPSIsExplicit
+        if !resolutionExplicit {
+            videoResolution = 720
+        }
+        if !fpsExplicit {
+            videoFPS = (sourceFPS ?? 60) < 60 ? 30 : 60
+        }
+        UserDefaults.standard.set(resolutionExplicit, forKey: LCWallpaperFile.videoResolutionExplicitKey)
+        UserDefaults.standard.set(fpsExplicit, forKey: LCWallpaperFile.videoFPSExplicitKey)
+    }
+
     /// Keeps the chosen cap inside what the current
     /// source can use, clamping to the highest allowed
     /// (and re-transcoding) when a slower source made
@@ -454,6 +476,20 @@ final class LCWallpaperStore: ObservableObject {
         }
         var stagedOriginal: URL?
         do {
+            // The default selection for a new video is
+            // applied before transcoding, so the first
+            // pass already runs at 720P / 60Hz (30Hz
+            // under a slower source) wherever the user
+            // never chose explicitly.
+            let sourceFPS = await Task.detached(priority: .userInitiated) {
+                LCWallpaperVideo.sourceFrameRate(of: source)
+            }.value
+            await MainActor.run {
+                guard setting == self.generation else {
+                    return
+                }
+                self.applyNewVideoDefaults(sourceFPS: sourceFPS)
+            }
             let prepared = try await LCWallpaperVideo.prepare(source: source, stillData: stillData) { progress in
                 Task { @MainActor in
                     // A newer wallpaper owns the progress.
@@ -476,9 +512,6 @@ final class LCWallpaperStore: ObservableObject {
             // thread, with no wait after the check, keeps
             // the files in the order useDefault removes
             // them in.
-            let sourceFPS = await Task.detached(priority: .userInitiated) {
-                LCWallpaperVideo.sourceFrameRate(of: source)
-            }.value
             let preparedPixelSize = await Task.detached(priority: .userInitiated) {
                 LCWallpaperVideo.pixelSize(of: prepared.video)
             }.value
@@ -576,8 +609,14 @@ final class LCWallpaperStore: ObservableObject {
     /// from its kept original at the new choice. Without
     /// a kept original the choice is only saved, and
     /// applies to the next video chosen.
-    func setVideoResolution(_ resolution: Int) {
-        guard [480, 720, 1080].contains(resolution), resolution != videoResolution else {
+    func setVideoResolution(_ resolution: Int, userInitiated: Bool = false) {
+        guard [480, 720, 1080].contains(resolution) else {
+            return
+        }
+        if userInitiated {
+            UserDefaults.standard.set(true, forKey: LCWallpaperFile.videoResolutionExplicitKey)
+        }
+        guard resolution != videoResolution else {
             return
         }
         videoResolution = resolution
@@ -588,8 +627,14 @@ final class LCWallpaperStore: ObservableObject {
     /// transcoded to, re-transcoding the current video
     /// from its kept original as `setVideoResolution`
     /// does.
-    func setVideoFPS(_ fps: Int) {
-        guard [30, 60, 120].contains(fps), fps <= maxSelectableVideoFPS, fps != videoFPS else {
+    func setVideoFPS(_ fps: Int, userInitiated: Bool = false) {
+        guard [30, 60, 120].contains(fps), fps <= maxSelectableVideoFPS else {
+            return
+        }
+        if userInitiated {
+            UserDefaults.standard.set(true, forKey: LCWallpaperFile.videoFPSExplicitKey)
+        }
+        guard fps != videoFPS else {
             return
         }
         let oldEffective = effectiveVideoFPS
@@ -1035,6 +1080,35 @@ enum LCWallpaperFile {
             return 30
         }
         return [30, 60, 120].contains(saved) ? saved : 60
+    }
+
+    /// The defaults keys saying whether the resolution
+    /// / frame rate choices were made explicitly in
+    /// settings. A new video pick applies the default
+    /// selection (720P; 60Hz, or 30Hz under a slower
+    /// source) only where no explicit choice exists.
+    static let videoResolutionExplicitKey = "LCWallpaperVideoResolutionExplicit"
+    static let videoFPSExplicitKey = "LCWallpaperVideoFPSExplicit"
+
+    /// Whether the resolution choice is the user's
+    /// own. Before the flag existed, a saved
+    /// non-default value can only be one.
+    static var videoResolutionIsExplicit: Bool {
+        if let flag = UserDefaults.standard.object(forKey: videoResolutionExplicitKey) as? Bool {
+            return flag
+        }
+        return UserDefaults.standard.object(forKey: videoResolutionKey) != nil
+            && savedVideoResolution != 720
+    }
+
+    /// Whether the frame rate choice is the user's
+    /// own, with the same pre-flag reading.
+    static var videoFPSIsExplicit: Bool {
+        if let flag = UserDefaults.standard.object(forKey: videoFPSExplicitKey) as? Bool {
+            return flag
+        }
+        return UserDefaults.standard.object(forKey: videoFPSKey) != nil
+            && savedVideoFPS != 60
     }
 
     /// The defaults key the current video wallpaper's
@@ -1705,5 +1779,98 @@ private extension AVAssetExportSession {
                 continuation.resume()
             }
         }
+    }
+}
+
+/// Shared video-wallpaper playback position, so
+/// switching between LC and the LCDesktop desktop
+/// continues the loop instead of restarting it.
+/// Both sides (this app and the LCDesktop module,
+/// same process and container) read and write the
+/// same state: a dictionary under
+/// `LCWallpaperPlaybackState` in standard defaults,
+/// mirrored to `Documents/LCWallpaperPlaybackState.json`
+/// as a fallback. The state is the position at a
+/// wall-clock moment; a reader showing the video
+/// seeks to position + elapsed (mod duration), so
+/// the loop reads as if it never stopped. The
+/// wallpaper identity is the video file's name,
+/// size, and modification time — a replaced file
+/// never inherits the old one's position.
+enum LCWallpaperPlaybackState {
+    static let defaultsKey = "LCWallpaperPlaybackState"
+
+    struct State {
+        var position: Double
+        var timestamp: Double
+        var duration: Double
+        var wallpaperID: String
+    }
+
+    private static var fileURL: URL {
+        LCPath.docPath.appendingPathComponent("LCWallpaperPlaybackState.json")
+    }
+
+    static func wallpaperID(for url: URL) -> String {
+        let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
+        let size = (attributes?[.size] as? NSNumber)?.int64Value ?? 0
+        let modified = (attributes?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        return "\(url.lastPathComponent)|\(size)|\(Int(modified))"
+    }
+
+    static func save(position: Double, duration: Double, wallpaperID: String) {
+        guard position.isFinite, duration.isFinite, duration > 0 else {
+            return
+        }
+        let state: [String: Any] = [
+            "position": position,
+            "timestamp": Date().timeIntervalSince1970,
+            "duration": duration,
+            "wallpaperID": wallpaperID
+        ]
+        UserDefaults.standard.set(state, forKey: defaultsKey)
+        if let data = try? JSONSerialization.data(withJSONObject: state) {
+            try? data.write(to: fileURL, options: .atomic)
+        }
+    }
+
+    static func load() -> State? {
+        if let dict = UserDefaults.standard.dictionary(forKey: defaultsKey),
+           let state = parse(dict) {
+            return state
+        }
+        guard let data = try? Data(contentsOf: fileURL),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return nil
+        }
+        return parse(object)
+    }
+
+    private static func parse(_ dict: [String: Any]) -> State? {
+        guard let position = (dict["position"] as? NSNumber)?.doubleValue,
+              let timestamp = (dict["timestamp"] as? NSNumber)?.doubleValue,
+              let duration = (dict["duration"] as? NSNumber)?.doubleValue,
+              let wallpaperID = dict["wallpaperID"] as? String,
+              position.isFinite, timestamp.isFinite, duration.isFinite, duration > 0 else {
+            return nil
+        }
+        return State(position: position, timestamp: timestamp, duration: duration, wallpaperID: wallpaperID)
+    }
+
+    /// Where the loop should be now for `url`: the
+    /// saved position advanced by the wall-clock
+    /// time since it was saved, wrapped into the
+    /// duration. Nil when no state matches this
+    /// video file.
+    static func resumePosition(for url: URL) -> Double? {
+        guard let state = load(), state.wallpaperID == wallpaperID(for: url) else {
+            return nil
+        }
+        let elapsed = Date().timeIntervalSince1970 - state.timestamp
+        var target = (state.position + elapsed).truncatingRemainder(dividingBy: state.duration)
+        if target < 0 {
+            target += state.duration
+        }
+        return target
     }
 }

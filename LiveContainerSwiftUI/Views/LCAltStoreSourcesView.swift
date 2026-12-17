@@ -2871,6 +2871,15 @@ struct LCSourcesView: View {
         return formatter
     }()
 
+    /// MM-dd for download cards' source line, the
+    /// same short form the 软件/更新 cards use.
+    private static let shortDownloadDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "MM-dd"
+        return formatter
+    }()
+
     private static let byteCountFormatter: ByteCountFormatter = {
         let formatter = ByteCountFormatter()
         formatter.countStyle = .file
@@ -2971,6 +2980,13 @@ struct LCSourcesView: View {
     @State private var firstFrameLogged = false
     @State private var showDeleteAllDownloads = false
     @State private var downloadPendingDeletion: LCDownloadRecordInfo?
+    /// Source entry matched to each download record
+    /// (by download job id), so 下载 cards can show
+    /// the same version/intro/source/colors as the
+    /// 软件/更新 card for that app. Rebuilt when the
+    /// records or the entry set change — never per
+    /// render or progress tick.
+    @State private var downloadEntryMatches: [String: FlatSourceApp] = [:]
 
     var body: some View {
         NavigationView {
@@ -3217,6 +3233,9 @@ struct LCSourcesView: View {
         }
         .task(id: downloadsTaskKey) {
             reloadDownloadRecords()
+        }
+        .task(id: downloadMatchKey) {
+            refreshDownloadEntryMatches()
         }
     }
 
@@ -3598,148 +3617,187 @@ struct LCSourcesView: View {
 
     private func downloadRow(_ record: LCDownloadRecordInfo) -> some View {
         let pending = pendingInstall(for: record)
-        let inProgress = isDownloadInProgress(record)
-        return HStack(spacing: 12) {
-            SourceIconView(url: record.iconURL, targetPointSize: 52)
-                .frame(width: 52, height: 52)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            VStack(alignment: .leading, spacing: 4) {
-                Text(record.name)
-                    .font(.headline)
-                    .lineLimit(1)
-                Text(downloadMetaText(record))
+        let entry = downloadEntryMatches[record.id]
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(downloadHeaderSourceName(record, pending: pending, entry: entry))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-                Text(downloadStatusText(record, pending: pending))
+                Spacer(minLength: 8)
+                Text(Self.releaseDateFormatter.string(from: record.updatedAt))
                     .font(.caption)
-                    .foregroundStyle(pending?.isFailed == true ? Color.red : Color.secondary)
+                    .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            LCInstallCapsule(
-                queued: pending,
-                title: downloadActionTitle(record, pending: pending),
-                fillColor: Color(uiColor: .tertiarySystemFill),
-                textColor: .accentColor,
-                height: 32,
-                font: .system(size: 13, weight: .semibold),
-                onTap: { installDownload(record) },
-                onRetry: {
+            .padding(.horizontal, 4)
+            LCUnifiedBannerRow(
+                colorKey: record.id,
+                iconURL: record.iconURL,
+                sourceURL: entry?.sourceURL,
+                name: entry?.app.displayName ?? record.name,
+                metadataText: downloadVersionSizeText(record, pending: pending, entry: entry),
+                subtitleText: downloadBannerSubtitleText(record, pending: pending, entry: entry),
+                subtitleIsError: downloadIsFailed(record, pending: pending),
+                declaredTint: entry.flatMap { $0.app.tintColor ?? $0.source.tintColor },
+                capsuleQueued: pending,
+                capsuleTitle: downloadActionTitle(record, pending: pending),
+                onCapsuleTap: { installDownload(record) },
+                onCapsuleRetry: {
                     if let pending {
                         sharedModel.retryInstall(id: pending.id)
                     }
-                }
+                },
+                onDelete: { downloadPendingDeletion = record },
+                deleteDisabled: isDownloadInProgress(record)
             )
-            .frame(width: 104)
-            Button {
-                downloadPendingDeletion = record
-            } label: {
-                Image(systemName: "trash")
-                    .font(.subheadline)
-                    .foregroundStyle(inProgress ? Color.secondary : Color.red)
-                    .frame(width: 32, height: 32)
-            }
-            .buttonStyle(.plain)
-            .disabled(inProgress)
+            .equatable()
         }
-        .padding()
-        .background(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .fill(Color(uiColor: .secondarySystemBackground))
-        )
     }
 
-    /// 列表显示 card for a download record: same
-    /// shape as the 软件 grid cards (icon + name,
-    /// meta line, progress inside the card, action
-    /// row along the bottom).
+    /// 列表显示 card for a download record: the
+    /// same unified card the 软件/更新 pages use —
+    /// icon-tinted background, icon + name /
+    /// version·size / intro / source lines, and the
+    /// full-width progress capsule along the bottom.
+    /// Only the text mapping is download-specific:
+    /// the size line carries received/total, the
+    /// source line the current source (with the
+    /// switch note after a fallback), and a failure
+    /// puts its reason on the intro line while the
+    /// capsule turns into tap-to-retry. Delete stays
+    /// one tap on the trash button at the card's
+    /// top-right, guarded by the same confirmation.
     private func downloadCard(_ record: LCDownloadRecordInfo) -> some View {
         let pending = pendingInstall(for: record)
-        let inProgress = isDownloadInProgress(record)
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .top, spacing: 10) {
-                SourceIconView(url: record.iconURL, targetPointSize: 52)
-                    .frame(width: 52, height: 52)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(record.name)
-                        .font(.headline)
-                        .lineLimit(2)
-                    Text(downloadMetaText(record))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+        let entry = downloadEntryMatches[record.id]
+        return LCUnifiedGridCard(
+            colorKey: record.id,
+            iconURL: record.iconURL,
+            sourceURL: entry?.sourceURL,
+            name: entry?.app.displayName ?? record.name,
+            versionSizeText: downloadVersionSizeText(record, pending: pending, entry: entry),
+            introText: downloadIntroText(record, pending: pending, entry: entry),
+            introIsError: downloadIsFailed(record, pending: pending),
+            sourceLineText: downloadSourceLineText(record, pending: pending, entry: entry),
+            declaredColors: entry?.declaredColors,
+            capsuleQueued: pending,
+            capsuleTitle: downloadActionTitle(record, pending: pending),
+            onCapsuleTap: { installDownload(record) },
+            onCapsuleRetry: {
+                if let pending {
+                    sharedModel.retryInstall(id: pending.id)
                 }
-                Spacer(minLength: 0)
-            }
-            Text(downloadStatusText(record, pending: pending))
-                .font(.caption)
-                .foregroundStyle(pending?.isFailed == true ? Color.red : Color.secondary)
-                .lineLimit(1)
-            Spacer(minLength: 0)
-            HStack(spacing: 8) {
-                LCInstallCapsule(
-                    queued: pending,
-                    title: downloadActionTitle(record, pending: pending),
-                    fillColor: Color(uiColor: .tertiarySystemFill),
-                    textColor: .accentColor,
-                    height: 32,
-                    font: .system(size: 13, weight: .semibold),
-                    onTap: { installDownload(record) },
-                    onRetry: {
-                        if let pending {
-                            sharedModel.retryInstall(id: pending.id)
-                        }
-                    }
-                )
-                Button {
-                    downloadPendingDeletion = record
-                } label: {
-                    Image(systemName: "trash")
-                        .font(.subheadline)
-                        .foregroundStyle(inProgress ? Color.secondary : Color.red)
-                        .frame(width: 32, height: 32)
-                }
-                .buttonStyle(.plain)
-                .disabled(inProgress)
-            }
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .fill(Color(uiColor: .secondarySystemBackground))
+            },
+            onDelete: { downloadPendingDeletion = record },
+            deleteDisabled: isDownloadInProgress(record)
         )
+        .equatable()
     }
 
-    private func downloadMetaText(_ record: LCDownloadRecordInfo) -> String {
+    private func downloadIsFailed(_ record: LCDownloadRecordInfo, pending: PendingInstall?) -> Bool {
+        pending?.isFailed == true || record.status == .failed
+    }
+
+    /// Version · size line, in the 软件/更新 cards'
+    /// shape: the version (from the live download
+    /// chain, else the matched source entry) and the
+    /// transfer sizes — received/total while a
+    /// download runs, the full size once it lands.
+    private func downloadVersionSizeText(_ record: LCDownloadRecordInfo, pending: PendingInstall?, entry: FlatSourceApp?) -> String {
         let sizeText: String
-        if record.status == .completed || record.totalBytes <= 0 {
+        if let pending, pending.phase == .downloading, pending.totalBytes > 0 {
+            sizeText = "\(Self.byteCountFormatter.string(fromByteCount: pending.downloadedBytes)) / \(Self.byteCountFormatter.string(fromByteCount: pending.totalBytes))"
+        } else if record.status == .completed || record.totalBytes <= 0 {
             sizeText = Self.byteCountFormatter.string(fromByteCount: max(record.storedBytes, record.totalBytes))
         } else {
             sizeText = "\(Self.byteCountFormatter.string(fromByteCount: record.receivedBytes)) / \(Self.byteCountFormatter.string(fromByteCount: record.totalBytes))"
         }
-        return "\(sizeText) · \(Self.downloadDateFormatter.string(from: record.updatedAt))"
+        var parts: [String] = []
+        if let version = downloadVersionText(pending: pending, entry: entry) {
+            parts.append(version)
+        }
+        parts.append(sizeText)
+        return parts.joined(separator: " · ")
     }
 
-    private func downloadStatusText(_ record: LCDownloadRecordInfo, pending: PendingInstall?) -> String {
-        if let pending {
-            if let failureReason = pending.failureReason {
-                return failureReason
+    private func downloadVersionText(pending: PendingInstall?, entry: FlatSourceApp?) -> String? {
+        if let pending, pending.chainIndex < pending.downloadChain.count {
+            let version = pending.downloadChain[pending.chainIndex].versionText
+            if !version.isEmpty {
+                return version
             }
+        }
+        if let version = entry?.app.versionString, !version.isEmpty {
+            return version
+        }
+        return nil
+    }
+
+    /// Intro line: a failure's reason first, then
+    /// the matched entry's intro (the same text its
+    /// 软件/更新 card shows), else the plain state.
+    private func downloadIntroText(_ record: LCDownloadRecordInfo, pending: PendingInstall?, entry: FlatSourceApp?) -> String {
+        if let failureReason = pending?.failureReason {
+            return failureReason
+        }
+        if record.status == .failed {
+            return "lc.sources.downloads.status.failed".loc
+        }
+        if let entry, !entry.app.cardIntroText.isEmpty {
+            return entry.app.cardIntroText
+        }
+        return downloadStateText(record, pending: pending)
+    }
+
+    /// 横幅显示 subtitle: the failure reason, else
+    /// the source line (the banner has no separate
+    /// intro/source lines).
+    private func downloadBannerSubtitleText(_ record: LCDownloadRecordInfo, pending: PendingInstall?, entry: FlatSourceApp?) -> String {
+        if let failureReason = pending?.failureReason {
+            return failureReason
+        }
+        if record.status == .failed {
+            return "lc.sources.downloads.status.failed".loc
+        }
+        return downloadSourceLineText(record, pending: pending, entry: entry)
+    }
+
+    /// Source line: the source currently downloading
+    /// (with the switch note after a fallback took
+    /// over), else the matched entry's source line,
+    /// else just the record's short date.
+    private func downloadSourceLineText(_ record: LCDownloadRecordInfo, pending: PendingInstall?, entry: FlatSourceApp?) -> String {
+        let shortDate = Self.shortDownloadDateFormatter.string(from: record.updatedAt)
+        if let pending {
+            if pending.chainIndex > 0, let sourceName = pending.currentSourceName {
+                var text = "lc.download.switchedSource %@".localizeWithFormat(sourceName)
+                if let versionText = pending.switchedVersionText {
+                    text += " · \(versionText)"
+                }
+                return text
+            }
+            if let sourceName = pending.currentSourceName, !sourceName.isEmpty {
+                return "\(sourceName) · \(shortDate)"
+            }
+        }
+        if let entry, !entry.sourceLineText.isEmpty {
+            return entry.sourceLineText
+        }
+        return shortDate
+    }
+
+    private func downloadHeaderSourceName(_ record: LCDownloadRecordInfo, pending: PendingInstall?, entry: FlatSourceApp?) -> String {
+        if let sourceName = pending?.currentSourceName, !sourceName.isEmpty {
+            return sourceName
+        }
+        return entry?.sourceName ?? ""
+    }
+
+    private func downloadStateText(_ record: LCDownloadRecordInfo, pending: PendingInstall?) -> String {
+        if let pending {
             switch pending.phase {
             case .downloading:
-                if pending.chainIndex > 0, let sourceName = pending.currentSourceName {
-                    var text = "lc.download.switchedSource %@".localizeWithFormat(sourceName)
-                    if let versionText = pending.switchedVersionText {
-                        text += " · \(versionText)"
-                    }
-                    return text
-                }
-                if let sourceName = pending.currentSourceName, !sourceName.isEmpty {
-                    return sourceName
-                }
                 return "lc.download.downloading".loc
             case .installing:
                 return pending.installStage == .signing
@@ -3759,6 +3817,34 @@ struct LCSourcesView: View {
         case .failed:
             return "lc.sources.downloads.status.failed".loc
         }
+    }
+
+    /// Rebuilds the record → source-entry matches
+    /// when the records or the entry set change.
+    /// The updates list is checked first (small);
+    /// the full merged list only for records it
+    /// does not cover.
+    private var downloadMatchKey: String {
+        downloadRecords.map { $0.id }.joined(separator: ",") + "#" + flatCacheKey
+    }
+
+    private func refreshDownloadEntryMatches() {
+        guard !downloadRecords.isEmpty else {
+            if !downloadEntryMatches.isEmpty {
+                downloadEntryMatches = [:]
+            }
+            return
+        }
+        let allEntries = cachedAppsByChip["all"]?.byName ?? []
+        var matches: [String: FlatSourceApp] = [:]
+        for record in downloadRecords {
+            if let entry = cachedAllUpdateEntries.first(where: { $0.downloadJobIDs.contains(record.id) }) {
+                matches[record.id] = entry
+            } else if let entry = allEntries.first(where: { $0.downloadJobIDs.contains(record.id) }) {
+                matches[record.id] = entry
+            }
+        }
+        downloadEntryMatches = matches
     }
 
     private func downloadActionTitle(_ record: LCDownloadRecordInfo, pending: PendingInstall?) -> String {
@@ -5561,18 +5647,371 @@ private actor LCSourceCardColorCache {
     }
 }
 
-/// 列表显示 card: a short half-width card — icon at
-/// the left, name / version·size / intro / source·date
-/// stacked at its right, and a full-width install
-/// capsule underneath. The text area and the install
-/// button are sibling buttons, so the button's taps
-/// install and every other tap opens the detail page;
-/// neither gesture can swallow the other. All strings
-/// arrive precomputed (decode / flat-entry build), the
-/// icon is a pre-decoded thumbnail, and the dynamic
-/// colors come from the declared tint or the cached
-/// icon-color extraction — a card render is layout
-/// only.
+
+/// The one card every sources page renders, in
+/// both display modes: 软件, 更新 and 下载 all
+/// feed their own texts into these two shapes —
+/// the half-width grid card and the full-width
+/// banner row — so the three pages can never drift
+/// apart visually again. Icon-tinted background
+/// (declared tint first, else the icon's extracted
+/// colors, native colors while dynamic colors are
+/// off), icon at the left, name / version·size /
+/// intro / source lines, and the install capsule
+/// (full-width at the grid card's bottom, fixed
+/// width at the banner row's right). The download
+/// page adds its trash button (top-right on the
+/// grid card, beside the capsule on the banner
+/// row); source cards pass none. All strings
+/// arrive precomputed; a render is layout only.
+private struct LCUnifiedGridCard: View {
+    let colorKey: String
+    let iconURL: URL?
+    var sourceURL: URL? = nil
+    let name: String
+    var betaBadge: Bool = false
+    var lockedBadge: Bool = false
+    let versionSizeText: String
+    let introText: String
+    var introIsError: Bool = false
+    let sourceLineText: String
+    var declaredColors: LCSourceCardColors? = nil
+    var capsuleQueued: PendingInstall? = nil
+    let capsuleTitle: String
+    var capsuleLocked: Bool = false
+    let onCapsuleTap: () -> Void
+    var onCapsuleRetry: (() -> Void)? = nil
+    var onSelect: (() -> Void)? = nil
+    var onDelete: (() -> Void)? = nil
+    var deleteDisabled: Bool = false
+
+    @AppStorage("dynamicColors", store: LCUtils.appGroupUserDefault) private var dynamicColors = true
+    /// Extracted colors tagged with their card, so a
+    /// recycled card never paints the previous
+    /// app's colors while its own extraction runs.
+    @State private var extracted: (key: String, colors: LCSourceCardColors)?
+
+    private var extractedColors: LCSourceCardColors? {
+        extracted?.key == colorKey ? extracted?.colors : nil
+    }
+
+    private var colors: LCSourceCardColors {
+        guard dynamicColors else { return .fallback }
+        if let declaredColors {
+            return declaredColors
+        }
+        return extractedColors ?? .fallback
+    }
+
+    private var hasDeclaredTint: Bool {
+        declaredColors != nil
+    }
+
+    private var buttonColor: Color {
+        if capsuleLocked {
+            return Color.gray
+        }
+        return colors.button
+    }
+
+    private var buttonTextColor: Color {
+        // The fallback button fill is a light system
+        // gray: accent text on it, white on a dynamic
+        // color (and on the locked gray).
+        if dynamicColors && (hasDeclaredTint || extractedColors != nil) {
+            return .white
+        }
+        return capsuleLocked ? .white : .accentColor
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let onSelect {
+                Button(action: onSelect) {
+                    headerContent
+                }
+                .buttonStyle(.plain)
+            } else {
+                headerContent
+            }
+            Spacer(minLength: 0)
+            LCInstallCapsule(
+                queued: capsuleQueued,
+                title: capsuleTitle,
+                fillColor: buttonColor,
+                textColor: buttonTextColor,
+                onTap: onCapsuleTap,
+                onRetry: onCapsuleRetry
+            )
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity)
+        .frame(height: 150)
+        .background(colors.background, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(alignment: .topTrailing) {
+            if let onDelete {
+                Button {
+                    onDelete()
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(deleteDisabled ? colors.secondary.opacity(0.45) : Color.red)
+                        .frame(width: 28, height: 28)
+                }
+                .buttonStyle(.plain)
+                .disabled(deleteDisabled)
+                .padding(6)
+            }
+        }
+        .task(id: "\(colorKey)-\(dynamicColors)") {
+            guard dynamicColors, !hasDeclaredTint, let iconURL else { return }
+            if let colors = await LCSourceCardColorCache.shared.colors(iconURL: iconURL) {
+                extracted = (key: colorKey, colors: colors)
+            }
+        }
+    }
+
+    private var headerContent: some View {
+        HStack(alignment: .top, spacing: 10) {
+            SourceIconView(url: iconURL, sourceURL: sourceURL, targetPointSize: 52)
+                .frame(width: 52, height: 52)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 4) {
+                    Text(name)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(colors.foreground)
+                        .lineLimit(1)
+                    if betaBadge {
+                        Text("lc.sources.badge.beta".loc.uppercased())
+                            .font(.system(size: 9, weight: .heavy))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 3)
+                            .background(Capsule().fill(Color.orange))
+                    }
+                    if lockedBadge {
+                        Text("lc.sources.badge.locked".loc)
+                            .font(.system(size: 9, weight: .heavy))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 3)
+                            .background(Capsule().fill(Color.gray))
+                    }
+                }
+                if !versionSizeText.isEmpty {
+                    Text(versionSizeText)
+                        .font(.system(size: 12))
+                        .foregroundStyle(colors.secondary)
+                        .lineLimit(1)
+                }
+                if !introText.isEmpty {
+                    Text(introText)
+                        .font(.system(size: 12))
+                        .foregroundStyle(introIsError ? colors.foreground : colors.secondary)
+                        .lineLimit(1)
+                }
+                if !sourceLineText.isEmpty {
+                    Text(sourceLineText)
+                        .font(.system(size: 11))
+                        .foregroundStyle(colors.secondary)
+                        .lineLimit(1)
+                }
+            }
+            .padding(.trailing, onDelete != nil ? 26 : 0)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .contentShape(Rectangle())
+    }
+}
+
+extension LCUnifiedGridCard: Equatable {
+    static func == (lhs: LCUnifiedGridCard, rhs: LCUnifiedGridCard) -> Bool {
+        lhs.colorKey == rhs.colorKey
+            && lhs.iconURL == rhs.iconURL
+            && lhs.name == rhs.name
+            && lhs.betaBadge == rhs.betaBadge
+            && lhs.lockedBadge == rhs.lockedBadge
+            && lhs.versionSizeText == rhs.versionSizeText
+            && lhs.introText == rhs.introText
+            && lhs.introIsError == rhs.introIsError
+            && lhs.sourceLineText == rhs.sourceLineText
+            && lhs.declaredColors == rhs.declaredColors
+            && lhs.capsuleTitle == rhs.capsuleTitle
+            && lhs.capsuleLocked == rhs.capsuleLocked
+            && lhs.deleteDisabled == rhs.deleteDisabled
+            && lhs.dynamicColors == rhs.dynamicColors
+            && lcQueuedSignature(lhs.capsuleQueued) == lcQueuedSignature(rhs.capsuleQueued)
+    }
+}
+
+/// Banner-mode counterpart of LCUnifiedGridCard:
+/// full-width row, icon + name/metadata/subtitle,
+/// fixed-width capsule at the right (trash beside
+/// it on the download page). Tint resolution
+/// matches the grid card's: declared tint first,
+/// else the icon's extracted colors.
+private struct LCUnifiedBannerRow: View {
+    let colorKey: String
+    let iconURL: URL?
+    var sourceURL: URL? = nil
+    let name: String
+    var betaBadge: Bool = false
+    var lockedBadge: Bool = false
+    let metadataText: String
+    let subtitleText: String
+    var subtitleIsError: Bool = false
+    var declaredTint: Color? = nil
+    var capsuleQueued: PendingInstall? = nil
+    let capsuleTitle: String
+    var capsuleLocked: Bool = false
+    let onCapsuleTap: () -> Void
+    var onCapsuleRetry: (() -> Void)? = nil
+    var onSelect: (() -> Void)? = nil
+    var onDelete: (() -> Void)? = nil
+    var deleteDisabled: Bool = false
+
+    @AppStorage("dynamicColors", store: LCUtils.appGroupUserDefault) private var dynamicColors = true
+    @State private var extracted: (key: String, colors: LCSourceCardColors)?
+
+    private var extractedColors: LCSourceCardColors? {
+        extracted?.key == colorKey ? extracted?.colors : nil
+    }
+
+    private var primaryColor: Color? {
+        guard dynamicColors else { return nil }
+        if let declaredTint {
+            return declaredTint
+        }
+        return extractedColors?.button
+    }
+
+    private var textColor: Color {
+        guard let primaryColor else { return .secondary }
+        return primaryColor.readableTextColor()
+    }
+
+    private var backgroundColor: Color {
+        guard let primaryColor else {
+            return Color(uiColor: .secondarySystemBackground)
+        }
+        return primaryColor.opacity(0.5)
+    }
+
+    var body: some View {
+        HStack {
+            if let onSelect {
+                Button(action: onSelect) {
+                    headerContent
+                }
+                .buttonStyle(.plain)
+            } else {
+                headerContent
+            }
+            LCInstallCapsule(
+                queued: capsuleQueued,
+                title: capsuleTitle,
+                fillColor: capsuleLocked ? Color.gray : (primaryColor ?? Color(uiColor: .tertiarySystemFill)),
+                textColor: primaryColor == nil ? .accentColor : .white,
+                height: 32,
+                font: .system(size: 13, weight: .semibold),
+                onTap: onCapsuleTap,
+                onRetry: onCapsuleRetry
+            )
+            .frame(width: 96)
+            if let onDelete {
+                Button {
+                    onDelete()
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.subheadline)
+                        .foregroundStyle(deleteDisabled ? Color.secondary : Color.red)
+                        .frame(width: 32, height: 32)
+                }
+                .buttonStyle(.plain)
+                .disabled(deleteDisabled)
+            }
+        }
+        .padding()
+        .frame(height: 88)
+        .background {
+            RoundedRectangle(cornerSize: CGSize(width: 22, height: 22))
+                .fill(backgroundColor)
+        }
+        .task(id: "\(colorKey)-\(dynamicColors)") {
+            guard dynamicColors, declaredTint == nil, let iconURL else { return }
+            if let colors = await LCSourceCardColorCache.shared.colors(iconURL: iconURL) {
+                extracted = (key: colorKey, colors: colors)
+            }
+        }
+    }
+
+    private var headerContent: some View {
+        HStack(alignment: .center, spacing: 12) {
+            SourceIconView(url: iconURL, sourceURL: sourceURL, targetPointSize: 60)
+                .frame(width: 60, height: 60)
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    Text(name)
+                        .font(.system(size: 16)).bold()
+                        .lineLimit(1)
+                    if betaBadge {
+                        Text("lc.sources.badge.beta".loc.uppercased())
+                            .font(.system(size: 9, weight: .heavy))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 3)
+                            .background(Capsule().fill(Color.orange))
+                    }
+                    if lockedBadge {
+                        Text("lc.sources.badge.locked".loc)
+                            .font(.system(size: 9, weight: .heavy))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 3)
+                            .background(Capsule().fill(Color.gray))
+                    }
+                }
+                Text(metadataText)
+                    .font(.system(size: 12))
+                    .foregroundColor(textColor)
+                    .lineLimit(1)
+                if !subtitleText.isEmpty {
+                    Text(subtitleText)
+                        .font(.system(size: 11))
+                        .foregroundColor(subtitleIsError ? Color.red : textColor)
+                        .lineLimit(1)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+}
+
+extension LCUnifiedBannerRow: Equatable {
+    static func == (lhs: LCUnifiedBannerRow, rhs: LCUnifiedBannerRow) -> Bool {
+        lhs.colorKey == rhs.colorKey
+            && lhs.iconURL == rhs.iconURL
+            && lhs.name == rhs.name
+            && lhs.betaBadge == rhs.betaBadge
+            && lhs.lockedBadge == rhs.lockedBadge
+            && lhs.metadataText == rhs.metadataText
+            && lhs.subtitleText == rhs.subtitleText
+            && lhs.subtitleIsError == rhs.subtitleIsError
+            && lhs.declaredTint == rhs.declaredTint
+            && lhs.capsuleTitle == rhs.capsuleTitle
+            && lhs.capsuleLocked == rhs.capsuleLocked
+            && lhs.deleteDisabled == rhs.deleteDisabled
+            && lhs.dynamicColors == rhs.dynamicColors
+            && lcQueuedSignature(lhs.capsuleQueued) == lcQueuedSignature(rhs.capsuleQueued)
+    }
+}
+
+/// 列表显示 card for a source entry: feeds the
+/// entry's precomputed texts into the unified
+/// grid card every sources page shares.
 private struct LCSourceAppGridCard: View {
     let app: AltStoreSourceApp
     let source: AltStoreSource
@@ -5590,29 +6029,6 @@ private struct LCSourceAppGridCard: View {
     let onSelect: () -> Void
 
     @AppStorage("dynamicColors", store: LCUtils.appGroupUserDefault) private var dynamicColors = true
-    /// Extracted colors tagged with their app, so a
-    /// recycled card never paints the previous app's
-    /// colors while its own extraction runs.
-    @State private var extracted: (appID: UUID, colors: LCSourceCardColors)?
-
-    private var extractedColors: LCSourceCardColors? {
-        extracted?.appID == app.id ? extracted?.colors : nil
-    }
-
-    /// Declared tint wins; otherwise the extracted
-    /// icon colors once they land; native colors while
-    /// dynamic colors are off or extraction is pending.
-    private var colors: LCSourceCardColors {
-        guard dynamicColors else { return .fallback }
-        if let declaredColors {
-            return declaredColors
-        }
-        return extractedColors ?? .fallback
-    }
-
-    private var hasDeclaredTint: Bool {
-        declaredColors != nil
-    }
 
     private var actionTitle: String {
         switch installState {
@@ -5626,108 +6042,37 @@ private struct LCSourceAppGridCard: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Button(action: onSelect) {
-                HStack(alignment: .top, spacing: 10) {
-                    SourceIconView(url: app.iconURL, sourceURL: sourceURL, targetPointSize: 52)
-                        .frame(width: 52, height: 52)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 4) {
-                            Text(app.displayName)
-                                .font(.system(size: 15, weight: .semibold))
-                                .foregroundStyle(colors.foreground)
-                                .lineLimit(1)
-                            if app.isBeta {
-                                Text("lc.sources.badge.beta".loc.uppercased())
-                                    .font(.system(size: 9, weight: .heavy))
-                                    .foregroundColor(.white)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 3)
-                                    .background(Capsule().fill(Color.orange))
-                            }
-                            if !app.isInstallable {
-                                Text("lc.sources.badge.locked".loc)
-                                    .font(.system(size: 9, weight: .heavy))
-                                    .foregroundColor(.white)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 3)
-                                    .background(Capsule().fill(Color.gray))
-                            }
-                        }
-                        if !app.versionSizeText.isEmpty {
-                            Text(app.versionSizeText)
-                                .font(.system(size: 12))
-                                .foregroundStyle(colors.secondary)
-                                .lineLimit(1)
-                        }
-                        if !app.cardIntroText.isEmpty {
-                            Text(app.cardIntroText)
-                                .font(.system(size: 12))
-                                .foregroundStyle(colors.secondary)
-                                .lineLimit(1)
-                        }
-                        if !sourceLineText.isEmpty {
-                            Text(sourceLineText)
-                                .font(.system(size: 11))
-                                .foregroundStyle(colors.secondary)
-                                .lineLimit(1)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+        LCUnifiedGridCard(
+            colorKey: app.id.uuidString,
+            iconURL: app.iconURL,
+            sourceURL: sourceURL,
+            name: app.displayName,
+            betaBadge: app.isBeta,
+            lockedBadge: !app.isInstallable,
+            versionSizeText: app.versionSizeText,
+            introText: app.cardIntroText,
+            sourceLineText: sourceLineText,
+            declaredColors: declaredColors,
+            capsuleQueued: queuedInstall,
+            capsuleTitle: app.isInstallable ? actionTitle : "lc.sources.action.locked".loc,
+            capsuleLocked: !app.isInstallable,
+            onCapsuleTap: {
+                if queuedInstall != nil {
+                    onShowQueued()
+                } else if case .open(let model) = installState {
+                    openAction(model)
+                } else {
+                    installAction(app)
                 }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            Spacer(minLength: 0)
-            LCInstallCapsule(
-                queued: queuedInstall,
-                title: app.isInstallable ? actionTitle : "lc.sources.action.locked".loc,
-                fillColor: buttonColor,
-                textColor: buttonTextColor,
-                onTap: {
-                    if queuedInstall != nil {
-                        onShowQueued()
-                    } else if case .open(let model) = installState {
-                        openAction(model)
-                    } else {
-                        installAction(app)
-                    }
-                },
-                onRetry: {
-                    if let queuedInstall {
-                        DataManager.shared.model.retryInstall(id: queuedInstall.id)
-                    }
+            },
+            onCapsuleRetry: {
+                if let queuedInstall {
+                    DataManager.shared.model.retryInstall(id: queuedInstall.id)
                 }
-            )
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity)
-        .frame(height: 150)
-        .background(colors.background, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .task(id: "\(app.id.uuidString)-\(dynamicColors)") {
-            guard dynamicColors, !hasDeclaredTint, let iconURL = app.iconURL else { return }
-            if let colors = await LCSourceCardColorCache.shared.colors(iconURL: iconURL) {
-                extracted = (appID: app.id, colors: colors)
-            }
-        }
-    }
-
-    private var buttonColor: Color {
-        if !app.isInstallable {
-            return Color.gray
-        }
-        return colors.button
-    }
-
-    private var buttonTextColor: Color {
-        // The fallback button fill is a light system
-        // gray: accent text on it, white on a dynamic
-        // color (and on the locked gray).
-        if dynamicColors && (hasDeclaredTint || extractedColors != nil) {
-            return .white
-        }
-        return app.isInstallable ? .accentColor : .white
+            },
+            onSelect: onSelect
+        )
+        .equatable()
     }
 }
 
@@ -5792,6 +6137,8 @@ private struct LCSourceAppBanner: View {
     var onShowQueued: () -> Void = {}
     let onSelect: () -> Void
 
+    @AppStorage("dynamicColors", store: LCUtils.appGroupUserDefault) private var dynamicColors = true
+
     private var actionTitle: String {
         switch installState {
         case .install:
@@ -5802,7 +6149,7 @@ private struct LCSourceAppBanner: View {
             return "lc.common.open".loc
         }
     }
-    
+
     init(
         app: AltStoreSourceApp,
         source: AltStoreSource,
@@ -5825,118 +6172,37 @@ private struct LCSourceAppBanner: View {
         self.onSelect = onSelect
     }
 
-    @AppStorage("dynamicColors", store: LCUtils.appGroupUserDefault) private var dynamicColors = true
-
-    /// Tint while dynamic colors are on: the declared
-    /// app/source tintColor. Nil when the setting is off or
-    /// neither declares one (native iOS card color,
-    /// light/dark adaptive).
-    private var primaryColor: Color? {
-        guard dynamicColors else { return nil }
-        return app.tintColor ?? source.tintColor
-    }
-
-    private var textColor: Color {
-        guard let primaryColor else { return .secondary }
-        return primaryColor.readableTextColor()
-    }
-
-    private var backgroundColor: Color {
-        guard let primaryColor else {
-            return Color(uiColor: .secondarySystemBackground)
-        }
-        return primaryColor.opacity(0.5)
-    }
-
-    /// Version · size · date • BID and the subtitle
-    /// line, precomputed at decode time on the app
-    /// (see AltStoreSourceApp.makeBannerMetadataText).
-    private var metadataText: String { app.bannerMetadataText }
-
-    private var subtitleText: String { app.bannerSubtitleText }
-
     var body: some View {
-        HStack {
-            // The leading area is its own plain button
-            // opening the detail page; the install button
-            // beside it is a sibling, so neither tap can
-            // swallow the other.
-            Button(action: onSelect) {
-                HStack(alignment: .center, spacing: 12) {
-                    SourceIconView(url: app.iconURL, sourceURL: sourceURL, targetPointSize: 60)
-                        .frame(width: 60, height: 60)
-                        .clipShape(RoundedRectangle(cornerRadius: 12))
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(spacing: 6) {
-                            Text(app.displayName)
-                                .font(.system(size: 16)).bold()
-                                .lineLimit(1)
-                            if app.isBeta {
-                                Text("lc.sources.badge.beta".loc.uppercased())
-                                    .font(.system(size: 9, weight: .heavy))
-                                    .foregroundColor(.white)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 3)
-                                    .background(Capsule().fill(Color.orange))
-                            }
-                            if !app.isInstallable {
-                                Text("lc.sources.badge.locked".loc)
-                                    .font(.system(size: 9, weight: .heavy))
-                                    .foregroundColor(.white)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 3)
-                                    .background(Capsule().fill(Color.gray))
-                            }
-                        }
-                        Text(metadataText)
-                            .font(.system(size: 12))
-                            .foregroundColor(textColor)
-                            .lineLimit(1)
-                        if !subtitleText.isEmpty {
-                            Text(subtitleText)
-                                .font(.system(size: 11))
-                                .foregroundColor(textColor)
-                                .lineLimit(1)
-                        }
-                    }
+        LCUnifiedBannerRow(
+            colorKey: app.id.uuidString,
+            iconURL: app.iconURL,
+            sourceURL: sourceURL,
+            name: app.displayName,
+            betaBadge: app.isBeta,
+            lockedBadge: !app.isInstallable,
+            metadataText: app.bannerMetadataText,
+            subtitleText: app.bannerSubtitleText,
+            declaredTint: app.tintColor ?? source.tintColor,
+            capsuleQueued: queuedInstall,
+            capsuleTitle: app.isInstallable ? actionTitle : "lc.sources.action.locked".loc,
+            capsuleLocked: !app.isInstallable,
+            onCapsuleTap: {
+                if queuedInstall != nil {
+                    onShowQueued()
+                } else if case .open(let model) = installState {
+                    openAction(model)
+                } else {
+                    installAction(app)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            // No tint (dynamic colors off, or the source
-            // declares none): native App Store style capsule,
-            // gray fill with accent text, instead of blue.
-            LCInstallCapsule(
-                queued: queuedInstall,
-                title: app.isInstallable ? actionTitle : "lc.sources.action.locked".loc,
-                fillColor: app.isInstallable ? (primaryColor ?? Color(uiColor: .tertiarySystemFill)) : Color.gray,
-                textColor: primaryColor == nil ? .accentColor : .white,
-                height: 32,
-                font: .system(size: 13, weight: .semibold),
-                onTap: {
-                    if queuedInstall != nil {
-                        onShowQueued()
-                    } else if case .open(let model) = installState {
-                        openAction(model)
-                    } else {
-                        installAction(app)
-                    }
-                },
-                onRetry: {
-                    if let queuedInstall {
-                        DataManager.shared.model.retryInstall(id: queuedInstall.id)
-                    }
+            },
+            onCapsuleRetry: {
+                if let queuedInstall {
+                    DataManager.shared.model.retryInstall(id: queuedInstall.id)
                 }
-            )
-            .frame(width: 96)
-        }
-        .padding()
-        .frame(height: 88)
-        .background {
-            RoundedRectangle(cornerSize: CGSize(width: 22, height: 22))
-                .fill(backgroundColor)
-        }
+            },
+            onSelect: onSelect
+        )
+        .equatable()
     }
 }
 
