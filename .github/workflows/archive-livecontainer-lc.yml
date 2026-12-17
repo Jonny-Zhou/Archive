@@ -19,64 +19,32 @@ jobs:
   import:
     runs-on: ubuntu-latest
     steps:
-      - name: 检出归档仓
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: 拉取 LC 历史并写入归档分支
+      - name: 归档历史到分支
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-
-          source_url="https://github.com/Jonny-Zhou/LiveContainer_LC.git"
-          git remote add archive-source "$source_url" 2>/dev/null || git remote set-url archive-source "$source_url"
-
-          git fetch --prune archive-source \
-            '+refs/heads/*:refs/remotes/archive-source/*' \
-            '+refs/tags/*:refs/archive-source-tags/*'
-
-          test "$(git rev-parse refs/remotes/archive-source/main)" != ""
-
-          # 主分支：完整保留源仓 main 历史。归档仓 main 是独立的索引分支，
-          # 因此 LiveContainer_LC 与 main 不共享提交历史。
-
           pip install --quiet git-filter-repo
+          DEST="https://x-access-token:${GH_TOKEN}@github.com/Jonny-Zhou/Jonny-Archive.git"
+
+          git clone --bare https://github.com/Jonny-Zhou/LiveContainer_LC.git src.git
+          cd src.git
+          src_main_count=$(git rev-list --count refs/heads/main)
           git filter-repo --force --path-rename .github/workflows:.github/workflows-archived
-          git push --force origin \
-            refs/remotes/archive-source/main:refs/heads/LiveContainer_LC
-
-          # 其他分支：Git 不允许同时存在 LiveContainer_LC 与
-          # LiveContainer_LC/<branch>（引用目录/文件冲突），故用连字符连接。
-          while IFS= read -r ref; do
-            branch="${ref#refs/remotes/archive-source/}"
-            if [ "$branch" != "main" ]; then
-              git push --force origin "$ref:refs/heads/LiveContainer_LC-$branch"
-            fi
-          done < <(git for-each-ref --format='%(refname)' refs/remotes/archive-source)
-
-          # 标签统一加项目名前缀，避免未来不同项目标签撞名。
-          while IFS= read -r ref; do
-            tag="${ref#refs/archive-source-tags/}"
-            git push --force origin "$ref:refs/tags/LiveContainer_LC/$tag"
-          done < <(git for-each-ref --format='%(refname)' refs/archive-source-tags)
-
-          source_count="$(git rev-list --count refs/remotes/archive-source/main)"
-          archive_count="$(git rev-list --count refs/remotes/archive-source/main)"
-          source_sha="$(git rev-parse refs/remotes/archive-source/main)"
-          remote_sha="$(git ls-remote origin refs/heads/LiveContainer_LC | awk '{print $1}')"
-
-          echo "source_main=$source_sha"
-          echo "archive_branch=$remote_sha"
-          echo "source_commits=$source_count"
-          echo "archive_commits=$archive_count"
-
-          echo "filtered: source=$source_sha archive=$remote_sha"
-          test "$source_count" = "$archive_count"
-
-          branch_count="$(git ls-remote --heads origin 'LiveContainer_LC*' | wc -l | tr -d ' ')"
-          tag_count="$(git ls-remote --tags origin 'LiveContainer_LC/*' | wc -l | tr -d ' ')"
-          echo "archive_branches=$branch_count"
-          echo "archive_tags=$tag_count"
-          test "$branch_count" -ge 32
-          test "$tag_count" -ge 34
+          arc_main_count=$(git rev-list --count refs/heads/main)
+          echo "counts: source=$src_main_count archive=$arc_main_count"
+          test "$src_main_count" = "$arc_main_count"
+          git push --force "$DEST" refs/heads/main:refs/heads/LiveContainer_LC
+          for ref in $(git for-each-ref --format='%(refname)' refs/heads); do
+            b=${ref#refs/heads/}
+            if [ "$b" != "main" ]; then git push --force "$DEST" "$ref:refs/heads/LiveContainer_LC-$b"; fi
+          done
+          for ref in $(git for-each-ref --format='%(refname)' refs/tags); do
+            t=${ref#refs/tags/}
+            git push --force "$DEST" "$ref:refs/tags/LiveContainer_LC/$t"
+          done
+          bc=$(git ls-remote --heads "$DEST" 'LiveContainer_LC*' | wc -l | tr -d ' ')
+          tc=$(git ls-remote --tags "$DEST" 'LiveContainer_LC/*' | wc -l | tr -d ' ')
+          echo "archive_branches=$bc archive_tags=$tc"
+          test "$bc" -ge 32; test "$tc" -ge 34
