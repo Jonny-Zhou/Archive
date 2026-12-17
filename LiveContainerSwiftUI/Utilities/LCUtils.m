@@ -101,6 +101,37 @@
     return [SecuritySigner signWithFileURLs:urls key:self.certificateData pass:LCSharedUtils.certificatePassword completionHandler:completionHandler];
 }
 
++ (void)verifyAndRepairAppBundleWithURL:(NSURL *)url progressHandler:(void (^)(NSProgress * _Nullable progress))progressHandler completionHandler:(void (^)(BOOL success, NSError * _Nullable error))completionHandler {
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSString *team = [self getCertTeamIdWithKeyData:self.certificateData password:LCSharedUtils.certificatePassword];
+        NSArray<NSURL *> *invalid = [SecuritySigner invalidlySignedFilesInBundleAtURL:url team:team];
+        if (!invalid.count) {
+            completionHandler(YES, nil);
+            return;
+        }
+        if (!self.certificateData) {
+            completionHandler(NO, [NSError errorWithDomain:@"LCUtils" code:-1 userInfo:@{NSLocalizedDescriptionKey: @"lc.signer.noCertificateFoundErr"}]);
+            return;
+        }
+        NSProgress *progress = [self signFilesWithURLs:invalid completionHandler:^(BOOL success, NSError *error) {
+            if (!success) {
+                completionHandler(NO, error);
+                return;
+            }
+            NSArray<NSURL *> *stillInvalid = [SecuritySigner invalidlySignedFilesInBundleAtURL:url team:team];
+            if (stillInvalid.count) {
+                NSLog(@"[LC] verifyAndRepair: still invalid after signing: %@", [[stillInvalid valueForKey:@"path"] componentsJoinedByString:@", "]);
+                completionHandler(NO, [NSError errorWithDomain:@"LCUtils" code:-2 userInfo:@{NSLocalizedDescriptionKey: @"lc.signer.latestCertificateInvalidErr"}]);
+            } else {
+                completionHandler(YES, nil);
+            }
+        }];
+        if (progressHandler) {
+            progressHandler(progress);
+        }
+    });
+}
+
 + (NSString *)getCertTeamIdWithKeyData:(NSData *)keyData password:(NSString *)password {
     return [LCCertWrapper certificateWithPKCS12Data:keyData password:password error:nil].organizationalUnit;
 }

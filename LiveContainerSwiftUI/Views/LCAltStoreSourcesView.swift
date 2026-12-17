@@ -33,10 +33,10 @@ enum LCSourcePerfLog {
         }
         let line = "\(formatter.string(from: Date())) \(message)\n"
         queue.async {
-            guard let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else {
+            guard let logs = LCDebugLog.logsDirectory else {
                 return
             }
-            let url = documents.appendingPathComponent("LCSourcePerf.log")
+            let url = logs.appendingPathComponent("LCSourcePerf.log")
             // Keep the log bounded: past 1 MB it restarts
             // instead of growing forever.
             if let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? nil, size > 1024 * 1024 {

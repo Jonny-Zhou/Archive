@@ -33,6 +33,12 @@ uint32_t dyld_get_sdk_version(const struct mach_header* mh);
 
 + (NSProgress *)signAppBundleWithURL:(NSURL *)path completionHandler:(void (^)(BOOL success, NSError *error))completionHandler;
 + (NSProgress *)signFilesWithURLs:(NSArray<NSURL*>*)urls completionHandler:(void (^)(BOOL success, NSError *error))completionHandler;
+/// Verifies every Mach-O in the bundle carries an
+/// intact signature from the signing certificate's
+/// team, signing any that don't, then verifies
+/// again. Success means the whole bundle is safe
+/// to launch; failure names the offending file.
++ (void)verifyAndRepairAppBundleWithURL:(NSURL *)url progressHandler:(nullable void (^)(NSProgress * _Nullable progress))progressHandler completionHandler:(void (^)(BOOL success, NSError * _Nullable error))completionHandler;
 + (NSString*)getCertTeamIdWithKeyData:(NSData*)keyData password:(NSString*)password;
 + (void)validateCertificateWithCompletionHandler:(void(^)(int status, NSDate *expirationDate, NSString *organizationalUnitName, NSString *error))completionHandler;
 

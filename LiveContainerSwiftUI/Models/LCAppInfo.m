@@ -20,6 +20,15 @@
 - (bool)applyGameModePlistKeys;
 @end
 
+/// Clears the crash-during-signing markers: the
+/// flag and the bundle it was signing, so the next
+/// launch can verify that bundle instead of
+/// declaring it corrupted sight unseen.
+static void LCClearSigningInProgress(void) {
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:@"SigningInProgress"];
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:@"SigningInProgressApp"];
+}
+
 @implementation LCAppInfo
 
 - (instancetype)initWithBundlePath:(NSString*)bundlePath {
@@ -358,12 +367,13 @@
 
 - (void)patchExecAndSignIfNeedWithCompletionHandler:(void(^)(bool success, NSString* errorInfo))completetionHandler progressHandler:(void(^)(NSProgress* progress))progressHandler forceSign:(BOOL)forceSign {
     [NSUserDefaults.standardUserDefaults setObject:@(YES) forKey:@"SigningInProgress"];
+    [NSUserDefaults.standardUserDefaults setObject:self.bundlePath ?: @"" forKey:@"SigningInProgressApp"];
     NSString *appPath = self.bundlePath;
 
     NSMutableDictionary *info = _info;
     NSMutableDictionary *infoPlist = _infoPlist;
     if (!info) {
-        [NSUserDefaults.standardUserDefaults removeObjectForKey:@"SigningInProgress"];
+        LCClearSigningInProgress();
         completetionHandler(NO, @"Info.plist not found");
         return;
     }
@@ -405,7 +415,7 @@
             error = @"lc.appInfo.encrypted".loc;
         }
         if (error) {
-            [NSUserDefaults.standardUserDefaults removeObjectForKey:@"SigningInProgress"];
+            LCClearSigningInProgress();
             completetionHandler(NO, error);
             return;
         }
@@ -419,7 +429,7 @@
         }
         error = [self patchGuestExtensions];
         if (error) {
-            [NSUserDefaults.standardUserDefaults removeObjectForKey:@"SigningInProgress"];
+            LCClearSigningInProgress();
             completetionHandler(NO, error);
             return;
         }
@@ -438,40 +448,54 @@
     }
 
     if (!LCSharedUtils.certificatePassword || self.is32bit || self.dontSign) {
-        [NSUserDefaults.standardUserDefaults removeObjectForKey:@"SigningInProgress"];
+        LCClearSigningInProgress();
         completetionHandler(YES, nil);
         return;
     }
 
-    // check if iOS think this app's signature is valid, if so, we can skip any further signature check
     NSString* executablePath = [appPath stringByAppendingPathComponent:infoPlist[@"CFBundleExecutable"]];
+    NSURL *appPathURL = [NSURL fileURLWithPath:appPath];
     if(!forceSign) {
-        bool signatureValid = checkCodeSignature(executablePath.UTF8String);
-        
-        if(signatureValid) {
-            [NSUserDefaults.standardUserDefaults removeObjectForKey:@"SigningInProgress"];
-            completetionHandler(YES, nil);
-            return;
-        }
+        // Every Mach-O in the bundle must carry this
+        // certificate's team before launch: dyld
+        // refuses a library from another team and
+        // kills the guest, so checking only the main
+        // executable let foreign dylibs (a bundled
+        // libsubstrate, say) reach launch signed by
+        // someone else. Verify all of them, sign
+        // what's foreign, verify again.
+        [LCUtils verifyAndRepairAppBundleWithURL:appPathURL progressHandler:progressHandler completionHandler:^(BOOL success, NSError *error) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                LCClearSigningInProgress();
+                completetionHandler(success, success ? nil : (error.localizedDescription ?: @"lc.signer.latestCertificateInvalidErr"));
+            });
+        }];
+        return;
     }
-    
+
     if (!LCUtils.certificateData) {
-        [NSUserDefaults.standardUserDefaults removeObjectForKey:@"SigningInProgress"];
+        LCClearSigningInProgress();
         completetionHandler(NO, @"lc.signer.noCertificateFoundErr");
         return;
     }
-    
-    NSURL *appPathURL = [NSURL fileURLWithPath:appPath];
+
     NSProgress *progress = [LCUtils signAppBundleWithURL:appPathURL completionHandler:^(BOOL success, NSError *error) {
         dispatch_async(dispatch_get_main_queue(), ^{
-            [NSUserDefaults.standardUserDefaults removeObjectForKey:@"SigningInProgress"];
             if (!success) {
+                LCClearSigningInProgress();
                 completetionHandler(NO, error.localizedDescription);
-            } else if (!checkCodeSignature(executablePath.UTF8String)) {
-                completetionHandler(NO, @"lc.signer.latestCertificateInvalidErr");
-            } else {
-                completetionHandler(YES, error.localizedDescription);
+                return;
             }
+            // The signer already verifies each file;
+            // this last pass checks the bundle as a
+            // whole (main executable included) before
+            // the guest is allowed to launch.
+            [LCUtils verifyAndRepairAppBundleWithURL:appPathURL progressHandler:nil completionHandler:^(BOOL verified, NSError *verifyError) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    LCClearSigningInProgress();
+                    completetionHandler(verified, verified ? nil : (verifyError.localizedDescription ?: @"lc.signer.latestCertificateInvalidErr"));
+                });
+            }];
         });
     }];
     if (progress) {

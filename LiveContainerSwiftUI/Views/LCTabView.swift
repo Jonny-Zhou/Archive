@@ -166,12 +166,33 @@ struct LCTabView: View {
     
     func checkLastLaunchError() {
         var errorStr = UserDefaults.standard.string(forKey: "error")
-        
+
         if errorStr == nil && UserDefaults.standard.bool(forKey: "SigningInProgress") {
-            errorStr = "lc.signer.crashDuringSignErr".loc
+            // LC died while a guest was being signed.
+            // The signing may still have finished (the
+            // crash can come after it, at guest
+            // launch): verify that bundle — repairing
+            // any file left foreign — and only call
+            // it corrupted when verification fails.
+            let signingApp = UserDefaults.standard.string(forKey: "SigningInProgressApp")
             UserDefaults.standard.removeObject(forKey: "SigningInProgress")
+            UserDefaults.standard.removeObject(forKey: "SigningInProgressApp")
+            if let signingApp, !signingApp.isEmpty, FileManager.default.fileExists(atPath: signingApp) {
+                let appURL = URL(fileURLWithPath: signingApp)
+                LCUtils.verifyAndRepairAppBundle(with: appURL, progressHandler: nil) { success, _ in
+                    guard !success else {
+                        return
+                    }
+                    DispatchQueue.main.async {
+                        errorInfo = "lc.signer.crashDuringSignErr".loc
+                        crashReportShow = true
+                    }
+                }
+                return
+            }
+            errorStr = "lc.signer.crashDuringSignErr".loc
         }
-        
+
         guard let errorStr else {
             return
         }

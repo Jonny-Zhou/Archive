@@ -242,6 +242,11 @@ final class LCWallpaperStore: ObservableObject {
     /// finishes.
     private var pendingReload = false
 
+    /// Whether the pending reload was a forced one
+    /// (the desktop went away), kept so the deferred
+    /// pass keeps the forced semantics.
+    private var pendingReloadForce = false
+
     /// How many times the running reload has started
     /// over because the files moved again while it was
     /// decoding (a writer still writing), bounded so a
@@ -259,6 +264,7 @@ final class LCWallpaperStore: ObservableObject {
         // logs an older build left in Documents are
         // cleaned up while logging is off.
         LCDebugLog.cleanupIfDisabled()
+        LCDebugLog.appendAlways("LCWallpaperReload.log", "store init: registering desktop notifications")
         load()
         registerDesktopNotifications()
     }
@@ -289,14 +295,14 @@ final class LCWallpaperStore: ObservableObject {
         let now = Date()
         let coalesced = lastDesktopHiddenSignalAt.map { now.timeIntervalSince($0) < 0.5 } ?? false
         lastDesktopHiddenSignalAt = now
-        LCDebugLog.append("LCWallpaperReload.log", "desktop hidden signal source=\(source) coalesced=\(coalesced)")
+        LCDebugLog.appendAlways("LCWallpaperReload.log", "desktop hidden signal source=\(source) coalesced=\(coalesced)")
         if !coalesced {
-            reloadIfChanged()
+            reloadIfChanged(force: true)
         }
         desktopHiddenRecheck?.cancel()
         let recheck = DispatchWorkItem { [weak self] in
-            LCDebugLog.append("LCWallpaperReload.log", "desktop hidden recheck source=\(source)")
-            self?.reloadIfChanged()
+            LCDebugLog.appendAlways("LCWallpaperReload.log", "desktop hidden recheck source=\(source)")
+            self?.reloadIfChanged(force: true)
         }
         desktopHiddenRecheck = recheck
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: recheck)
@@ -665,37 +671,52 @@ final class LCWallpaperStore: ObservableObject {
     /// to. A changed wallpaper is decoded off the main
     /// thread and swapped in on it, so the old one shows
     /// until the new one is ready.
-    func reloadIfChanged() {
+    /// `force` is for the desktop going away: the
+    /// files are re-read and committed even when the
+    /// stamp matches, so a stamp that was synced
+    /// without the picture following (or a signal
+    /// whose first pass raced the module's last
+    /// write) still lands. An unchanged video is
+    /// not restarted by a forced commit: the video
+    /// revision only moves when the video file
+    /// itself moved.
+    func reloadIfChanged(force: Bool = false) {
         if Thread.isMainThread {
             reloadRetries = 0
-            reloadIfChangedOnMain()
+            reloadIfChangedOnMain(force: force)
         } else {
             DispatchQueue.main.async { [self] in
                 reloadRetries = 0
-                reloadIfChangedOnMain()
+                reloadIfChangedOnMain(force: force)
             }
         }
     }
 
-    private func reloadIfChangedOnMain() {
-        // The first load hasn't landed yet; it reads the
-        // files as they are when it runs, so it covers
-        // any change made before it.
-        guard lastStamp != nil else {
-            return
-        }
+    private func reloadIfChangedOnMain(force: Bool = false) {
+        // No stamp yet means the first load hasn't
+        // landed (or its commit was superseded): the
+        // files as they are now are by definition
+        // unsynced, so treat them as changed instead
+        // of skipping reloads until a wallpaper is
+        // set here.
+        let stamp = LCWallpaperFile.currentStamp()
+        LCDebugLog.appendAlways("LCWallpaperReload.log", "reload check force=\(force) lastStampNil=\(lastStamp == nil) preparing=\(isPreparing) reloading=\(isReloading) img=\(stamp.imageSize ?? -1)@\(stamp.imageModified?.timeIntervalSince1970 ?? 0) vid=\(stamp.videoName ?? "-"):\(stamp.videoSize ?? -1)@\(stamp.videoModified?.timeIntervalSince1970 ?? 0) type=\(stamp.mediaType ?? "-")")
         guard !isPreparing, !isReloading else {
             pendingReload = true
+            pendingReloadForce = pendingReloadForce || force
+            LCDebugLog.appendAlways("LCWallpaperReload.log", "reload deferred: busy, pending force=\(pendingReloadForce)")
             return
         }
-        let stamp = LCWallpaperFile.currentStamp()
-        guard stamp != lastStamp else {
-            LCDebugLog.append("LCWallpaperReload.log", "reload skipped: stamp unchanged img=\(stamp.imageSize ?? -1)@\(stamp.imageModified?.timeIntervalSince1970 ?? 0) vid=\(stamp.videoName ?? "-"):\(stamp.videoSize ?? -1)@\(stamp.videoModified?.timeIntervalSince1970 ?? 0) type=\(stamp.mediaType ?? "-")")
+        if !force, let lastStamp, stamp == lastStamp {
+            LCDebugLog.appendAlways("LCWallpaperReload.log", "reload skipped: stamp unchanged")
             return
         }
-        LCDebugLog.append("LCWallpaperReload.log", "reload: stamp differs img=\(stamp.imageSize ?? -1)@\(stamp.imageModified?.timeIntervalSince1970 ?? 0) vid=\(stamp.videoName ?? "-"):\(stamp.videoSize ?? -1)@\(stamp.videoModified?.timeIntervalSince1970 ?? 0) type=\(stamp.mediaType ?? "-")")
+        LCDebugLog.appendAlways("LCWallpaperReload.log", "reload: proceeding force=\(force) stampEqual=\(stamp == lastStamp)")
         // Only the dimming choice or the kept original
-        // moved: no picture to decode again.
+        // moved: no picture to decode again. A forced
+        // pass still decodes below, so the picture on
+        // screen is re-committed from the files even
+        // when the stamp already matched them.
         if let lastStamp, stamp.fileSignature == lastStamp.fileSignature {
             if dimsInDarkMode != stamp.dimmed {
                 dimsInDarkMode = stamp.dimmed
@@ -703,7 +724,9 @@ final class LCWallpaperStore: ObservableObject {
             hasVideoOriginal = stamp.hasOriginal
             sourceIsLivePhoto = mediaType == .video && stamp.sourceIsLivePhoto
             self.lastStamp = stamp
-            return
+            if !force {
+                return
+            }
         }
         isReloading = true
         let loading = generation
@@ -716,7 +739,8 @@ final class LCWallpaperStore: ObservableObject {
             // reload; its commit already synced the stamp,
             // and re-checking settles anything after it.
             guard loading == self.generation else {
-                self.reloadIfChangedOnMain()
+                LCDebugLog.appendAlways("LCWallpaperReload.log", "reload superseded by a wallpaper set meanwhile, rechecking")
+                self.reloadIfChangedOnMain(force: force)
                 return
             }
             let now = LCWallpaperFile.currentStamp()
@@ -731,7 +755,8 @@ final class LCWallpaperStore: ObservableObject {
                 if unreadableYet {
                     try? await Task.sleep(nanoseconds: 300_000_000)
                 }
-                self.reloadIfChangedOnMain()
+                LCDebugLog.appendAlways("LCWallpaperReload.log", "reload retry movedAgain=\(movedAgain) unreadableYet=\(unreadableYet) retries=\(self.reloadRetries)")
+                self.reloadIfChangedOnMain(force: force)
                 return
             }
             if let loaded {
@@ -774,7 +799,7 @@ final class LCWallpaperStore: ObservableObject {
             // the new wallpaper instead of waiting for a
             // tab switch to repaint it.
             self.wallpaperRevision += 1
-            LCDebugLog.append("LCWallpaperReload.log", "reload committed revision=\(self.wallpaperRevision) custom=\(self.isCustom) video=\(loaded?.videoURL != nil)")
+            LCDebugLog.appendAlways("LCWallpaperReload.log", "reload committed revision=\(self.wallpaperRevision) videoRevision=\(self.videoRevision) custom=\(self.isCustom) video=\(loaded?.videoURL != nil) movedAgain=\(movedAgain)")
             if self.dimsInDarkMode != now.dimmed {
                 self.dimsInDarkMode = now.dimmed
             }
@@ -801,7 +826,9 @@ final class LCWallpaperStore: ObservableObject {
             return
         }
         pendingReload = false
-        reloadIfChangedOnMain()
+        let force = pendingReloadForce
+        pendingReloadForce = false
+        reloadIfChangedOnMain(force: force)
     }
 
     /// Loads the saved wallpaper off the main thread. The

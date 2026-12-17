@@ -20,6 +20,13 @@
 CFArrayRef SecCertificateCopyOrganizationalUnit(SecCertificateRef certificate);
 CFAbsoluteTime SecCertificateNotValidAfter(SecCertificateRef certificate);
 
+// Signing-information accessors the vendored
+// headers don't declare (the symbols are exported
+// by the Security framework on iOS).
+OSStatus SecCodeCopySigningInformation(SecStaticCodeRef code, SecCSFlags flags, CFDictionaryRef *information);
+extern const CFStringRef kSecCodeInfoTeamIdentifier;
+enum { kSecCSSigningInformation = 1 << 1 };
+
 static NSError *securityError(OSStatus status, NSString *operation) {
     NSString *message = CFBridgingRelease(SecCopyErrorMessageString(status, NULL));
     NSString *description = [NSString stringWithFormat:@"%@ (%@)", operation, message ?: @(status)];
@@ -78,7 +85,7 @@ static BOOL isMachOExecutable(NSURL *url) {
     size_t len = fread(&header, 1, sizeof(header), file);
     fclose(file);
     
-    if (len >= sizeof(uint32_t) && header.magic == FAT_CIGAM) {
+    if (len >= sizeof(uint32_t) && (header.magic == FAT_CIGAM || header.magic == FAT_CIGAM_64)) {
         return true;
     }
     // thin 64-bit Mach-O for the CPU only: GPU binaries such as Metal archives (cputype applegpu, 0x01000013) are data, not code, and have no room for a code signature
@@ -90,7 +97,7 @@ static NSArray<NSURL *> *nestedMachOFiles(NSURL *bundleURL, NSError **error) {
     NSFileManager *fm = NSFileManager.defaultManager;
     __block NSError *enumerationError;
     NSDirectoryEnumerator<NSURL *> *enumerator = [fm enumeratorAtURL:bundleURL
-                                        includingPropertiesForKeys:@[NSURLIsRegularFileKey]
+                                        includingPropertiesForKeys:@[NSURLIsRegularFileKey, NSURLIsSymbolicLinkKey]
                                                            options:NSDirectoryEnumerationSkipsHiddenFiles
                                                       errorHandler:^BOOL(__unused NSURL *url, NSError *directoryError) {
         enumerationError = directoryError;
@@ -99,8 +106,21 @@ static NSArray<NSURL *> *nestedMachOFiles(NSURL *bundleURL, NSError **error) {
     NSMutableArray<NSURL *> *files = [NSMutableArray array];
     for (NSURL *url in enumerator) {
         NSNumber *isRegularFile;
+        NSNumber *isSymbolicLink;
         if (![url getResourceValue:&isRegularFile forKey:NSURLIsRegularFileKey error:error]) return nil;
-        if (isRegularFile.boolValue && isMachOExecutable(url)) [files addObject:url];
+        if (![url getResourceValue:&isSymbolicLink forKey:NSURLIsSymbolicLinkKey error:error]) return nil;
+        // A symlink to a Mach-O inside the bundle is
+        // signed through its link path (signing
+        // replaces the link with the signed file), so
+        // a linked dylib can't slip past unsigned.
+        BOOL candidate = isRegularFile.boolValue;
+        if (!candidate && isSymbolicLink.boolValue) {
+            NSURL *resolved = url.URLByResolvingSymlinksInPath;
+            NSNumber *resolvedRegular;
+            candidate = [resolved getResourceValue:&resolvedRegular forKey:NSURLIsRegularFileKey error:nil] && resolvedRegular.boolValue
+                && [resolved.path hasPrefix:bundleURL.URLByResolvingSymlinksInPath.path];
+        }
+        if (candidate && isMachOExecutable(url)) [files addObject:url];
     }
     if (enumerationError) {
         *error = enumerationError;
@@ -177,6 +197,39 @@ static void fixMachO(NSURL *file) {
     });
 }
 
+/// The team a file's signature belongs to, or nil
+/// when it has no readable signature.
+static NSString *fileTeamIdentifier(NSURL *url) {
+    SecStaticCodeRef code = NULL;
+    OSStatus status = SecStaticCodeCreateWithPathAndAttributes((__bridge CFURLRef)url, kSecCSDefaultFlags, (__bridge CFDictionaryRef)@{}, &code);
+    if (status != errSecSuccess || !code) return nil;
+    CFDictionaryRef info = NULL;
+    status = SecCodeCopySigningInformation(code, kSecCSSigningInformation, &info);
+    CFRelease(code);
+    if (status != errSecSuccess || !info) return nil;
+    NSDictionary *signingInfo = CFBridgingRelease(info);
+    id team = signingInfo[(__bridge id)kSecCodeInfoTeamIdentifier];
+    return [team isKindOfClass:NSString.class] ? team : nil;
+}
+
+/// Whether a file's signature is intact and from
+/// `team` (nil accepts any intact signature). This
+/// is the per-file half of the bundle check: dyld
+/// refuses a library whose team differs from the
+/// process loading it, so "signed" is not enough —
+/// it must be signed by the same team as the rest
+/// of the guest.
+static BOOL fileSignatureValid(NSURL *url, NSString *team) {
+    SecStaticCodeRef code = NULL;
+    OSStatus status = SecStaticCodeCreateWithPathAndAttributes((__bridge CFURLRef)url, kSecCSDefaultFlags, (__bridge CFDictionaryRef)@{}, &code);
+    if (status != errSecSuccess || !code) return NO;
+    status = SecStaticCodeCheckValidity(code, kSecCSCheckAllArchitectures, NULL);
+    CFRelease(code);
+    if (status != errSecSuccess) return NO;
+    if (!team.length) return YES;
+    return [fileTeamIdentifier(url) isEqualToString:team];
+}
+
 static void signFiles(NSArray<NSURL *> *files, NSData *data, NSString *password, NSProgress *progress,
                       void (^completion)(BOOL, NSError *)) {
     NSError *error;
@@ -184,6 +237,14 @@ static void signFiles(NSArray<NSURL *> *files, NSData *data, NSString *password,
     if (!identity) {
         completion(NO, error);
         return;
+    }
+
+    SecCertificateRef certificate = NULL;
+    NSString *team = nil;
+    if (SecIdentityCopyCertificate(identity, &certificate) == errSecSuccess && certificate) {
+        NSArray *units = CFBridgingRelease(SecCertificateCopyOrganizationalUnit(certificate));
+        team = [units.firstObject isKindOfClass:NSString.class] ? units.firstObject : nil;
+        CFRelease(certificate);
     }
 
     NSDictionary *parameters = @{
@@ -200,6 +261,28 @@ static void signFiles(NSArray<NSURL *> *files, NSData *data, NSString *password,
                 [failures addObject:[NSString stringWithFormat:@"%@: %@", url.path, fileError.localizedDescription]];
             }
             progress.completedUnitCount++;
+        }
+    }
+
+    // Verify what was just signed: every file must
+    // carry an intact signature from this identity's
+    // team. A file the signer silently left foreign
+    // (or failed on) would otherwise reach dyld,
+    // which refuses the load and kills the guest.
+    // One retry per failing file, then fail closed
+    // naming the file.
+    for (NSURL *url in files) {
+        @autoreleasepool {
+            if (fileSignatureValid(url, team)) continue;
+            fixMachO(url);
+            NSError *fileError = signFile(url, parameters);
+            if (!fileSignatureValid(url, team)) {
+                NSString *reason = fileError.localizedDescription ?: @"signature verification failed";
+                NSString *entry = [NSString stringWithFormat:@"%@: %@", url.path, reason];
+                if (![failures containsObject:entry]) {
+                    [failures addObject:entry];
+                }
+            }
         }
     }
 
@@ -233,6 +316,27 @@ static void signFiles(NSArray<NSURL *> *files, NSData *data, NSString *password,
         signFiles(fileURLs, key, pass, progress, completionHandler);
     });
     return progress;
+}
+
++ (NSArray<NSURL *> *)machOFilesInBundleAtURL:(NSURL *)bundleURL error:(NSError **)error {
+    return nestedMachOFiles(bundleURL, error);
+}
+
++ (NSArray<NSURL *> *)invalidlySignedFilesInBundleAtURL:(NSURL *)bundleURL team:(NSString *)team {
+    NSError *error;
+    NSArray<NSURL *> *files = nestedMachOFiles(bundleURL, &error);
+    if (!files) {
+        return @[];
+    }
+    NSMutableArray<NSURL *> *invalid = [NSMutableArray array];
+    for (NSURL *url in files) {
+        @autoreleasepool {
+            if (!fileSignatureValid(url, team)) {
+                [invalid addObject:url];
+            }
+        }
+    }
+    return invalid;
 }
 
 + (BOOL)adhocSignMachOAtPath:(NSURL *)fileURL bundleId:(NSString *)bundleId entitlementData:(NSData *)entitlementData {

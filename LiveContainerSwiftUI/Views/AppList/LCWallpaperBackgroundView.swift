@@ -111,6 +111,26 @@ struct LCWallpaperBackgroundView: View {
             .onChange(of: wallpaper.videoRevision) { _ in
                 isPosterHidden = false
             }
+            .onReceive(NotificationCenter.default.publisher(for: UIWindow.didBecomeHiddenNotification)) { note in
+                // A window just above the normal level
+                // went away: the LCDesktop desktop (its
+                // window sits one level up), whose
+                // wallpaper writes the store must now
+                // follow. This trigger needs no module
+                // cooperation — the window hiding is
+                // itself the signal — and the forced
+                // reload re-reads the files even when
+                // the stamp already matches. LC's own
+                // windows are excluded by level: the
+                // main window is normal, the floating
+                // button's is far above.
+                guard let window = note.object as? UIWindow,
+                      window.windowLevel.rawValue > UIWindow.Level.normal.rawValue,
+                      window.windowLevel.rawValue < 100 else {
+                    return
+                }
+                wallpaper.reloadIfChanged(force: true)
+            }
             .onReceive(NotificationCenter.default.publisher(for: UIWindow.didBecomeKeyNotification)) { _ in
                 // This window is frontmost again (the
                 // desktop went away, a guest closed):
