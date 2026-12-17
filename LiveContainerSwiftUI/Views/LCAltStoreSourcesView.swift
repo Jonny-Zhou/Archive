@@ -2944,6 +2944,83 @@ struct LCSourcesView: View {
     @State private var cachedUpdateEntries: [FlatSourceApp] = []
     @State private var cachedAllUpdateEntries: [FlatSourceApp] = []
 
+    /// Ignored updates (guest bundle ID lowercased
+    /// → skipped target version), loaded once and
+    /// persisted on every toggle. Part of
+    /// flatCacheKey, so a toggle recomputes the
+    /// entries with fresh ignored flags.
+    @State private var ignoredUpdates: [String: String] = LCIgnoredUpdatesStore.load()
+
+    /// Updates the user can still act on: every
+    /// listed update except the ignored ones. The
+    /// 更新 count badge, 全部更新 and the update
+    /// badges read this; the 更新 page itself
+    /// lists ignored entries too, muted.
+    private var actionableUpdateEntries: [FlatSourceApp] {
+        cachedAllUpdateEntries.filter { !$0.isUpdateIgnored }
+    }
+
+    /// Long-press 忽略更新 / 取消忽略 on a card:
+    /// ignoring records the entry's current target
+    /// version (a newer target later re-prompts),
+    /// unignoring drops the record.
+    private func toggleIgnore(_ entry: FlatSourceApp) {
+        guard case .update(let bundleID) = entry.installVerdict,
+              let targetVersion = entry.targetVersion else {
+            return
+        }
+        toggleIgnoredUpdate(
+            bundleID: bundleID,
+            targetVersion: targetVersion,
+            currentlyIgnored: entry.isUpdateIgnored
+        )
+    }
+
+    private func toggleIgnoredUpdate(bundleID: String, targetVersion: String, currentlyIgnored: Bool) {
+        var updated = ignoredUpdates
+        if currentlyIgnored {
+            updated.removeValue(forKey: bundleID.lowercased())
+        } else {
+            updated[bundleID.lowercased()] = targetVersion
+        }
+        ignoredUpdates = updated
+        LCIgnoredUpdatesStore.save(updated)
+    }
+
+    /// The detail page's ignore state for one
+    /// selection: the guest this update belongs to
+    /// and the version ignoring would skip, from
+    /// the same merged verdict the list rows use.
+    /// Nil when the selection is not an update.
+    private func detailIgnoreInfo(for selection: SourceAppDetailSelection) -> (bundleID: String, targetVersion: String, isIgnored: Bool)? {
+        let variants = selection.variants.isEmpty
+            ? [LCSourceAppVariant(
+                app: selection.app,
+                source: selection.source,
+                sourceURL: selection.sourceURL,
+                sourceDisplayName: LCSourceDisplayAlias.displayName(sourceName: selection.source.name, url: selection.sourceURL)
+            )]
+            : selection.variants
+        let models = sharedModel.apps + sharedModel.hiddenApps + sharedModel.arm32EmuApps
+        let records = models.map { model in
+            LCInstalledAppRecord(
+                bundleIdentifier: model.bundleIdentifier,
+                displayName: model.displayName,
+                version: model.version
+            )
+        }
+        guard case .update(let index) = LCMergedInstallEvaluator.verdict(variants: variants, installed: records),
+              let targetVersion = LCSourceAppVariant.installTarget(in: variants)?.app.latestVersion?.version else {
+            return nil
+        }
+        let bundleID = models[index].bundleIdentifier
+        return (
+            bundleID: bundleID,
+            targetVersion: targetVersion,
+            isIgnored: LCIgnoredUpdatesStore.isIgnored(bundleID: bundleID, targetVersion: targetVersion, in: ignoredUpdates)
+        )
+    }
+
     private var cachedAppsEntries: [FlatSourceApp] {
         let key = selectedSourceURL?.absoluteString ?? "all"
         guard let chip = cachedAppsByChip[key] else { return [] }
@@ -3012,6 +3089,7 @@ struct LCSourcesView: View {
                     )
                 ) {
                     if let selectedAppDetail {
+                        let ignoreInfo = detailIgnoreInfo(for: selectedAppDetail)
                         LCSourceAppDetailView(
                             app: selectedAppDetail.app,
                             source: selectedAppDetail.source,
@@ -3021,7 +3099,17 @@ struct LCSourcesView: View {
                             queuedInstall: queuedInstall(for: selectedAppDetail),
                             onInstall: install(pending:),
                             onOpen: openInstalled,
-                            onShowQueued: showQueuedInstall
+                            onShowQueued: showQueuedInstall,
+                            isUpdateIgnored: ignoreInfo?.isIgnored ?? false,
+                            onToggleIgnore: ignoreInfo.map { info in
+                                {
+                                    toggleIgnoredUpdate(
+                                        bundleID: info.bundleID,
+                                        targetVersion: info.targetVersion,
+                                        currentlyIgnored: info.isIgnored
+                                    )
+                                }
+                            }
                         )
                     }
                 } label: {
@@ -3254,10 +3342,11 @@ struct LCSourcesView: View {
             // the 更新 segment's top-right corner.
             // Overlaid, never in layout: the picker
             // keeps its exact frame and segments.
-            // Always shown while updates exist (the
-            // 软件更新提醒 toggle gates only the
-            // per-icon badges).
-            if !cachedAllUpdateEntries.isEmpty {
+            // Always shown while actionable updates
+            // exist (the 软件更新提醒 toggle gates
+            // only the per-icon badges; ignored
+            // updates never count).
+            if !actionableUpdateEntries.isEmpty {
                 GeometryReader { geometry in
                     updatesCountBadge
                         .position(
@@ -3274,7 +3363,7 @@ struct LCSourcesView: View {
     }
 
     private var updatesCountBadge: some View {
-        let count = cachedAllUpdateEntries.count
+        let count = actionableUpdateEntries.count
         return Text(count > 99 ? "99+" : "\(count)")
             .font(.system(size: 11, weight: .semibold))
             .foregroundStyle(Color.white)
@@ -3469,15 +3558,19 @@ struct LCSourcesView: View {
         }
     }
 
-    /// 全部更新 capsule: enqueues every updatable
-    /// entry's install target into the shared serial
-    /// install queue (downloads parallel, installs
-    /// one at a time), then lands on the 下载 page
-    /// once — the same landing a single install uses —
-    /// where each app's progress shows.
+    /// 全部更新 capsule: enqueues every actionable
+    /// (not ignored) entry's install target into
+    /// the shared serial install queue (downloads
+    /// parallel, installs one at a time), then
+    /// lands on the 下载 page once — the same
+    /// landing a single install uses — where each
+    /// app's progress shows. Ignored updates stay
+    /// listed below but never count or queue here;
+    /// with none actionable the bar disables.
     private var updateAllBar: some View {
-        let total = cachedAllUpdateEntries.count
-        let queuedCount = cachedAllUpdateEntries.filter { queuedInstall(for: $0) != nil }.count
+        let actionable = actionableUpdateEntries
+        let total = actionable.count
+        let queuedCount = actionable.filter { queuedInstall(for: $0) != nil }.count
         return Button(action: updateAll) {
             HStack(spacing: 8) {
                 Image(systemName: "arrow.down.circle.fill")
@@ -3500,14 +3593,14 @@ struct LCSourcesView: View {
         .background(Capsule().fill(Color.accentColor))
         .padding(.horizontal)
         .padding(.bottom, 8)
-        .disabled(queuedCount == total)
-        .opacity(queuedCount == total ? 0.5 : 1)
+        .disabled(total == 0 || queuedCount == total)
+        .opacity(total == 0 || queuedCount == total ? 0.5 : 1)
     }
 
     @MainActor
     private func updateAll() {
         var enqueued = 0
-        for entry in cachedAllUpdateEntries {
+        for entry in actionableUpdateEntries {
             // Locked entries have no install target to
             // queue; their own button routes to the
             // unlock page instead.
@@ -4007,7 +4100,10 @@ struct LCSourcesView: View {
                                     sourceURL: entry.sourceURL,
                                     variants: entry.variants
                                 )
-                            }
+                            },
+                            isIgnored: entry.isUpdateIgnored,
+                            downloadURL: entry.downloadChain.first?.url,
+                            onToggleIgnore: { toggleIgnore(entry) }
                         )
                         .equatable()
                         .onAppear {
@@ -4051,7 +4147,10 @@ struct LCSourcesView: View {
                                         sourceURL: entry.sourceURL,
                                         variants: entry.variants
                                     )
-                                }
+                                },
+                                isIgnored: entry.isUpdateIgnored,
+                                downloadURL: entry.downloadChain.first?.url,
+                                onToggleIgnore: { toggleIgnore(entry) }
                             )
                             .equatable()
                         }
@@ -4178,8 +4277,27 @@ struct LCSourcesView: View {
         /// app nor its source declares one (the card
         /// then uses extracted icon colors).
         let declaredColors: LCSourceCardColors?
+        /// The install target's version — the
+        /// version an update would install, and the
+        /// version 忽略更新 records. Nil when the
+        /// target has no version (locked listing).
+        let targetVersion: String?
+        /// Whether this entry's update is ignored:
+        /// set by computeEntries' post-pass from
+        /// LCIgnoredUpdatesStore, never at build, so
+        /// the chip entries cache stays
+        /// ignore-agnostic. Ignored entries stay
+        /// listed with a muted 已忽略 capsule but
+        /// leave every count and badge.
+        var isUpdateIgnored: Bool = false
 
         var id: UUID { app.id }
+
+        func withIgnoredFlag(_ ignored: Bool) -> FlatSourceApp {
+            var copy = self
+            copy.isUpdateIgnored = ignored
+            return copy
+        }
 
         init(variants: [LCSourceAppVariant], shortDateFormatter: DateFormatter, installVerdict: EntryInstallVerdict) {
             let sorted = LCSourceAppVariant.mergedOrder(variants)
@@ -4224,6 +4342,7 @@ struct LCSourcesView: View {
             } else {
                 self.downloadChain = []
             }
+            self.targetVersion = LCSourceAppVariant.installTarget(in: sorted)?.app.latestVersion?.version
         }
     }
 
@@ -4245,6 +4364,10 @@ struct LCSourcesView: View {
         ]
         let installed = sharedModel.apps + sharedModel.hiddenApps + sharedModel.arm32EmuApps
         parts.append(installed.map { "\($0.bundleIdentifier)|\($0.version)" }.joined(separator: ","))
+        // Ignored updates: toggling one recomputes
+        // the entries so flags, counts and badges
+        // move together.
+        parts.append(ignoredUpdates.map { "\($0.key)=\($0.value)" }.sorted().joined(separator: ","))
         return parts.joined(separator: "#")
     }
 
@@ -4297,13 +4420,15 @@ struct LCSourcesView: View {
                 version: $0.version
             )
         }
+        let ignoredSnapshot = ignoredUpdates
         let computeStarted = Date()
         let result = await Task.detached(priority: .userInitiated) {
             Self.computeEntries(
                 items: items,
                 query: query,
                 hiddenFromAll: hiddenFromAll,
-                installed: installed
+                installed: installed,
+                ignoredUpdates: ignoredSnapshot
             )
         }.value
         if Task.isCancelled { return }
@@ -4317,8 +4442,11 @@ struct LCSourcesView: View {
         // badges: the 更新 segment count, the App-tab
         // per-icon dots, and LCUpdateBadges.json for
         // LCDesktop. One entry per guest, carrying
-        // the guest's bundle identifier.
-        sharedModel.updateUpdatableInstalls(Dictionary(uniqueKeysWithValues: result.allUpdates.compactMap { entry -> (String, SharedModel.SourceUpdateInfo)? in
+        // the guest's bundle identifier. Ignored
+        // updates are excluded here (and from the
+        // count, via actionableUpdateEntries) while
+        // staying listed on the 更新 page.
+        sharedModel.updateUpdatableInstalls(Dictionary(uniqueKeysWithValues: result.allUpdates.filter { !$0.isUpdateIgnored }.compactMap { entry -> (String, SharedModel.SourceUpdateInfo)? in
             guard case .update(let bundleIdentifier) = entry.installVerdict else { return nil }
             return (bundleIdentifier, SharedModel.SourceUpdateInfo(
                 name: entry.app.name,
@@ -4382,7 +4510,8 @@ struct LCSourcesView: View {
         items: [AltStoreSourcesViewModel.SourceItem],
         query: String,
         hiddenFromAll: Set<URL>,
-        installed: [InstalledAppSnapshot]
+        installed: [InstalledAppSnapshot],
+        ignoredUpdates: [String: String]
     ) -> EntriesComputation {
         let shortDateFormatter = DateFormatter()
         shortDateFormatter.locale = Locale(identifier: "en_US_POSIX")
@@ -4491,7 +4620,29 @@ struct LCSourcesView: View {
             }
         }
 
-        let allMerged = mergedEntries(for: items, respectHidden: true)
+        // Ignored marking runs as a post-pass over
+        // merged entries, never inside the merge:
+        // the chip entries cache below stays
+        // ignore-agnostic, and toggling an ignore
+        // only re-marks, never re-merges. An entry
+        // is ignored when its guest's recorded
+        // version is its target version or newer.
+        func markingIgnored(_ entries: [FlatSourceApp]) -> [FlatSourceApp] {
+            guard !ignoredUpdates.isEmpty else { return entries }
+            return entries.map { entry in
+                guard case .update(let guestBID) = entry.installVerdict,
+                      LCIgnoredUpdatesStore.isIgnored(
+                          bundleID: guestBID,
+                          targetVersion: entry.targetVersion,
+                          in: ignoredUpdates
+                      ) else {
+                    return entry
+                }
+                return entry.withIgnoredFlag(true)
+            }
+        }
+
+        let allMerged = markingIgnored(mergedEntries(for: items, respectHidden: true))
         // One 更新 entry per installed guest: when
         // several merged entries still resolve to
         // the same guest (repacks the identity
@@ -4512,6 +4663,10 @@ struct LCSourcesView: View {
                 bestUpdateByGuest[guestBID] = entry
             }
         }
+        // The display list keeps ignored entries
+        // (muted, in the same order); counts,
+        // 全部更新 and badges filter them out at
+        // their read sites.
         let allUpdates = sortedByRecentUpdate(Array(bestUpdateByGuest.values) + guestlessUpdates)
         let updates = lowerQuery.isEmpty ? allUpdates : allUpdates.filter(matches)
 
@@ -4545,7 +4700,10 @@ struct LCSourcesView: View {
                 merged = mergedEntries(for: [item], respectHidden: false)
                 LCSourceChipEntriesCache.shared.store(merged, for: cacheKey)
             }
-            appsByChip[item.url.absoluteString] = chipEntries(for: merged)
+            // The cache stored the unmarked merge;
+            // marking happens per recompute so an
+            // ignore toggle needs no cache eviction.
+            appsByChip[item.url.absoluteString] = chipEntries(for: markingIgnored(merged))
             chipCounts[item.url.absoluteString] = merged.count
         }
         return EntriesComputation(
@@ -6027,6 +6185,13 @@ private struct LCSourceAppGridCard: View {
     let openAction: (LCAppModel) -> Void
     var onShowQueued: () -> Void = {}
     let onSelect: () -> Void
+    /// This entry's update is ignored: the capsule
+    /// reads 已忽略， muted, and does nothing.
+    var isIgnored: Bool = false
+    /// The install target's download link, for
+    /// the long-press 复制链接 item.
+    var downloadURL: URL? = nil
+    var onToggleIgnore: (() -> Void)? = nil
 
     @AppStorage("dynamicColors", store: LCUtils.appGroupUserDefault) private var dynamicColors = true
 
@@ -6041,8 +6206,17 @@ private struct LCSourceAppGridCard: View {
         }
     }
 
+    private var isUpdateState: Bool {
+        if case .update = installState { return true }
+        return false
+    }
+
+    private var ignoredActive: Bool {
+        isIgnored && isUpdateState
+    }
+
     var body: some View {
-        LCUnifiedGridCard(
+        let card = LCUnifiedGridCard(
             colorKey: app.id.uuidString,
             iconURL: app.iconURL,
             sourceURL: sourceURL,
@@ -6054,11 +6228,17 @@ private struct LCSourceAppGridCard: View {
             sourceLineText: sourceLineText,
             declaredColors: declaredColors,
             capsuleQueued: queuedInstall,
-            capsuleTitle: app.isInstallable ? actionTitle : "lc.sources.action.locked".loc,
-            capsuleLocked: !app.isInstallable,
+            capsuleTitle: ignoredActive
+                ? "lc.sources.ignored".loc
+                : (app.isInstallable ? actionTitle : "lc.sources.action.locked".loc),
+            capsuleLocked: !app.isInstallable || ignoredActive,
             onCapsuleTap: {
                 if queuedInstall != nil {
                     onShowQueued()
+                } else if ignoredActive {
+                    // Ignored update: the capsule is a
+                    // muted status, not an action;
+                    // long-press 取消忽略 re-enables it.
                 } else if case .open(let model) = installState {
                     openAction(model)
                 } else {
@@ -6073,6 +6253,58 @@ private struct LCSourceAppGridCard: View {
             onSelect: onSelect
         )
         .equatable()
+        // The menu sits outside the unified card's
+        // equatable gate (a ModifiedContent cannot
+        // be .equatable()) but inside this wrapper,
+        // whose == carries isIgnored/downloadURL —
+        // so the menu content is always current.
+        // No download link (locked listing) means
+        // no menu at all.
+        if downloadURL != nil {
+            card.contextMenu {
+                lcSourceCardMenuItems(
+                    downloadURL: downloadURL,
+                    isUpdate: isUpdateState,
+                    isIgnored: isIgnored,
+                    onToggleIgnore: onToggleIgnore
+                )
+            }
+        } else {
+            card
+        }
+    }
+}
+
+/// Long-press menu shared by the source cards:
+/// copy the install target's download link, and
+/// for updates ignore/unignore the target
+/// version. The ignore item needs a download
+/// link: without one there is no target version
+/// to record (locked listing).
+@ViewBuilder
+private func lcSourceCardMenuItems(
+    downloadURL: URL?,
+    isUpdate: Bool,
+    isIgnored: Bool,
+    onToggleIgnore: (() -> Void)?
+) -> some View {
+    if let downloadURL {
+        Button {
+            UIPasteboard.general.string = downloadURL.absoluteString
+        } label: {
+            Label("lc.sources.copyDownloadLink".loc, systemImage: "doc.on.doc")
+        }
+    }
+    if isUpdate, downloadURL != nil, let onToggleIgnore {
+        Divider()
+        Button {
+            onToggleIgnore()
+        } label: {
+            Label(
+                isIgnored ? "lc.sources.unignoreUpdate".loc : "lc.sources.ignoreUpdate".loc,
+                systemImage: isIgnored ? "bell" : "bell.slash"
+            )
+        }
     }
 }
 
@@ -6112,6 +6344,8 @@ extension LCSourceAppGridCard: Equatable {
             && lhs.sourceLineText == rhs.sourceLineText
             && lhs.declaredColors == rhs.declaredColors
             && lhs.dynamicColors == rhs.dynamicColors
+            && lhs.isIgnored == rhs.isIgnored
+            && lhs.downloadURL == rhs.downloadURL
             && lcInstallStateSignature(lhs.installState) == lcInstallStateSignature(rhs.installState)
             && lcQueuedSignature(lhs.queuedInstall) == lcQueuedSignature(rhs.queuedInstall)
     }
@@ -6121,6 +6355,8 @@ extension LCSourceAppBanner: Equatable {
     static func == (lhs: LCSourceAppBanner, rhs: LCSourceAppBanner) -> Bool {
         lhs.app.id == rhs.app.id
             && lhs.dynamicColors == rhs.dynamicColors
+            && lhs.isIgnored == rhs.isIgnored
+            && lhs.downloadURL == rhs.downloadURL
             && lcInstallStateSignature(lhs.installState) == lcInstallStateSignature(rhs.installState)
             && lcQueuedSignature(lhs.queuedInstall) == lcQueuedSignature(rhs.queuedInstall)
     }
@@ -6136,6 +6372,13 @@ private struct LCSourceAppBanner: View {
     let openAction: (LCAppModel) -> Void
     var onShowQueued: () -> Void = {}
     let onSelect: () -> Void
+    /// This entry's update is ignored: the capsule
+    /// reads 已忽略， muted, and does nothing.
+    var isIgnored: Bool = false
+    /// The install target's download link, for
+    /// the long-press 复制链接 item.
+    var downloadURL: URL? = nil
+    var onToggleIgnore: (() -> Void)? = nil
 
     @AppStorage("dynamicColors", store: LCUtils.appGroupUserDefault) private var dynamicColors = true
 
@@ -6150,6 +6393,15 @@ private struct LCSourceAppBanner: View {
         }
     }
 
+    private var isUpdateState: Bool {
+        if case .update = installState { return true }
+        return false
+    }
+
+    private var ignoredActive: Bool {
+        isIgnored && isUpdateState
+    }
+
     init(
         app: AltStoreSourceApp,
         source: AltStoreSource,
@@ -6159,7 +6411,10 @@ private struct LCSourceAppBanner: View {
         installAction: @escaping (AltStoreSourceApp) -> Void,
         openAction: @escaping (LCAppModel) -> Void,
         onShowQueued: @escaping () -> Void = {},
-        onSelect: @escaping () -> Void
+        onSelect: @escaping () -> Void,
+        isIgnored: Bool = false,
+        downloadURL: URL? = nil,
+        onToggleIgnore: (() -> Void)? = nil
     ) {
         self.app = app
         self.source = source
@@ -6170,10 +6425,13 @@ private struct LCSourceAppBanner: View {
         self.openAction = openAction
         self.onShowQueued = onShowQueued
         self.onSelect = onSelect
+        self.isIgnored = isIgnored
+        self.downloadURL = downloadURL
+        self.onToggleIgnore = onToggleIgnore
     }
 
     var body: some View {
-        LCUnifiedBannerRow(
+        let card = LCUnifiedBannerRow(
             colorKey: app.id.uuidString,
             iconURL: app.iconURL,
             sourceURL: sourceURL,
@@ -6184,11 +6442,17 @@ private struct LCSourceAppBanner: View {
             subtitleText: app.bannerSubtitleText,
             declaredTint: app.tintColor ?? source.tintColor,
             capsuleQueued: queuedInstall,
-            capsuleTitle: app.isInstallable ? actionTitle : "lc.sources.action.locked".loc,
-            capsuleLocked: !app.isInstallable,
+            capsuleTitle: ignoredActive
+                ? "lc.sources.ignored".loc
+                : (app.isInstallable ? actionTitle : "lc.sources.action.locked".loc),
+            capsuleLocked: !app.isInstallable || ignoredActive,
             onCapsuleTap: {
                 if queuedInstall != nil {
                     onShowQueued()
+                } else if ignoredActive {
+                    // Ignored update: the capsule is a
+                    // muted status, not an action;
+                    // long-press 取消忽略 re-enables it.
                 } else if case .open(let model) = installState {
                     openAction(model)
                 } else {
@@ -6203,6 +6467,23 @@ private struct LCSourceAppBanner: View {
             onSelect: onSelect
         )
         .equatable()
+        // Same placement as the grid card: outside
+        // the unified row's equatable gate, inside
+        // this wrapper whose == carries
+        // isIgnored/downloadURL. No download link
+        // (locked listing) means no menu.
+        if downloadURL != nil {
+            card.contextMenu {
+                lcSourceCardMenuItems(
+                    downloadURL: downloadURL,
+                    isUpdate: isUpdateState,
+                    isIgnored: isIgnored,
+                    onToggleIgnore: onToggleIgnore
+                )
+            }
+        } else {
+            card
+        }
     }
 }
 

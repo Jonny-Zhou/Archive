@@ -245,11 +245,11 @@ struct ActivityViewController: UIViewControllerRepresentable {
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: UIViewControllerRepresentableContext<ActivityViewController>) {}
 }
 
-/// Guest icon, shown native: the IconServices
-/// image exactly as the system renders it,
-/// filling the frame — no content crop, no
-/// squircle re-mask, no added shadow (the image
-/// carries its own baked mask and shadow).
+/// Guest icon: the app's own bundle artwork with
+/// only the system squircle corner (applied at
+/// generation), filling the frame — no content
+/// crop, no rim, nothing baked in. The soft
+/// shadow matches the home screen's lift.
 struct IconImageView: View {
     var icon: UIImage
 
@@ -259,6 +259,7 @@ struct IconImageView: View {
                 .resizable()
                 .aspectRatio(contentMode: .fill)
                 .frame(width: g.size.width, height: g.size.height)
+                .shadow(color: .black.opacity(0.22), radius: 2.5, x: 0, y: 1)
         }
     }
 }

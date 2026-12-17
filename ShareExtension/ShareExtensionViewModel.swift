@@ -342,24 +342,23 @@ final class ShareExtensionViewModel: ObservableObject {
     }
 
     private func preferredIconURL(in directory: URL) -> URL? {
-        let lightIconURL = directory.appendingPathComponent("LCAppIconLight.png")
-        let darkIconURL = directory.appendingPathComponent("LCAppIconDark.png")
-
-        let preferredIconURL: URL
-        let fallbackIconURL: URL
-        if #available(iOS 18.0, *), sharedDefaults?.bool(forKey: "darkModeIcon") == true {
-            preferredIconURL = darkIconURL
-            fallbackIconURL = lightIconURL
-        } else {
-            preferredIconURL = lightIconURL
-            fallbackIconURL = darkIconURL
-        }
-
-        if FileManager.default.fileExists(atPath: preferredIconURL.path) {
-            return preferredIconURL
-        }
-        if FileManager.default.fileExists(atPath: fallbackIconURL.path) {
-            return fallbackIconURL
+        // Newest cache generation first (V3 raw artwork,
+        // then the older IconServices renderings).
+        let generations = ["V3", "V2", ""]
+        let darkFirst = {
+            if #available(iOS 18.0, *), sharedDefaults?.bool(forKey: "darkModeIcon") == true {
+                return true
+            }
+            return false
+        }()
+        let styles = darkFirst ? ["Dark", "Light"] : ["Light", "Dark"]
+        for generation in generations {
+            for style in styles {
+                let url = directory.appendingPathComponent("LCAppIcon\(style)\(generation).png")
+                if FileManager.default.fileExists(atPath: url.path) {
+                    return url
+                }
+            }
         }
         return nil
     }

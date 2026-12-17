@@ -65,7 +65,14 @@ typedef NS_ENUM(NSInteger, GeneratedIconStyle){
 
 @interface UIImage(LiveContainer)
 + (instancetype)generateIconForBundleURL:(NSURL*)url style:(GeneratedIconStyle)style hasBorder:(BOOL)hasBorder;
+// The bundle's own icon artwork with only the system
+// squircle corner applied; IconServices only as fallback.
++ (instancetype)rawIconForBundleURL:(NSURL*)url isDarkIcon:(BOOL)isDarkIcon;
 @end
+// Applies the standard iOS squircle corner to full-bleed
+// square art; art with its own rounded alpha shape passes
+// through untouched.
+UIImage *LCIconSystemCornerImage(UIImage *image);
 BOOL saveCGImage(CGImageRef image, NSURL *url);
 CGImageRef loadCGImageFromURL(NSURL *url);
 NSNumber *LCGetDefaultClassicMode(NSURL *appURL);

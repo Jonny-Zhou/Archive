@@ -308,6 +308,13 @@ final class LCWallpaperStore: ObservableObject {
         // logs an older build left in Documents are
         // cleaned up while logging is off.
         LCDebugLog.cleanupIfDisabled()
+        // Legacy playback-position state an older
+        // build saved: LC and the desktop now play
+        // independently (mutual pause only), so
+        // drop it. Removing absent state is a
+        // no-op, so this stays idempotent.
+        UserDefaults.standard.removeObject(forKey: "LCWallpaperPlaybackState")
+        try? FileManager.default.removeItem(at: LCPath.docPath.appendingPathComponent("LCWallpaperPlaybackState.json"))
         LCDebugLog.appendAlways("LCWallpaperReload.log", "store init: registering desktop notifications")
         load()
         registerDesktopNotifications()
@@ -1779,98 +1786,5 @@ private extension AVAssetExportSession {
                 continuation.resume()
             }
         }
-    }
-}
-
-/// Shared video-wallpaper playback position, so
-/// switching between LC and the LCDesktop desktop
-/// continues the loop instead of restarting it.
-/// Both sides (this app and the LCDesktop module,
-/// same process and container) read and write the
-/// same state: a dictionary under
-/// `LCWallpaperPlaybackState` in standard defaults,
-/// mirrored to `Documents/LCWallpaperPlaybackState.json`
-/// as a fallback. The state is the position at a
-/// wall-clock moment; a reader showing the video
-/// seeks to position + elapsed (mod duration), so
-/// the loop reads as if it never stopped. The
-/// wallpaper identity is the video file's name,
-/// size, and modification time — a replaced file
-/// never inherits the old one's position.
-enum LCWallpaperPlaybackState {
-    static let defaultsKey = "LCWallpaperPlaybackState"
-
-    struct State {
-        var position: Double
-        var timestamp: Double
-        var duration: Double
-        var wallpaperID: String
-    }
-
-    private static var fileURL: URL {
-        LCPath.docPath.appendingPathComponent("LCWallpaperPlaybackState.json")
-    }
-
-    static func wallpaperID(for url: URL) -> String {
-        let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
-        let size = (attributes?[.size] as? NSNumber)?.int64Value ?? 0
-        let modified = (attributes?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
-        return "\(url.lastPathComponent)|\(size)|\(Int(modified))"
-    }
-
-    static func save(position: Double, duration: Double, wallpaperID: String) {
-        guard position.isFinite, duration.isFinite, duration > 0 else {
-            return
-        }
-        let state: [String: Any] = [
-            "position": position,
-            "timestamp": Date().timeIntervalSince1970,
-            "duration": duration,
-            "wallpaperID": wallpaperID
-        ]
-        UserDefaults.standard.set(state, forKey: defaultsKey)
-        if let data = try? JSONSerialization.data(withJSONObject: state) {
-            try? data.write(to: fileURL, options: .atomic)
-        }
-    }
-
-    static func load() -> State? {
-        if let dict = UserDefaults.standard.dictionary(forKey: defaultsKey),
-           let state = parse(dict) {
-            return state
-        }
-        guard let data = try? Data(contentsOf: fileURL),
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            return nil
-        }
-        return parse(object)
-    }
-
-    private static func parse(_ dict: [String: Any]) -> State? {
-        guard let position = (dict["position"] as? NSNumber)?.doubleValue,
-              let timestamp = (dict["timestamp"] as? NSNumber)?.doubleValue,
-              let duration = (dict["duration"] as? NSNumber)?.doubleValue,
-              let wallpaperID = dict["wallpaperID"] as? String,
-              position.isFinite, timestamp.isFinite, duration.isFinite, duration > 0 else {
-            return nil
-        }
-        return State(position: position, timestamp: timestamp, duration: duration, wallpaperID: wallpaperID)
-    }
-
-    /// Where the loop should be now for `url`: the
-    /// saved position advanced by the wall-clock
-    /// time since it was saved, wrapped into the
-    /// duration. Nil when no state matches this
-    /// video file.
-    static func resumePosition(for url: URL) -> Double? {
-        guard let state = load(), state.wallpaperID == wallpaperID(for: url) else {
-            return nil
-        }
-        let elapsed = Date().timeIntervalSince1970 - state.timestamp
-        var target = (state.position + elapsed).truncatingRemainder(dividingBy: state.duration)
-        if target < 0 {
-            target += state.duration
-        }
-        return target
     }
 }

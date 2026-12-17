@@ -332,46 +332,283 @@ static UIImage* LCIconImageFromAssetsCar(NSURL* bundleURL, NSString* iconName) {
     return image;
 }
 
-// Fallback used when IconServices produces no image for a bundle
-// (for example when the icon only exists inside Assets.car and the
-// bundle record cannot be synthesized). Applies the same rounded
-// mask as the bordered IconServices output when hasBorder is set.
-static UIImage* LCFallbackIconForBundleURL(NSURL* url, BOOL hasBorder) {
-    UIImage* image = LCIconImageFromAssetsCar(url, LCPrimaryIconNameForBundleURL(url));
-    if(!image) return nil;
-    if(!hasBorder) return image;
-    CGSize size = image.size;
-    if(size.width <= 0 || size.height <= 0) return image;
+// Pixel size of an image's CGImage (0 when there is none).
+static CGSize LCIconPixelSize(UIImage* image) {
+    CGImageRef cg = image.CGImage;
+    if(!cg) return CGSizeZero;
+    return CGSizeMake(CGImageGetWidth(cg), CGImageGetHeight(cg));
+}
+
+// Whether the artwork already carries its own rounded alpha
+// shape: all four corners transparent. Such art is shown
+// untouched; only full-bleed square art gets the system
+// corner below.
+static BOOL LCIconCornersTransparent(UIImage* image) {
+    CGImageRef cg = image.CGImage;
+    if(!cg) return NO;
+    const size_t side = 16;
+    uint8_t pixels[16 * 16 * 4] = {0};
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx = CGBitmapContextCreate(pixels, side, side, 8, side * 4, space,
+                                             kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    CGColorSpaceRelease(space);
+    if(!ctx) return NO;
+    CGContextDrawImage(ctx, CGRectMake(0, 0, side, side), cg);
+    CGContextRelease(ctx);
+    const size_t corners[4] = {0, (side - 1) * 4, (side - 1) * side * 4, ((side - 1) * side + (side - 1)) * 4};
+    for(int i = 0; i < 4; i++) {
+        if(pixels[corners[i] + 3] >= 128) return NO;
+    }
+    return YES;
+}
+
+// The one rounding a raw bundle icon gets: the standard iOS
+// system squircle corner SpringBoard itself applies
+// (continuous corner, radius 0.2237 of the side). No crop,
+// no rim, no baked shadow. Artwork that already carries a
+// rounded alpha shape passes through untouched.
+UIImage* LCIconSystemCornerImage(UIImage* image) {
+    if(!image.CGImage) return image;
+    if(LCIconCornersTransparent(image)) return image;
+    CGSize px = LCIconPixelSize(image);
+    CGFloat side = MAX(px.width, px.height);
+    if(side <= 0) return image;
+    side = MIN(side, 512);
     UIGraphicsImageRendererFormat* format = [UIGraphicsImageRendererFormat preferredFormat];
-    format.scale = image.scale;
-    UIGraphicsImageRenderer* renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size format:format];
+    format.scale = 1;
+    format.opaque = NO;
+    UIGraphicsImageRenderer* renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(side, side) format:format];
     return [renderer imageWithActions:^(UIGraphicsImageRendererContext * _Nonnull context) {
-        CGRect rect = CGRectMake(0, 0, size.width, size.height);
-        CGFloat radius = size.width * 0.2237;
-        // Mask through a continuous-corner layer, not
+        CGRect rect = CGRectMake(0, 0, side, side);
+        // Corner through a continuous-corner layer, not
         // a Bézier clip: circular arcs join at each
         // corner's 45° point and the fractional-pixel
         // joins show as a diagonal seam. The layer
-        // mask is the system squircle, seam-free at
-        // any radius.
+        // corner is the system squircle, seam-free.
         CGContextSetInterpolationQuality(context.CGContext, kCGInterpolationHigh);
         CALayer* iconLayer = [CALayer layer];
         iconLayer.frame = rect;
         iconLayer.contents = (id)image.CGImage;
         iconLayer.contentsGravity = kCAGravityResizeAspectFill;
-        iconLayer.contentsScale = image.scale;
-        iconLayer.cornerRadius = radius;
+        iconLayer.contentsScale = 1;
+        iconLayer.cornerRadius = side * 0.2237;
         iconLayer.cornerCurve = kCACornerCurveContinuous;
         iconLayer.masksToBounds = YES;
         [iconLayer renderInContext:context.CGContext];
-        // No border stroke: a light outline over the
-        // art reads as a white frame once the App tab
-        // bakes its own corners.
     }];
 }
 
-@implementation UIImage(LiveContainer)
-+ (instancetype)generateIconForBundleURL:(NSURL*)url style:(GeneratedIconStyle)style hasBorder:(BOOL)hasBorder {
+// Whether two icon images render the same: both drawn into a
+// small bitmap and compared. Used to tell a real dark
+// catalog rendition from the light one handed back for a
+// dark request.
+static BOOL LCIconImagesLookSame(UIImage* a, UIImage* b) {
+    if(!a.CGImage || !b.CGImage) return NO;
+    const size_t side = 24;
+    uint8_t pa[24 * 24 * 4] = {0};
+    uint8_t pb[24 * 24 * 4] = {0};
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ca = CGBitmapContextCreate(pa, side, side, 8, side * 4, space,
+                                            kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    CGContextRef cb = CGBitmapContextCreate(pb, side, side, 8, side * 4, space,
+                                            kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    CGColorSpaceRelease(space);
+    if(!ca || !cb) {
+        if(ca) CGContextRelease(ca);
+        if(cb) CGContextRelease(cb);
+        return NO;
+    }
+    CGContextDrawImage(ca, CGRectMake(0, 0, side, side), a.CGImage);
+    CGContextDrawImage(cb, CGRectMake(0, 0, side, side), b.CGImage);
+    CGContextRelease(ca);
+    CGContextRelease(cb);
+    return memcmp(pa, pb, sizeof(pa)) == 0;
+}
+
+// A raw artwork candidate is usable when it is square and
+// at least 120px: below that the display upscale reads
+// blurrier than the IconServices fallback.
+static BOOL LCIconRawUsable(UIImage* image) {
+    CGSize px = LCIconPixelSize(image);
+    if(px.width < 120 || px.height < 120) return NO;
+    return fabs(px.width - px.height) <= MAX(px.width, px.height) * 0.02;
+}
+
+// Icon file stems a bundle declares for its primary icon.
+static NSArray<NSString*>* LCIconFileStemsForBundleURL(NSURL* url) {
+    NSMutableArray<NSString*>* stems = [NSMutableArray array];
+    NSDictionary* info = [NSDictionary dictionaryWithContentsOfURL:[url URLByAppendingPathComponent:@"Info.plist"]];
+    for(NSString* key in @[@"CFBundleIcons", @"CFBundleIcons~ipad"]) {
+        NSDictionary* icons = info[key];
+        if(![icons isKindOfClass:NSDictionary.class]) continue;
+        NSDictionary* primary = icons[@"CFBundlePrimaryIcon"];
+        if(![primary isKindOfClass:NSDictionary.class]) continue;
+        NSArray* files = primary[@"CFBundleIconFiles"];
+        if([files isKindOfClass:NSArray.class]) {
+            for(id file in files) {
+                if([file isKindOfClass:NSString.class] && [file length] > 0) [stems addObject:file];
+            }
+        }
+    }
+    NSArray* topFiles = info[@"CFBundleIconFiles"];
+    if([topFiles isKindOfClass:NSArray.class]) {
+        for(id file in topFiles) {
+            if([file isKindOfClass:NSString.class] && [file length] > 0) [stems addObject:file];
+        }
+    }
+    NSString* single = info[@"CFBundleIconFile"];
+    if([single isKindOfClass:NSString.class] && single.length > 0) [stems addObject:single];
+    return stems;
+}
+
+// Largest usable loose icon file in a bundle: the declared
+// primary icon files first, then any AppIcon PNG in the
+// bundle root. Returns the raw artwork, unrounded.
+static UIImage* LCRawIconFromLooseFiles(NSURL* url) {
+    NSFileManager* fm = NSFileManager.defaultManager;
+    NSMutableArray<NSString*>* candidates = [NSMutableArray array];
+    for(NSString* stem in LCIconFileStemsForBundleURL(url)) {
+        NSString* base = stem;
+        if([base.lowercaseString hasSuffix:@".png"]) base = [base substringToIndex:base.length - 4];
+        for(NSString* suffix in @[@".png", @"@3x.png", @"@2x.png", @"@3x~ipad.png", @"@2x~ipad.png", @"~ipad.png", @"@1x.png"]) {
+            [candidates addObject:[base stringByAppendingString:suffix]];
+        }
+        [candidates addObject:stem];
+    }
+    for(NSString* name in [fm contentsOfDirectoryAtPath:url.path error:nil]) {
+        NSString* lower = name.lowercaseString;
+        if([lower hasSuffix:@".png"] && [lower containsString:@"appicon"]) {
+            [candidates addObject:name];
+        }
+    }
+    UIImage* best = nil;
+    CGFloat bestSide = 0;
+    NSMutableSet<NSString*>* seen = [NSMutableSet set];
+    for(NSString* name in candidates) {
+        if([seen containsObject:name]) continue;
+        [seen addObject:name];
+        NSString* path = [url.path stringByAppendingPathComponent:name];
+        if(![fm fileExistsAtPath:path]) continue;
+        CGImageRef cg = loadCGImageFromURL([NSURL fileURLWithPath:path]);
+        if(!cg) continue;
+        UIImage* image = [UIImage imageWithCGImage:cg];
+        CFRelease(cg);
+        if(!LCIconRawUsable(image)) continue;
+        CGFloat side = MIN(CGImageGetWidth(image.CGImage), CGImageGetHeight(image.CGImage));
+        if(side > bestSide) {
+            bestSide = side;
+            best = image;
+        }
+    }
+    return best;
+}
+
+// One appearance-aware catalog lookup through the private
+// selector, when the running CoreUI offers it. Returns nil
+// when the selector is missing or yields nothing usable.
+static UIImage* LCIconFromCatalogAppearance(CUICatalog* catalog, NSString* name, NSInteger appearance) {
+    SEL sel = @selector(imageWithName:scaleFactor:deviceIdiom:deviceSubtype:displayGamut:layoutDirection:appearance:);
+    if(![catalog respondsToSelector:sel]) return nil;
+    UIImage* result = nil;
+    @try {
+        NSMethodSignature* sig = [catalog methodSignatureForSelector:sel];
+        if(!sig) return nil;
+        NSInvocation* inv = [NSInvocation invocationWithMethodSignature:sig];
+        inv.target = catalog;
+        inv.selector = sel;
+        double scale = 3.0;
+        long long idiom = UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad ? 2 : 1;
+        unsigned long long subtype = 0;
+        long long gamut = 0;
+        long long direction = 0;
+        long long appearanceValue = appearance;
+        [inv setArgument:&name atIndex:2];
+        [inv setArgument:&scale atIndex:3];
+        [inv setArgument:&idiom atIndex:4];
+        [inv setArgument:&subtype atIndex:5];
+        [inv setArgument:&gamut atIndex:6];
+        [inv setArgument:&direction atIndex:7];
+        [inv setArgument:&appearanceValue atIndex:8];
+        [inv invoke];
+        [inv getReturnValue:&result];
+    } @catch(NSException* e) {
+        return nil;
+    }
+    return LCIconRawUsable(result) ? result : nil;
+}
+
+// Raw icon artwork from a bundle's Assets.car, in the
+// requested appearance when the catalog carries one. For a
+// dark request, a rendition identical to the light one
+// counts as no dark artwork and yields nil, so the caller
+// can fall back instead of showing light art as dark.
+static UIImage* LCRawIconFromCatalog(NSURL* url, BOOL dark) {
+    if(!url) return nil;
+    NSURL* catalogURL = [url URLByAppendingPathComponent:@"Assets.car"];
+    if(![NSFileManager.defaultManager fileExistsAtPath:catalogURL.path]) return nil;
+    NSMutableArray<NSString*>* names = [NSMutableArray array];
+    NSString* primary = LCPrimaryIconNameForBundleURL(url);
+    if(primary.length > 0) [names addObject:primary];
+    if(![names containsObject:@"AppIcon"]) [names addObject:@"AppIcon"];
+
+    // Public trait route first: appearance matching is the
+    // system's own, so a hit is the right variant by
+    // construction.
+    NSBundle* bundle = [NSBundle bundleWithURL:url];
+    if(bundle) {
+        UITraitCollection* style = [UITraitCollection traitCollectionWithUserInterfaceStyle:dark ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight];
+        UITraitCollection* scale = [UITraitCollection traitCollectionWithDisplayScale:3.0];
+        UITraitCollection* traits = [UITraitCollection traitCollectionWithTraitsFromCollections:@[style, scale]];
+        for(NSString* name in names) {
+            UIImage* image = [UIImage imageNamed:name inBundle:bundle compatibleWithTraitCollection:traits];
+            if(LCIconRawUsable(image)) return image;
+        }
+    }
+
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        dlopen("/System/Library/PrivateFrameworks/CoreUI.framework/CoreUI", RTLD_LAZY|RTLD_GLOBAL);
+    });
+    Class catalogClass = PrivClass(CUICatalog);
+    if(!catalogClass) return nil;
+    if(![catalogClass instancesRespondToSelector:@selector(initWithURL:error:)]) return nil;
+    CUICatalog* catalog = [[catalogClass alloc] initWithURL:catalogURL error:nil];
+    if(!catalog) return nil;
+
+    UIImage* light = nil;
+    for(NSString* name in names) {
+        light = LCIconImageFromAssetsCar(url, name);
+        if(LCIconRawUsable(light)) break;
+        light = nil;
+    }
+    if(!dark) return light;
+
+    for(NSString* name in names) {
+        for(NSNumber* appearance in @[@2, @1]) {
+            UIImage* candidate = LCIconFromCatalogAppearance(catalog, name, appearance.integerValue);
+            if(!candidate) continue;
+            if(light && LCIconImagesLookSame(candidate, light)) continue;
+            return candidate;
+        }
+    }
+    return nil;
+}
+
+// Fallback used when IconServices produces no image for a bundle
+// (for example when the icon only exists inside Assets.car and the
+// bundle record cannot be synthesized).
+static UIImage* LCFallbackIconForBundleURL(NSURL* url, BOOL hasBorder) {
+    UIImage* image = LCIconImageFromAssetsCar(url, LCPrimaryIconNameForBundleURL(url));
+    if(!image) return nil;
+    if(!hasBorder) return image;
+    return LCIconSystemCornerImage(image);
+}
+
+// IconServices-rendered icon, or nil when IconServices
+// produces nothing. applyMask asks IconServices for its
+// masked home-screen rendering; without it the square
+// composed artwork comes back full-bleed.
+static UIImage* LCIconServicesImage(NSURL* url, GeneratedIconStyle style, BOOL applyMask) {
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
         iconsNeedToGenerateOriginalIcon = [NSMutableSet new];
@@ -430,7 +667,7 @@ static UIImage* LCFallbackIconForBundleURL(NSURL* url, BOOL hasBorder) {
     // a visible white inset frame. The mask alone
     // gives the clean home-screen look.
     descriptor.drawBorder = NO;
-    descriptor.shouldApplyMask = hasBorder;
+    descriptor.shouldApplyMask = applyMask;
     
     if(style == Original) {
         [iconsNeedToGenerateOriginalIcon addObject:icon];
@@ -444,12 +681,63 @@ static UIImage* LCFallbackIconForBundleURL(NSURL* url, BOOL hasBorder) {
     }
 
     if(!imageRef) {
-        // IconServices could not produce an image for this bundle;
-        // fall back to extracting the icon from its Assets.car.
-        return LCFallbackIconForBundleURL(url, hasBorder);
+        return nil;
     }
 
     return [UIImage imageWithCGImage:imageRef];
+}
+
+@implementation UIImage(LiveContainer)
+
++ (instancetype)generateIconForBundleURL:(NSURL*)url style:(GeneratedIconStyle)style hasBorder:(BOOL)hasBorder {
+    UIImage* image = LCIconServicesImage(url, style, hasBorder);
+    if(image) return image;
+    // IconServices could not produce an image for this bundle;
+    // fall back to extracting the icon from its Assets.car.
+    return LCFallbackIconForBundleURL(url, hasBorder);
+}
+
+// The guest's own icon artwork from its bundle, with only
+// the system squircle corner applied. IconServices renders
+// its masked output with the artwork inset inside a baked
+// shadow margin, which reads as a dark ring around dark
+// icons; the raw bundle art has no such margin. Raw routes
+// first (loose icon files, then the asset catalog in the
+// requested appearance); IconServices only when the bundle
+// yields no usable raw art — its unmasked square output
+// first, its masked rendering last.
++ (instancetype)rawIconForBundleURL:(NSURL*)url isDarkIcon:(BOOL)isDarkIcon {
+    UIImage* raw = nil;
+    NSString* source = nil;
+    if(!isDarkIcon) {
+        raw = LCRawIconFromLooseFiles(url);
+        source = @"loose";
+        if(!raw) {
+            raw = LCRawIconFromCatalog(url, NO);
+            source = @"catalog";
+        }
+    } else {
+        raw = LCRawIconFromCatalog(url, YES);
+        source = @"catalog-dark";
+    }
+    if(raw) {
+        NSLog(@"LCIcon raw: %@ dark=%d source=%@", url.lastPathComponent, isDarkIcon, source);
+        return LCIconSystemCornerImage(raw);
+    }
+    UIImage* unmasked = LCIconServicesImage(url, isDarkIcon ? Dark : Light, NO);
+    if(unmasked) {
+        NSLog(@"LCIcon raw: %@ dark=%d source=iconservices-unmasked", url.lastPathComponent, isDarkIcon);
+        return LCIconSystemCornerImage(unmasked);
+    }
+    if(isDarkIcon) {
+        raw = LCRawIconFromLooseFiles(url) ?: LCRawIconFromCatalog(url, NO);
+        if(raw) {
+            NSLog(@"LCIcon raw: %@ dark=%d source=raw-light", url.lastPathComponent, isDarkIcon);
+            return LCIconSystemCornerImage(raw);
+        }
+    }
+    NSLog(@"LCIcon raw: %@ dark=%d source=iconservices-masked", url.lastPathComponent, isDarkIcon);
+    return LCIconServicesImage(url, isDarkIcon ? Dark : Light, YES);
 }
 
 @end

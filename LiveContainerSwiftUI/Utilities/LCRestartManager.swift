@@ -26,7 +26,7 @@ enum LCRestartManager {
     private static func clearCaches(apps: [LCAppModel]) {
         let fm = FileManager.default
 
-        // Guest icon disk caches (LCAppIconLightV2/DarkV2 in each bundle).
+        // Guest icon disk caches (LCAppIconLightV3/DarkV3 in each bundle).
         for app in apps {
             app.appInfo.clearIconCache()
         }

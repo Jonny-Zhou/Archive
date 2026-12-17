@@ -28,6 +28,20 @@ struct LCSourceAppDetailView: View {
     let onInstall: (PendingInstall) -> Void
     let onOpen: (LCAppModel) -> Void
     var onShowQueued: () -> Void = {}
+    /// This app's update is ignored (see
+    /// LCIgnoredUpdatesStore): the header button
+    /// reads 已忽略， muted and inert, and the
+    /// secondary button offers 取消忽略.
+    var isUpdateIgnored: Bool = false
+    /// Toggles the ignored record for this app's
+    /// update; nil (non-update states) hides the
+    /// secondary button.
+    var onToggleIgnore: (() -> Void)? = nil
+
+    private var isIgnoredUpdate: Bool {
+        if case .update = installState { return isUpdateIgnored }
+        return false
+    }
 
     private func install(version: AltStoreSourceAppVersion) {
         var pending = PendingInstall(
@@ -289,10 +303,37 @@ struct LCSourceAppDetailView: View {
                         githubButton(url: githubURL)
                     }
                 }
+                if case .update = installState, onToggleIgnore != nil {
+                    ignoreVersionButton
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .frame(minHeight: 100)
+    }
+
+    /// 忽略此版本 / 已忽略此版本 · 取消忽略：
+    /// records (or drops) the ignored target
+    /// version in the shared store; a newer
+    /// version later re-prompts on its own.
+    private var ignoreVersionButton: some View {
+        Button {
+            onToggleIgnore?()
+        } label: {
+            Label(
+                isIgnoredUpdate
+                    ? "\("lc.sources.detail.ignoredVersion".loc) · \("lc.sources.unignoreUpdate".loc)"
+                    : "lc.sources.detail.ignoreVersion".loc,
+                systemImage: isIgnoredUpdate ? "bell" : "bell.slash"
+            )
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 6)
+            .background(Capsule().fill(Color(uiColor: .quaternarySystemFill)))
+        }
+        .buttonStyle(BasicButtonStyle())
     }
 
     private var actionTitle: String {
@@ -311,14 +352,17 @@ struct LCSourceAppDetailView: View {
         if let latestVersion {
             LCInstallCapsule(
                 queued: queuedInstall,
-                title: actionTitle,
-                fillColor: primaryColor ?? Color(uiColor: .tertiarySystemFill),
-                textColor: primaryColor == nil ? .accentColor : .white,
+                title: isIgnoredUpdate ? "lc.sources.ignored".loc : actionTitle,
+                fillColor: isIgnoredUpdate && queuedInstall == nil ? Color.gray : (primaryColor ?? Color(uiColor: .tertiarySystemFill)),
+                textColor: isIgnoredUpdate && queuedInstall == nil ? .white : (primaryColor == nil ? .accentColor : .white),
                 height: 34,
                 font: .headline.bold(),
                 onTap: {
                     if queuedInstall != nil {
                         onShowQueued()
+                    } else if isIgnoredUpdate {
+                        // Ignored update: inert until
+                        // 取消忽略 below re-enables it.
                     } else if case .open(let model) = installState {
                         onOpen(model)
                     } else if let mergedTargetVariant, mergedTargetVariant.app.latestVersion != nil {

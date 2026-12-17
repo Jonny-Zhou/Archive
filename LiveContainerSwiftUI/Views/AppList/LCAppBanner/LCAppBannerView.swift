@@ -99,6 +99,16 @@ final class LCAppBannerRootView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        // Squircle shadow path for the icon: the shadow
+        // follows the system corner shape instead of the
+        // image alpha, so scrolling never re-renders it.
+        let iconFrame = iconImageView.frame
+        if !iconFrame.isEmpty {
+            iconImageView.layer.shadowPath = UIBezierPath(
+                roundedRect: iconImageView.bounds,
+                cornerRadius: iconFrame.width * 0.2237
+            ).cgPath
+        }
     }
 
     override func accessibilityActivate() -> Bool {
@@ -130,10 +140,16 @@ final class LCAppBannerRootView: UIView {
 
         iconImageView.translatesAutoresizingMaskIntoConstraints = false
         iconImageView.contentMode = .scaleAspectFit
-        // Native icon: the IconServices image fills
-        // the frame as-is — no corner clipping, no
-        // crop, no added shadow (the image carries
-        // its own baked mask and shadow).
+        // The guest's own bundle artwork with only the
+        // system squircle corner (applied at generation):
+        // no crop, no rim, nothing baked in. The soft
+        // shadow is the layer's, shaped by the squircle
+        // path set in layoutSubviews — the same lift the
+        // home screen gives its icons.
+        iconImageView.layer.shadowColor = UIColor.black.cgColor
+        iconImageView.layer.shadowOpacity = 0.22
+        iconImageView.layer.shadowRadius = 2.5
+        iconImageView.layer.shadowOffset = CGSize(width: 0, height: 1)
         iconImageView.isAccessibilityElement = false
 
         configureLabel(nameLabel, font: .systemFont(ofSize: 16, weight: .bold))
@@ -430,11 +446,10 @@ final class LCAppBannerRootView: UIView {
         setNeedsLayout()
     }
 
-    /// Corner radius matching the IconServices
-    /// image's own baked squircle (0.2237 of the
-    /// side), used only to shape the signing
-    /// overlay and the context-menu preview path —
-    /// the icon art itself is never clipped.
+    /// The system squircle corner radius (0.2237 of
+    /// the side), used to shape the signing overlay
+    /// and the context-menu preview path to the
+    /// icon's corner.
     private var iconCornerRadius: CGFloat {
         layout.iconSize * 0.2237
     }
@@ -452,17 +467,17 @@ final class LCAppBannerRootView: UIView {
     /// lazily decoded); preparing once per
     /// icon/layout/scale — the renderer draw decodes
     /// and scales in one pass — leaves the scroll
-    /// path with a plain texture. The art is native:
-    /// the IconServices image drawn as-is, filling
-    /// the frame with its own baked mask and
-    /// shadow — no content crop, no re-masking.
+    /// path with a plain texture. The art is the
+    /// guest's own bundle icon with only the system
+    /// squircle corner, drawn as-is: no content
+    /// crop, no rim, nothing baked in.
     private func applyPreparedIcon() {
         guard let icon = currentIcon else {
             iconImageView.image = nil
             return
         }
         let scale = traitCollection.displayScale > 0 ? traitCollection.displayScale : UIScreen.main.scale
-        let key = "v4|\(ObjectIdentifier(icon))|\(layout.iconSize)|\(scale)"
+        let key = "v5|\(ObjectIdentifier(icon))|\(layout.iconSize)|\(scale)"
         guard key != preparedIconKey else {
             return
         }

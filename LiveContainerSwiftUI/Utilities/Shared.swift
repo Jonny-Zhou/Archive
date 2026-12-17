@@ -234,6 +234,43 @@ struct LCInstallCapsule: View {
     }
 }
 
+/// Ignored-update store: bundle identifier
+/// (lowercased) → the target version the user
+/// chose to skip. An update whose target version
+/// is that version or older stays ignored (muted
+/// 已忽略 capsule, excluded from the 更新 count,
+/// 全部更新 and the update badges, but still
+/// listed); a newer target version re-prompts as
+/// a normal update. Persisted in standard
+/// defaults so the sources list and the detail
+/// page share one set.
+enum LCIgnoredUpdatesStore {
+    static let defaultsKey = "LCIgnoredUpdates"
+
+    static func load() -> [String: String] {
+        UserDefaults.standard.dictionary(forKey: defaultsKey) as? [String: String] ?? [:]
+    }
+
+    static func save(_ ignored: [String: String]) {
+        UserDefaults.standard.set(ignored, forKey: defaultsKey)
+    }
+
+    static func isIgnored(bundleID: String, targetVersion: String?, in map: [String: String]) -> Bool {
+        guard let targetVersion,
+              let ignoredVersion = map[bundleID.lowercased()] else {
+            return false
+        }
+        // Newer than the ignored version re-prompts;
+        // equal or older stays ignored. Uncomparable
+        // versions (commit hashes) fall back to an
+        // exact string match.
+        guard let order = LCVersionCompare.compare(targetVersion, ignoredVersion) else {
+            return targetVersion == ignoredVersion
+        }
+        return order != .orderedDescending
+    }
+}
+
 class SharedModel: ObservableObject {
     @Published var selectedTab: LCTabIdentifier = .apps
     /// Pending "show 软件源 → 下载" request. Install

@@ -786,8 +786,11 @@ static UIImage* LCGuestAlternateIconImage(NSString* key, NSDictionary* entry) {
 
     if(!error) {
         // drop LiveContainer's cached icons so they are regenerated with the new icon
-        [fm removeItemAtPath:[dir stringByAppendingPathComponent:@"LCAppIconLight.png"] error:nil];
-        [fm removeItemAtPath:[dir stringByAppendingPathComponent:@"LCAppIconDark.png"] error:nil];
+        for(NSString* cacheName in @[@"LCAppIconLightV3.png", @"LCAppIconDarkV3.png",
+                                     @"LCAppIconLightV2.png", @"LCAppIconDarkV2.png",
+                                     @"LCAppIconLight.png", @"LCAppIconDark.png"]) {
+            [fm removeItemAtPath:[dir stringByAppendingPathComponent:cacheName] error:nil];
+        }
     }
     dispatch_async(dispatch_get_main_queue(), ^{
         if(completion) completion(error);

@@ -226,18 +226,9 @@ static void LCClearSigningInProgress(void) {
     if(!image || !hasBorder) {
         return image;
     }
-    CGSize size = image.size;
-    UIGraphicsImageRendererFormat* format = [UIGraphicsImageRendererFormat preferredFormat];
-    format.scale = 1;
-    UIGraphicsImageRenderer* renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size format:format];
-    return [renderer imageWithActions:^(UIGraphicsImageRendererContext * _Nonnull context) {
-        CGRect rect = CGRectMake(0, 0, size.width, size.height);
-        CGFloat radius = size.width * 0.2237;
-        UIBezierPath* mask = [UIBezierPath bezierPathWithRoundedRect:rect cornerRadius:radius];
-        [mask addClip];
-        [image drawInRect:rect];
-        // No border stroke (white frame once baked).
-    }];
+    // Only the system squircle corner; the alternate icon
+    // file is the guest's own raw artwork.
+    return LCIconSystemCornerImage(image);
 }
 
 - (UIImage*)iconIsDarkIcon:(BOOL)isDarkIcon {
@@ -249,17 +240,18 @@ static void LCClearSigningInProgress(void) {
     }
     
     // check if icon is cached on disk
-    // V2 cache: V1 icons carry the IconServices
-    // border stroke that showed as a white frame;
-    // regenerate borderless and drop the V1 files.
+    // V3 cache: V2 icons are IconServices renderings whose
+    // inset artwork and baked shadow margin read as a dark
+    // ring; V3 is the bundle's own raw artwork with only
+    // the system corner. Drop the older files.
     UIImage* uiIcon;
     NSString* cachedIconPath;
     if(isDarkIcon) {
-        cachedIconPath = [_bundlePath stringByAppendingPathComponent:@"LCAppIconDarkV2.png"];
+        cachedIconPath = [_bundlePath stringByAppendingPathComponent:@"LCAppIconDarkV3.png"];
     } else {
-        cachedIconPath = [_bundlePath stringByAppendingPathComponent:@"LCAppIconLightV2.png"];
+        cachedIconPath = [_bundlePath stringByAppendingPathComponent:@"LCAppIconLightV3.png"];
     }
-    for(NSString* legacyName in @[@"LCAppIconLight.png", @"LCAppIconDark.png"]) {
+    for(NSString* legacyName in @[@"LCAppIconLight.png", @"LCAppIconDark.png", @"LCAppIconLightV2.png", @"LCAppIconDarkV2.png"]) {
         NSString* legacyPath = [_bundlePath stringByAppendingPathComponent:legacyName];
         if([NSFileManager.defaultManager fileExistsAtPath:legacyPath]) {
             [NSFileManager.defaultManager removeItemAtPath:legacyPath error:nil];
@@ -276,7 +268,7 @@ static void LCClearSigningInProgress(void) {
     if(!uiIcon) {
         uiIcon = [self selectedAlternateIconWithBorder:YES];
         if(!uiIcon) {
-            uiIcon = [UIImage generateIconForBundleURL:[NSURL fileURLWithPath:_bundlePath] style:isDarkIcon hasBorder:YES];
+            uiIcon = [UIImage rawIconForBundleURL:[NSURL fileURLWithPath:_bundlePath] isDarkIcon:isDarkIcon];
         }
         saveCGImage([uiIcon CGImage], cachedIconUrl);
     }
@@ -293,10 +285,11 @@ static void LCClearSigningInProgress(void) {
 }
 
 - (void)clearIconCache {
-    NSString* lightModeIconPath = [_bundlePath stringByAppendingPathComponent:@"LCAppIconLightV2.png"];
-    NSString* darkModeIconPath = [_bundlePath stringByAppendingPathComponent:@"LCAppIconDarkV2.png"];
-    [NSFileManager.defaultManager removeItemAtPath:lightModeIconPath error:nil];
-    [NSFileManager.defaultManager removeItemAtPath:darkModeIconPath error:nil];
+    for(NSString* name in @[@"LCAppIconLightV3.png", @"LCAppIconDarkV3.png",
+                            @"LCAppIconLightV2.png", @"LCAppIconDarkV2.png",
+                            @"LCAppIconLight.png", @"LCAppIconDark.png"]) {
+        [NSFileManager.defaultManager removeItemAtPath:[_bundlePath stringByAppendingPathComponent:name] error:nil];
+    }
     [self setCachedColor:nil];
     [self setCachedColorDark:nil];
     _cachedIcon = nil;
