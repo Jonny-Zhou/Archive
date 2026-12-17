@@ -1,0 +1,56 @@
+name: 归档 zContainer_ZC
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - .github/workflows/archive-zcontainer-zc.yml
+
+permissions:
+  contents: write
+
+concurrency:
+  group: archive-zcontainer-zc
+  cancel-in-progress: false
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出归档仓
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 拉取 ZC 历史并写入归档分支
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          git remote add zc-source https://github.com/Jonny-Zhou/zContainer.git 2>/dev/null || git remote set-url zc-source https://github.com/Jonny-Zhou/zContainer.git
+
+          git fetch --prune zc-source \
+            '+refs/heads/*:refs/remotes/zc-source/*' \
+            '+refs/tags/*:refs/zc-source-tags/*'
+
+          git push --force origin refs/remotes/zc-source/zcontainer:refs/heads/zContainer_ZC
+
+          while IFS= read -r ref; do
+            branch="${ref#refs/remotes/zc-source/}"
+            if [ "$branch" != "zcontainer" ]; then
+              git push --force origin "$ref:refs/heads/zContainer_ZC-$branch"
+            fi
+          done < <(git for-each-ref --format='%(refname)' refs/remotes/zc-source)
+
+          while IFS= read -r ref; do
+            tag="${ref#refs/zc-source-tags/}"
+            git push --force origin "$ref:refs/tags/zContainer_ZC/$tag"
+          done < <(git for-each-ref --format='%(refname)' refs/zc-source-tags)
+
+          source_sha="$(git rev-parse refs/remotes/zc-source/zcontainer)"
+          remote_sha="$(git ls-remote origin refs/heads/zContainer_ZC | awk '{print $1}')"
+          echo "zc_zcontainer=$source_sha"
+          echo "archive_branch=$remote_sha"
+          test "$source_sha" = "$remote_sha"
