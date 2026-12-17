@@ -19,44 +19,28 @@ jobs:
   import:
     runs-on: ubuntu-latest
     steps:
-      - name: 检出归档仓
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: 拉取 ZC 历史并写入归档分支
+      - name: 归档历史到分支
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-
-          git remote add zc-source https://github.com/Jonny-Zhou/zContainer.git 2>/dev/null || git remote set-url zc-source https://github.com/Jonny-Zhou/zContainer.git
-
-          git fetch --prune zc-source \
-            '+refs/heads/*:refs/remotes/zc-source/*' \
-            '+refs/tags/*:refs/zc-source-tags/*'
-
-          # ZC 项目主线在 zcontainer 分支。
-
           pip install --quiet git-filter-repo
+          DEST="https://x-access-token:${GH_TOKEN}@github.com/Jonny-Zhou/Jonny-Archive.git"
+
+          git clone --bare https://github.com/Jonny-Zhou/zContainer.git src.git
+          cd src.git
+          src_count=$(git rev-list --count refs/heads/zcontainer)
           git filter-repo --force --path-rename .github/workflows:.github/workflows-archived
-          git push --force origin refs/remotes/zc-source/zcontainer:refs/heads/zContainer_ZC
-
-          while IFS= read -r ref; do
-            branch="${ref#refs/remotes/zc-source/}"
-            if [ "$branch" != "zcontainer" ]; then
-              git push --force origin "$ref:refs/heads/zContainer_ZC-$branch"
-            fi
-          done < <(git for-each-ref --format='%(refname)' refs/remotes/zc-source)
-
-          while IFS= read -r ref; do
-            tag="${ref#refs/zc-source-tags/}"
-            git push --force origin "$ref:refs/tags/zContainer_ZC/$tag"
-          done < <(git for-each-ref --format='%(refname)' refs/zc-source-tags)
-
-          source_sha="$(git rev-parse refs/remotes/zc-source/zcontainer)"
-          remote_sha="$(git ls-remote origin refs/heads/zContainer_ZC | awk '{print $1}')"
-          count="$(git rev-list --count refs/remotes/zc-source/zcontainer)"
-          echo "zc_zcontainer=$source_sha"
-          echo "archive_branch=$remote_sha"
-          echo "zc_commits=$count"
-          echo "filtered: source=$source_sha archive=$remote_sha"
+          arc_count=$(git rev-list --count refs/heads/zcontainer)
+          echo "counts: source=$src_count archive=$arc_count"
+          test "$src_count" = "$arc_count"
+          git push --force "$DEST" refs/heads/zcontainer:refs/heads/zContainer_ZC
+          for ref in $(git for-each-ref --format='%(refname)' refs/heads); do
+            b=${ref#refs/heads/}
+            if [ "$b" != "zcontainer" ]; then git push --force "$DEST" "$ref:refs/heads/zContainer_ZC-$b"; fi
+          done
+          for ref in $(git for-each-ref --format='%(refname)' refs/tags); do
+            t=${ref#refs/tags/}
+            git push --force "$DEST" "$ref:refs/tags/zContainer_ZC/$t"
+          done
