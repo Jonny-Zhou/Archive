@@ -14,11 +14,14 @@
 //  and costs nothing. Appearing, the scene becoming
 //  active again, and this window becoming key again
 //  also ask the store to pick up a wallpaper written
-//  outside it (LCDesktop writes the files directly),
-//  and every store commit rebuilds the picture stack
-//  by revision, so a change made there shows here the
-//  moment the desktop goes away — no relaunch, no tab
-//  switch.
+//  outside it (LCDesktop writes the files directly).
+//  The picture crossfades by revision when the store
+//  commits a change, while the video player keeps a
+//  stable identity across commits: an unchanged video
+//  is never rebuilt (returning from the desktop just
+//  resumes it, frame intact), and a changed one is
+//  pre-rolled beside the playing one and swapped in
+//  on its first frame, so neither path flashes.
 //
 
 import AVFoundation
@@ -38,16 +41,12 @@ struct LCWallpaperBackgroundView: View {
     /// Whether the video's first frame is on screen, so
     /// the poster under it can leave the hierarchy
     /// instead of being composited under an opaque video
-    /// for as long as it plays.
+    /// for as long as it plays. Reset only when the
+    /// video itself changes (its URL or revision), never
+    /// on a plain picture commit: the player survives
+    /// those, and resetting would flash the poster over
+    /// a video that never stopped.
     @State private var isPosterHidden = false
-
-    /// Bumped just after the LCDesktop desktop goes
-    /// away. A wallpaper commit landing while the
-    /// desktop covers this tab can leave the rebuilt
-    /// stack unpainted until the next tab switch;
-    /// folding this into the stack's identity forces
-    /// one more rebuild once the tab is uncovered.
-    @State private var repaintTick = 0
 
     var body: some View {
         let isDimmed = wallpaper.isCustom && wallpaper.dimsInDarkMode && colorScheme == .dark
@@ -58,9 +57,20 @@ struct LCWallpaperBackgroundView: View {
                 if let image = wallpaper.image {
                     ZStack {
                         if wallpaper.videoURL == nil || !isPosterHidden {
+                            // The picture alone carries the
+                            // revision identity: a commit
+                            // crossfades old picture into new
+                            // (a reload landing while the
+                            // desktop covers this tab still
+                            // repaints the moment it goes
+                            // away, no tab switch needed),
+                            // while the video view below
+                            // keeps its identity and player.
                             Image(uiImage: image)
                                 .resizable()
                                 .scaledToFill()
+                                .id(wallpaper.wallpaperRevision)
+                                .transition(.opacity)
                         }
 
                         if let videoURL = wallpaper.videoURL {
@@ -76,18 +86,10 @@ struct LCWallpaperBackgroundView: View {
                         Color.black
                             .opacity(isDimmed ? LCWallpaperStore.dimming : 0)
                     }
-                    // A new wallpaper rebuilds this stack
-                    // outright: the store bumps the revision
-                    // on every commit, so a reload landing
-                    // while the desktop covers this tab
-                    // still repaints the moment the desktop
-                    // goes away, with no tab switch needed.
-                    // The transition crossfades old into new.
-                    .id("\(wallpaper.wallpaperRevision)-\(repaintTick)")
-                    .transition(.opacity)
                 }
             }
             .clipped()
+            .animation(LCWallpaperStore.modeChange, value: wallpaper.wallpaperRevision)
             .animation(LCWallpaperStore.modeChange, value: wallpaper.image)
             .animation(LCWallpaperStore.modeChange, value: wallpaper.videoURL)
             .animation(LCWallpaperStore.modeChange, value: isDimmed)
@@ -109,31 +111,18 @@ struct LCWallpaperBackgroundView: View {
             .onChange(of: wallpaper.videoRevision) { _ in
                 isPosterHidden = false
             }
-            .onChange(of: wallpaper.wallpaperRevision) { _ in
-                // The rebuilt stack's player starts over,
-                // so its poster shows until the first
-                // frame lands again.
-                isPosterHidden = false
-            }
             .onReceive(NotificationCenter.default.publisher(for: UIWindow.didBecomeKeyNotification)) { _ in
                 // This window is frontmost again (the
                 // desktop went away, a guest closed):
                 // re-check the files in case a change
                 // landed while it was covered. The stamp
-                // check makes this free when nothing moved.
+                // check makes this free when nothing moved,
+                // and the store's own desktop-hidden
+                // listener covers the desktop path, so no
+                // rebuild is forced here: an unchanged
+                // wallpaper must come back exactly as it
+                // was, player and frame intact.
                 wallpaper.reloadIfChanged()
-            }
-            .onReceive(NotificationCenter.default.publisher(for: Notification.Name("LCDDesktopDidHide"))) { _ in
-                // The desktop went away (the module posts
-                // this in-process). Rebuild the picture
-                // stack once the exit animation has
-                // uncovered this tab, so a wallpaper
-                // committed under the desktop paints
-                // without waiting for a tab switch.
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                    repaintTick += 1
-                    LCDebugLog.append("LCWallpaperReload.log", "background repaint tick=\(repaintTick) revision=\(wallpaper.wallpaperRevision)")
-                }
             }
     }
 }
@@ -142,10 +131,16 @@ struct LCWallpaperBackgroundView: View {
 /// layer stays invisible until its first frame is ready,
 /// so the poster under it shows instead of a black flash;
 /// once that frame is ready the poster is told it can go.
-/// Playback pauses the moment the video can't be seen:
-/// `isPlaying` turning false, a guest window or the
-/// LCDesktop desktop covering it, or its window stopping
-/// being the key one.
+/// A replacement video is pre-rolled on a second layer
+/// beside the playing one and swapped in on its first
+/// frame, so changing the video never drops back to the
+/// poster (or black) in between. Playback pauses the
+/// moment the video can't be seen: `isPlaying` turning
+/// false, a guest window or the LCDesktop desktop
+/// covering it, or its window stopping being the key
+/// one. Pausing keeps the last frame on the layer, so
+/// resuming — returning from the desktop above all —
+/// continues seamlessly with no rebuild and no flash.
 struct LCWallpaperVideoView: UIViewRepresentable {
     let url: URL
     let isPlaying: Bool
@@ -175,9 +170,46 @@ struct LCWallpaperVideoView: UIViewRepresentable {
     }
 
     final class Coordinator {
+        /// One playing (or pre-rolling) video: its player,
+        /// looper, and layer, with the readiness of its
+        /// first frame. The coordinator holds at most two:
+        /// the one on screen and the one pre-rolling to
+        /// replace it.
+        private final class PlayerSlot {
+            let player: AVQueuePlayer
+            let looper: AVPlayerLooper
+            let layer: AVPlayerLayer
+            var itemObservation: NSKeyValueObservation?
+            var layerObservation: NSKeyValueObservation?
+            var isItemReady = false
+            var isLayerReady = false
+            var didReportFirstFrame = false
+
+            init(player: AVQueuePlayer, looper: AVPlayerLooper, layer: AVPlayerLayer) {
+                self.player = player
+                self.looper = looper
+                self.layer = layer
+            }
+
+            func tearDown() {
+                itemObservation?.invalidate()
+                layerObservation?.invalidate()
+                itemObservation = nil
+                layerObservation = nil
+                player.pause()
+                player.removeAllItems()
+                layer.player = nil
+                layer.removeFromSuperlayer()
+            }
+        }
+
         private weak var view: LCWallpaperPlayerView?
-        private var player: AVQueuePlayer?
-        private var looper: AVPlayerLooper?
+        /// The slot on screen. Nil until the first load.
+        private var current: PlayerSlot?
+        /// A replacement pre-rolling beside `current`,
+        /// swapped in on its first frame. Nil when no
+        /// replacement is pending.
+        private var incoming: PlayerSlot?
         private var url: URL?
         private var revision = -1
         private var onFirstFrame: (() -> Void)?
@@ -195,19 +227,16 @@ struct LCWallpaperVideoView: UIViewRepresentable {
         /// Whether this view sits in the key window.
         private var isInKeyWindow = true
 
-        private var layerReadyObservation: NSKeyValueObservation?
-        private var itemReadyObservation: NSKeyValueObservation?
-        private var isItemReady = false
-        private var isLayerReady = false
-        private var didReportFirstFrame = false
-
         private var coverageTimer: Timer?
         private var windowObservers: [NSObjectProtocol] = []
 
         func attach(to view: LCWallpaperPlayerView, url: URL, isPlaying: Bool, revision: Int, onFirstFrame: @escaping () -> Void) {
             self.view = view
-            view.isOpaque = true
-            view.backgroundColor = .black
+            // Clear, so the poster under this view shows
+            // until the first frame lands; the player
+            // layers themselves are opaque.
+            view.isOpaque = false
+            view.backgroundColor = .clear
             registerDesktopNotifications()
             registerWindowNotifications()
             startCoveragePolling()
@@ -217,6 +246,12 @@ struct LCWallpaperVideoView: UIViewRepresentable {
         func update(url: URL, isPlaying: Bool, revision: Int, onFirstFrame: @escaping () -> Void) {
             self.onFirstFrame = onFirstFrame
             wantsPlayback = isPlaying
+            // Only a new video (another file, or the file
+            // replaced at the same path) loads anything.
+            // Every other update — a desktop exit above
+            // all — just re-applies playback to the
+            // player already on screen, whose layer kept
+            // its last frame while paused.
             if url != self.url || revision != self.revision {
                 self.url = url
                 self.revision = revision
@@ -237,28 +272,29 @@ struct LCWallpaperVideoView: UIViewRepresentable {
                 CFNotificationCenterGetDarwinNotifyCenter(),
                 Unmanaged.passUnretained(self).toOpaque()
             )
-            layerReadyObservation?.invalidate()
-            layerReadyObservation = nil
-            itemReadyObservation?.invalidate()
-            itemReadyObservation = nil
-            looper = nil
-            player?.pause()
-            player?.removeAllItems()
-            view?.playerLayer.player = nil
-            player = nil
+            current?.tearDown()
+            incoming?.tearDown()
+            current = nil
+            incoming = nil
             url = nil
             onFirstFrame = nil
         }
 
+        /// Pre-rolls `url` on a fresh layer above the one
+        /// on screen. The playing video is untouched
+        /// until the new one's first frame is ready; then
+        /// the new layer fades in over it and the old
+        /// slot is torn down — one transition, no poster
+        /// or black in between. With nothing on screen
+        /// yet, the new layer fades in over the poster.
         private func load(_ url: URL) {
             guard let view else {
                 return
             }
-            layerReadyObservation?.invalidate()
-            itemReadyObservation?.invalidate()
-            isItemReady = false
-            isLayerReady = false
-            didReportFirstFrame = false
+            // A replacement already pre-rolling is stale
+            // the moment a newer one is asked for.
+            incoming?.tearDown()
+            incoming = nil
 
             let item = AVPlayerItem(url: url)
             // Never decode more picture than the screen
@@ -271,8 +307,17 @@ struct LCWallpaperVideoView: UIViewRepresentable {
             // recover on its own schedule; the looper
             // keeps the next pass queued.
             player.automaticallyWaitsToMinimizeStalling = false
-            looper = AVPlayerLooper(player: player, templateItem: item)
-            self.player = player
+            let looper = AVPlayerLooper(player: player, templateItem: item)
+
+            let layer = AVPlayerLayer(player: player)
+            layer.frame = view.bounds
+            layer.videoGravity = .resizeAspectFill
+            layer.isOpaque = true
+            layer.opacity = 0
+            view.layer.addSublayer(layer)
+
+            let slot = PlayerSlot(player: player, looper: looper, layer: layer)
+            incoming = slot
 
             // The looper plays copies of the template, so
             // readiness is read from the item it put in
@@ -280,56 +325,76 @@ struct LCWallpaperVideoView: UIViewRepresentable {
             // for display is the other half of "first
             // frame".
             if let currentItem = player.currentItem {
-                itemReadyObservation = currentItem.observe(\.status, options: [.initial, .new]) { [weak self] observedItem, _ in
+                slot.itemObservation = currentItem.observe(\.status, options: [.initial, .new]) { [weak self, weak slot] observedItem, _ in
                     guard observedItem.status == .readyToPlay else {
                         return
                     }
                     DispatchQueue.main.async {
-                        self?.isItemReady = true
-                        self?.reportFirstFrameIfReady()
+                        slot?.isItemReady = true
+                        if let slot {
+                            self?.slotBecameReady(slot)
+                        }
                     }
                 }
             } else {
                 // No item to watch: the layer's word is
                 // enough, since a frame ready for display
                 // means its item was ready to play.
-                isItemReady = true
+                slot.isItemReady = true
             }
-
-            let layer = view.playerLayer
-            layer.player = player
-            layer.videoGravity = .resizeAspectFill
-            layer.isOpaque = true
-            layer.opacity = 0
-            layerReadyObservation = layer.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak self] observedLayer, _ in
+            slot.layerObservation = layer.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak self, weak slot] observedLayer, _ in
                 guard observedLayer.isReadyForDisplay else {
                     return
                 }
                 DispatchQueue.main.async {
-                    CATransaction.begin()
-                    CATransaction.setAnimationDuration(0.3)
-                    observedLayer.opacity = 1
-                    CATransaction.commit()
-                    self?.isLayerReady = true
-                    self?.reportFirstFrameIfReady()
+                    slot?.isLayerReady = true
+                    if let slot {
+                        self?.slotBecameReady(slot)
+                    }
                 }
             }
             applyPlayback()
         }
 
-        private func reportFirstFrameIfReady() {
-            guard isItemReady, isLayerReady, !didReportFirstFrame else {
+        /// A slot's first frame is ready. If it's the
+        /// pre-rolling replacement, fade it in over
+        /// whatever is on screen (the old video, or the
+        /// poster on first load) and make it current;
+        /// the poster is told it can go once the fade
+        /// lands.
+        private func slotBecameReady(_ slot: PlayerSlot) {
+            guard slot.isItemReady, slot.isLayerReady, slot === incoming else {
                 return
             }
-            didReportFirstFrame = true
-            onFirstFrame?()
+            incoming = nil
+            let replaced = current
+            current = slot
+            slot.layerObservation?.invalidate()
+            slot.layerObservation = nil
+            slot.itemObservation?.invalidate()
+            slot.itemObservation = nil
+            CATransaction.begin()
+            CATransaction.setAnimationDuration(0.25)
+            CATransaction.setCompletionBlock { [weak self, weak slot] in
+                replaced?.tearDown()
+                guard let self, let slot, slot === self.current, !slot.didReportFirstFrame else {
+                    return
+                }
+                slot.didReportFirstFrame = true
+                self.onFirstFrame?()
+            }
+            slot.layer.opacity = 1
+            CATransaction.commit()
+            applyPlayback()
         }
 
         private func applyPlayback() {
             if wantsPlayback, !isDesktopCovering, !isGuestCovering, isInKeyWindow {
-                player?.play()
+                current?.player.play()
+                incoming?.player.play()
             } else {
-                player?.pause()
+                current?.player.pause()
+                incoming?.player.pause()
             }
         }
 
@@ -439,15 +504,31 @@ struct LCWallpaperVideoView: UIViewRepresentable {
     }
 }
 
-/// A view whose layer is the player layer, so the video
-/// fills it with no layout of its own.
+/// A view hosting the player layers, so the video
+/// fills it with no layout of its own beyond keeping
+/// its sublayers at its bounds. A plain container
+/// layer, not a player layer: a replacement video
+/// pre-rolls on its own layer above the playing one.
+/// The settings preview plays on `playerLayer`
+/// directly; the background's coordinator adds its
+/// own layers above it and leaves it empty.
 final class LCWallpaperPlayerView: UIView {
-    override class var layerClass: AnyClass {
-        AVPlayerLayer.self
+    let playerLayer = AVPlayerLayer()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        layer.addSublayer(playerLayer)
     }
 
-    var playerLayer: AVPlayerLayer {
-        // The layer class above makes this certain.
-        layer as! AVPlayerLayer
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        layer.addSublayer(playerLayer)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        for sublayer in layer.sublayers ?? [] {
+            sublayer.frame = bounds
+        }
     }
 }

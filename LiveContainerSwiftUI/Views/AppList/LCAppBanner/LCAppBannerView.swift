@@ -33,6 +33,9 @@ final class LCAppBannerRootView: UIView {
     /// result is applied only while it still matches,
     /// so a reused cell never shows another app's size.
     private var displayedSizeCacheKey: String?
+    /// The model `displayedSizeCacheKey` was taken
+    /// for, so the stat behind it runs once per model.
+    private var sizeKeyModelID: ObjectIdentifier?
 
     private let visualBackgroundView = UIView()
     private let iconImageView = UIImageView()
@@ -105,9 +108,10 @@ final class LCAppBannerRootView: UIView {
 
         iconImageView.translatesAutoresizingMaskIntoConstraints = false
         iconImageView.contentMode = .scaleAspectFit
-        iconImageView.layer.cornerRadius = 16
-        iconImageView.layer.cornerCurve = .continuous
-        iconImageView.clipsToBounds = true
+        // No layer corner clipping: the rounded corners
+        // are baked into the prepared icon (see
+        // preparedIcon), so scrolling doesn't pay an
+        // offscreen clip pass per cell per frame.
         iconImageView.isAccessibilityElement = false
 
         configureLabel(nameLabel, font: .systemFont(ofSize: 16, weight: .bold))
@@ -251,7 +255,6 @@ final class LCAppBannerRootView: UIView {
             detailStack.isHidden = false
             gridNameLabel.isHidden = true
             gridBadgeStack.isHidden = true
-            iconImageView.layer.cornerRadius = 12
             isAccessibilityElement = true
             accessibilityTraits = .button
         case .grid:
@@ -276,13 +279,70 @@ final class LCAppBannerRootView: UIView {
             detailStack.isHidden = true
             gridNameLabel.isHidden = false
             gridBadgeStack.isHidden = false
-            iconImageView.layer.cornerRadius = iconSize * 0.22
             isAccessibilityElement = true
             accessibilityTraits = .button
         }
-        signingOverlayView.layer.cornerRadius = iconImageView.layer.cornerRadius
+        signingOverlayView.layer.cornerRadius = iconCornerRadius
+        signingOverlayView.clipsToBounds = true
+        // The baked icon corners are layout-sized;
+        // re-prepare for the new layout.
+        preparedIconKey = nil
+        applyPreparedIcon()
         invalidateIntrinsicContentSize()
         setNeedsLayout()
+    }
+
+    /// The icon's corner radius in points for the
+    /// current layout: baked into the prepared icon,
+    /// and matched by the signing overlay.
+    private var iconCornerRadius: CGFloat {
+        switch layout {
+        case .card: return 12
+        case .grid: return layout.iconSize * 0.22
+        }
+    }
+
+    /// The icon most recently passed to update(), kept
+    /// so a layout switch can re-prepare it at the new
+    /// size without another update pass.
+    private var currentIcon: UIImage?
+    /// Cache key of the prepared icon on display:
+    /// source identity, layout size, and scale.
+    private var preparedIconKey: String?
+
+    /// Shows `currentIcon` decoded at display size
+    /// with its rounded corners baked in. Icons arrive
+    /// larger than they display (and lazily decoded);
+    /// handing the raw image to the image view makes
+    /// every scroll frame resample and clip it.
+    /// Preparing once per icon/layout/scale — the
+    /// renderer draw decodes and scales in one pass —
+    /// leaves the scroll path with a plain texture.
+    private func applyPreparedIcon() {
+        guard let icon = currentIcon else {
+            iconImageView.image = nil
+            return
+        }
+        let scale = traitCollection.displayScale > 0 ? traitCollection.displayScale : UIScreen.main.scale
+        let key = "\(ObjectIdentifier(icon))|\(layout.iconSize)|\(scale)"
+        guard key != preparedIconKey else {
+            return
+        }
+        preparedIconKey = key
+        guard icon.cgImage != nil else {
+            iconImageView.image = icon
+            return
+        }
+        let side = layout.iconSize
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = scale
+        format.opaque = false
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format)
+        iconImageView.image = renderer.image { _ in
+            let rect = CGRect(x: 0, y: 0, width: side, height: side)
+            UIBezierPath(roundedRect: rect, cornerRadius: iconCornerRadius).addClip()
+            icon.draw(in: rect)
+        }
     }
 
     private func configureLabel(_ label: UILabel, font: UIFont) {
@@ -300,14 +360,29 @@ final class LCAppBannerRootView: UIView {
         traitCollection: UITraitCollection
     ) {
         let icon = appInfo.iconIsDarkIcon(darkModeIcon) ?? UIImage()
-        let mainColor = Self.extractMainHueColor(appInfo: appInfo, icon: icon, darkModeIcon: darkModeIcon)
-        let accentColor = dynamicColors ? mainColor : Self.fontColor
-        let textColor = Self.readableTextColor(for: accentColor, traitCollection: traitCollection)
 
         currentModel = model
-        displayedSizeCacheKey = layout == .card ? Self.sizeCacheKey(for: appInfo) : nil
+        // The size key costs a stat; take it once per
+        // model instead of once per update pass.
+        if layout == .card {
+            if sizeKeyModelID != ObjectIdentifier(model) {
+                sizeKeyModelID = ObjectIdentifier(model)
+                displayedSizeCacheKey = Self.sizeCacheKey(for: appInfo)
+            }
+        } else {
+            displayedSizeCacheKey = nil
+            sizeKeyModelID = nil
+        }
 
-        iconImageView.image = icon
+        currentIcon = icon
+        applyPreparedIcon()
+        // Average color from the prepared (display-size)
+        // icon: the 1x1 draw then scales a small image
+        // instead of the full-size original. Cached per
+        // app after the first extraction either way.
+        let mainColor = Self.extractMainHueColor(appInfo: appInfo, icon: iconImageView.image ?? icon, darkModeIcon: darkModeIcon)
+        let accentColor = dynamicColors ? mainColor : Self.fontColor
+        let textColor = Self.readableTextColor(for: accentColor, traitCollection: traitCollection)
         nameLabel.text = model.displayName
         nameLabel.textColor = .label
         versionLabel.textColor = textColor

@@ -15,7 +15,7 @@ struct LCAppBannerConfiguration {
 }
 
 
-final class LCAppBannerViewController: UIViewController, UIContextMenuInteractionDelegate, UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate {
+final class LCAppBannerViewController: UIViewController, UIContextMenuInteractionDelegate, UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate, UIGestureRecognizerDelegate {
         
     private let delegate: LCAppBannerDelegate
     private let bannerView = LCAppBannerRootView()
@@ -51,22 +51,40 @@ final class LCAppBannerViewController: UIViewController, UIContextMenuInteractio
         // A zero-duration long press stands in for a
         // tap recognizer so the press length is known:
         // only a short press launches, a long one is
-        // the context menu's. It doesn't cancel
-        // touches, so scrolling is unaffected.
-        // allowableMovement only guards the press
-        // before recognition, and a zero-duration
-        // press recognizes on touch-down, so scroll
-        // movement is tracked by hand in
-        // bannerPressed: travel past the slop in
-        // window coordinates (the cell rides with
-        // the finger while scrolling, so cell
-        // coordinates would not move) cancels the
-        // launch, and a scroll never launches.
+        // the context menu's. A zero-duration press
+        // recognizes on touch-down, which by default
+        // wins gesture arbitration and fails the
+        // scroll view's pan recognizer — scrolling
+        // then cannot start from a cell at all (it
+        // only worked from empty areas). The delegate
+        // below lets this recognizer run simultaneously
+        // with the pan, so the pan takes the scroll
+        // while this one merely watches: travel past
+        // the slop in window coordinates (the cell
+        // rides with the finger while scrolling, so
+        // cell coordinates would not move) cancels
+        // the launch in bannerPressed, and a scroll
+        // never launches.
         let tapGesture = UILongPressGestureRecognizer(target: self, action: #selector(bannerPressed(_:)))
         tapGesture.minimumPressDuration = 0
         tapGesture.allowableMovement = 10
         tapGesture.cancelsTouchesInView = false
+        tapGesture.delegate = self
         bannerView.addGestureRecognizer(tapGesture)
+    }
+
+    /// The cell's press recognizer runs alongside the
+    /// scroll view's pan instead of beating it: the
+    /// pan owns any drag (the list scrolls from any
+    /// starting point, icons included), and the press
+    /// only decides tap-vs-scroll by finger travel.
+    /// Other recognizers (the context menu's above
+    /// all) keep the default exclusive arbitration.
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        otherGestureRecognizer is UIPanGestureRecognizer
     }
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
@@ -79,6 +97,15 @@ final class LCAppBannerViewController: UIViewController, UIContextMenuInteractio
     deinit {
         cleanupExportTemporaryDirectory()
     }
+
+    /// What the cell last rendered, so SwiftUI's
+    /// frequent update passes (any list-level change
+    /// re-runs every visible cell's update) skip the
+    /// re-render when nothing this cell shows moved.
+    /// Re-rendering anyway — icon lookup, color work,
+    /// label and constraint churn per cell — is main
+    /// thread time taken from scrolling.
+    private var lastRenderFingerprint: String?
 
     func update(
         model: LCAppModel,
@@ -93,6 +120,21 @@ final class LCAppBannerViewController: UIViewController, UIContextMenuInteractio
             darkModeIcon: darkModeIcon,
             layout: layout
         )
+        let fingerprint = [
+            "\(ObjectIdentifier(model))",
+            "\(dynamicColors)", "\(darkModeIcon)", "\(layout)",
+            "\(traitCollection.userInterfaceStyle.rawValue)",
+            model.displayName, model.version, model.uiRemark,
+            model.uiSelectedContainer?.name ?? "",
+            "\(model.uiIsShared)", "\(model.uiIsJITNeeded)", "\(model.uiIs32bit)",
+            "\(model.uiIsLocked)", "\(model.uiIsHidden)",
+            "\(model.isSigningInProgress)",
+            model.isSigningInProgress ? "\(model.signProgress)" : ""
+        ].joined(separator: "|")
+        guard fingerprint != lastRenderFingerprint else {
+            return
+        }
+        lastRenderFingerprint = fingerprint
         refreshView()
     }
 

@@ -170,12 +170,16 @@ final class LCWallpaperStore: ObservableObject {
     /// video the wallpaper is: a photo or video set here,
     /// the default chosen, the saved one loading, and a
     /// reload picking up files written outside the store.
-    /// The background view keys its content's identity on
-    /// this, so a commit rebuilds the picture layer
-    /// outright instead of relying on the image instance
-    /// diffing — a reload that lands while the LCDesktop
-    /// desktop covers the app list otherwise leaves the
-    /// old picture on screen until the tab is switched.
+    /// The background view keys its picture's identity on
+    /// this, so a commit crossfades the picture outright
+    /// instead of relying on the image instance diffing —
+    /// a reload that lands while the LCDesktop desktop
+    /// covers the app list otherwise leaves the old
+    /// picture on screen until the tab is switched. The
+    /// video player is deliberately not keyed on it:
+    /// `videoRevision` alone says when the video itself
+    /// moved, so a picture-only commit never restarts a
+    /// playing video.
     @Published private(set) var wallpaperRevision = 0
 
     /// Whether the current video wallpaper's original
@@ -267,12 +271,28 @@ final class LCWallpaperStore: ObservableObject {
     /// when the first reload already synced.
     private var desktopHiddenRecheck: DispatchWorkItem?
 
+    /// When the last desktop-hidden signal was acted
+    /// on. One exit posts several — Darwin and local,
+    /// at the exit and again when the exit animation
+    /// lands — and they all mean the same thing, so
+    /// signals inside half a second of the last one
+    /// only push the re-check out instead of starting
+    /// another reload pass. The stamp check already
+    /// kept repeats from committing twice; this keeps
+    /// them from even re-reading.
+    private var lastDesktopHiddenSignalAt: Date?
+
     /// The desktop went away: re-read the wallpaper
     /// files now, and once more after the exit
     /// animation, when the app list is fully uncovered.
     private func desktopHiddenSignal(source: String) {
-        LCDebugLog.append("LCWallpaperReload.log", "desktop hidden signal source=\(source)")
-        reloadIfChanged()
+        let now = Date()
+        let coalesced = lastDesktopHiddenSignalAt.map { now.timeIntervalSince($0) < 0.5 } ?? false
+        lastDesktopHiddenSignalAt = now
+        LCDebugLog.append("LCWallpaperReload.log", "desktop hidden signal source=\(source) coalesced=\(coalesced)")
+        if !coalesced {
+            reloadIfChanged()
+        }
         desktopHiddenRecheck?.cancel()
         let recheck = DispatchWorkItem { [weak self] in
             LCDebugLog.append("LCWallpaperReload.log", "desktop hidden recheck source=\(source)")
@@ -717,7 +737,21 @@ final class LCWallpaperStore: ObservableObject {
             if let loaded {
                 self.image = loaded.image
                 self.videoURL = loaded.videoURL
-                if loaded.videoURL != nil {
+                // Reload the player only when the video
+                // file itself moved. A reload whose change
+                // was only the picture (or a rewrite of
+                // the same video at the same stamp) must
+                // leave the playing video alone: bumping
+                // the revision here would restart it and
+                // flash the poster over a video that never
+                // changed.
+                let previous = self.lastStamp
+                let videoMoved = previous == nil
+                    || previous?.videoName != now.videoName
+                    || previous?.videoSize != now.videoSize
+                    || previous?.videoModified != now.videoModified
+                    || previous?.mediaType != now.mediaType
+                if loaded.videoURL != nil, videoMoved {
                     self.videoRevision += 1
                 }
                 self.mediaType = loaded.videoURL == nil ? .image : .video
