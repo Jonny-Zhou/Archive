@@ -99,6 +99,12 @@ struct PendingInstall: Identifiable, Equatable {
 
 class SharedModel: ObservableObject {
     @Published var selectedTab: LCTabIdentifier = .apps
+    /// Install replace-choice alert, presented at
+    /// the tab-view level so it can appear while
+    /// the user watches progress on 软件源 → 下载
+    /// instead of the App tab.
+    let installReplaceAlert = AlertHelper<AppReplaceOption>()
+    @Published var installOptions: [AppReplaceOption] = []
     @Published var deepLink: URL?
     /// Queued installs in request order. The first entry is
     /// the one installing (or next to install); later entries

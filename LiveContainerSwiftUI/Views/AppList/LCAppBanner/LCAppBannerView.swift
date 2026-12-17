@@ -298,7 +298,7 @@ final class LCAppBannerRootView: UIView {
     private var iconCornerRadius: CGFloat {
         switch layout {
         case .card: return 12
-        case .grid: return layout.iconSize * 0.22
+        case .grid: return layout.iconSize * 0.2237
         }
     }
 
@@ -324,7 +324,7 @@ final class LCAppBannerRootView: UIView {
             return
         }
         let scale = traitCollection.displayScale > 0 ? traitCollection.displayScale : UIScreen.main.scale
-        let key = "\(ObjectIdentifier(icon))|\(layout.iconSize)|\(scale)"
+        let key = "v2|\(ObjectIdentifier(icon))|\(layout.iconSize)|\(scale)"
         guard key != preparedIconKey else {
             return
         }
@@ -339,29 +339,61 @@ final class LCAppBannerRootView: UIView {
         format.opaque = false
         let renderer = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format)
         iconImageView.image = renderer.image { ctx in
-            // Bake through a layer with the continuous
-            // corner curve instead of a Bézier clip:
-            // the circular-arc path joins its segments
-            // at each corner's 45° point, and at the
-            // grid size (60pt, radius 13.2pt = 39.6px
-            // at 3x) the fractional-pixel joins showed
-            // as a diagonal seam across the corner.
-            // The layer mask is the system's own
-            // squircle — one continuous curve, system
-            // antialiasing — so the baked icon matches
-            // a layer-clipped icon exactly, at any
-            // radius, with no seam and no double clip.
+            // Draw the raw icon art clipped by a
+            // continuous-corner mask. The mask is
+            // rendered once per size by Core Animation
+            // (the system's squircle, seam-free at
+            // fractional-pixel radii where a Bézier
+            // arc clip showed a diagonal seam), then
+            // the art itself is drawn with UIImage
+            // drawing — no layer compositing, no
+            // background fill, no border or highlight
+            // over the face. What shows is the icon's
+            // own pixels, corners transparent.
             ctx.cgContext.interpolationQuality = .high
-            let iconLayer = CALayer()
-            iconLayer.frame = CGRect(x: 0, y: 0, width: side, height: side)
-            iconLayer.contents = icon.cgImage
-            iconLayer.contentsGravity = .resizeAspectFill
-            iconLayer.contentsScale = scale
-            iconLayer.cornerRadius = iconCornerRadius
-            iconLayer.cornerCurve = .continuous
-            iconLayer.masksToBounds = true
-            iconLayer.render(in: ctx.cgContext)
+            let rect = CGRect(x: 0, y: 0, width: side, height: side)
+            if let mask = Self.cornerMask(side: side, radius: iconCornerRadius, scale: scale) {
+                ctx.cgContext.clip(to: rect, mask: mask)
+            }
+            icon.draw(in: rect)
         }
+    }
+
+    /// Continuous-corner (squircle) alpha masks,
+    /// rendered once per size/radius/scale by Core
+    /// Animation and reused by every cell. The mask
+    /// carries only shape; icon art is drawn through
+    /// it untouched.
+    private static var cornerMaskCache: [String: CGImage] = [:]
+
+    private static func cornerMask(side: CGFloat, radius: CGFloat, scale: CGFloat) -> CGImage? {
+        let key = "\(side)|\(radius)|\(scale)"
+        if let cached = cornerMaskCache[key] {
+            return cached
+        }
+        let pixels = Int((side * scale).rounded())
+        guard pixels > 0,
+              let context = CGContext(
+                data: nil, width: pixels, height: pixels,
+                bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              ) else {
+            return nil
+        }
+        context.scaleBy(x: scale, y: scale)
+        let layer = CALayer()
+        layer.frame = CGRect(x: 0, y: 0, width: side, height: side)
+        layer.backgroundColor = UIColor.white.cgColor
+        layer.cornerRadius = radius
+        layer.cornerCurve = .continuous
+        layer.masksToBounds = true
+        layer.render(in: context)
+        guard let mask = context.makeImage() else {
+            return nil
+        }
+        cornerMaskCache[key] = mask
+        return mask
     }
 
     private func configureLabel(_ label: UILabel, font: UIFont) {

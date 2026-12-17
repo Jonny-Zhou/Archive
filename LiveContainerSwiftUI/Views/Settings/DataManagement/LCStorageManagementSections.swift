@@ -226,6 +226,9 @@ struct LCStorageSummarySection: View {
 
 struct LCInstalledAppsSection: View {
     @AppStorage("darkModeIcon", store: LCUtils.appGroupUserDefault) var darkModeIcon = false
+    @AppStorage("iconFollowSystem", store: LCUtils.appGroupUserDefault) private var iconFollowSystem = true
+    @Environment(\.colorScheme) private var colorScheme
+    private var effectiveDarkModeIcon: Bool { iconFollowSystem ? colorScheme == .dark : darkModeIcon }
     let breakdown: LCStorageBreakdown?
 
     var body: some View {
@@ -253,7 +256,7 @@ struct LCInstalledAppsSection: View {
             LCAppStorageDetailView(appItem: appItem)
         } label: {
             HStack(spacing: 12) {
-                IconImageView(icon: appItem.appModel.appInfo.iconIsDarkIcon(darkModeIcon))
+                IconImageView(icon: appItem.appModel.appInfo.iconIsDarkIcon(effectiveDarkModeIcon))
                     .frame(width: 28, height: 28)
 
                 VStack(alignment: .leading, spacing: 2) {
@@ -287,10 +290,13 @@ private struct LCAppStorageSummaryHeaderView: View {
 
     @ScaledMetric(relativeTo: .title) private var iconSize: CGFloat = 58
     @AppStorage("darkModeIcon", store: LCUtils.appGroupUserDefault) var darkModeIcon = false
+    @AppStorage("iconFollowSystem", store: LCUtils.appGroupUserDefault) private var iconFollowSystem = true
+    @Environment(\.colorScheme) private var colorScheme
+    private var effectiveDarkModeIcon: Bool { iconFollowSystem ? colorScheme == .dark : darkModeIcon }
     
     var body: some View {
         HStack(alignment: .center, spacing: 10) {
-            IconImageView(icon: appItem.appModel.appInfo.iconIsDarkIcon(darkModeIcon))
+            IconImageView(icon: appItem.appModel.appInfo.iconIsDarkIcon(effectiveDarkModeIcon))
                 .frame(width: iconSize, height: iconSize)
 
             VStack(alignment: .leading) {

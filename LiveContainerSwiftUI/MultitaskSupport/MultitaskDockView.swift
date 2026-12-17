@@ -1128,6 +1128,9 @@ struct AppIconView: View {
     @State private var isLoading = true
     @EnvironmentObject var dockManager: MultitaskDockManager
     @AppStorage("darkModeIcon", store: LCUtils.appGroupUserDefault) var darkModeIcon = false
+    @AppStorage("iconFollowSystem", store: LCUtils.appGroupUserDefault) private var iconFollowSystem = true
+    @Environment(\.colorScheme) private var colorScheme
+    private var effectiveDarkModeIcon: Bool { iconFollowSystem ? colorScheme == .dark : darkModeIcon }
     
     private var iconSize: CGFloat {
         return dockManager.adaptiveIconSize
@@ -1179,10 +1182,10 @@ struct AppIconView: View {
             var finalIcon: UIImage?
             
             if let appInfo = self.app.appInfo {
-                finalIcon = appInfo.iconIsDarkIcon(darkModeIcon)
+                finalIcon = appInfo.iconIsDarkIcon(effectiveDarkModeIcon)
             } else {
                 if let foundAppInfo = AppInfoProvider.shared.findAppInfo(appName: self.app.appName, dataUUID: self.app.appUUID) {
-                    finalIcon = foundAppInfo.iconIsDarkIcon(darkModeIcon)
+                    finalIcon = foundAppInfo.iconIsDarkIcon(effectiveDarkModeIcon)
                 }
             }
             

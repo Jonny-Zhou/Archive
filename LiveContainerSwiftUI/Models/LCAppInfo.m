@@ -235,9 +235,7 @@ static void LCClearSigningInProgress(void) {
         UIBezierPath* mask = [UIBezierPath bezierPathWithRoundedRect:rect cornerRadius:radius];
         [mask addClip];
         [image drawInRect:rect];
-        [[UIColor colorWithWhite:1 alpha:0.08] setStroke];
-        mask.lineWidth = 1;
-        [mask stroke];
+        // No border stroke (white frame once baked).
     }];
 }
 
@@ -250,12 +248,21 @@ static void LCClearSigningInProgress(void) {
     }
     
     // check if icon is cached on disk
+    // V2 cache: V1 icons carry the IconServices
+    // border stroke that showed as a white frame;
+    // regenerate borderless and drop the V1 files.
     UIImage* uiIcon;
     NSString* cachedIconPath;
     if(isDarkIcon) {
-        cachedIconPath = [_bundlePath stringByAppendingPathComponent:@"LCAppIconDark.png"];
+        cachedIconPath = [_bundlePath stringByAppendingPathComponent:@"LCAppIconDarkV2.png"];
     } else {
-        cachedIconPath = [_bundlePath stringByAppendingPathComponent:@"LCAppIconLight.png"];
+        cachedIconPath = [_bundlePath stringByAppendingPathComponent:@"LCAppIconLightV2.png"];
+    }
+    for(NSString* legacyName in @[@"LCAppIconLight.png", @"LCAppIconDark.png"]) {
+        NSString* legacyPath = [_bundlePath stringByAppendingPathComponent:legacyName];
+        if([NSFileManager.defaultManager fileExistsAtPath:legacyPath]) {
+            [NSFileManager.defaultManager removeItemAtPath:legacyPath error:nil];
+        }
     }
     NSURL* cachedIconUrl = [NSURL fileURLWithPath:cachedIconPath];
     
@@ -285,8 +292,8 @@ static void LCClearSigningInProgress(void) {
 }
 
 - (void)clearIconCache {
-    NSString* lightModeIconPath = [_bundlePath stringByAppendingPathComponent:@"LCAppIconLight.png"];
-    NSString* darkModeIconPath = [_bundlePath stringByAppendingPathComponent:@"LCAppIconDark.png"];
+    NSString* lightModeIconPath = [_bundlePath stringByAppendingPathComponent:@"LCAppIconLightV2.png"];
+    NSString* darkModeIconPath = [_bundlePath stringByAppendingPathComponent:@"LCAppIconDarkV2.png"];
     [NSFileManager.defaultManager removeItemAtPath:lightModeIconPath error:nil];
     [NSFileManager.defaultManager removeItemAtPath:darkModeIconPath error:nil];
     [self setCachedColor:nil];

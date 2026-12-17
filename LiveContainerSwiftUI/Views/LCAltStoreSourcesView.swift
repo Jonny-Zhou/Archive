@@ -175,34 +175,91 @@ struct AltStoreSourceApp: Identifiable, Hashable {
         bundleIdentifier.hasPrefix("lc.compat.")
     }
 
-    /// Identity for merging duplicate listings of the
-    /// same app across (or within) sources in the flat
-    /// categories. A real bundle ID merges only with
-    /// the same normalized display name, so two apps
-    /// sharing an ID spelling never collapse. Entries
-    /// without a real bundle ID (synthesized) merge
-    /// only on normalized name plus a source-provided
-    /// identity field — developer name first, then the
-    /// icon URL — and stay separate when neither is
-    /// present, so distinct repacks are never merged
-    /// on name alone.
+    /// Layered identity for merging duplicate
+    /// listings of the same app across sources:
+    /// 1. a real bundle ID is the primary key
+    ///    (different BID never merges, same BID
+    ///    always merges);
+    /// 2. BID-less entries merge on strongly
+    ///    normalized name plus developer agreement,
+    ///    or name plus icon agreement — never on
+    ///    name alone;
+    /// 3. a BID-less entry joins a BID group when
+    ///    its name matches a member's and developer
+    ///    or icon agrees.
+    /// The grouping itself lives in the entry
+    /// computation; these are its per-app keys.
+    var strongNameKey: String {
+        Self.strongNormalized(displayName)
+    }
+
+    var strongDeveloperKey: String {
+        Self.strongNormalized(developerName ?? "")
+    }
+
+    /// Icon identity from the icon URL's file name
+    /// (host-agnostic: the same artwork is served
+    /// from many CDNs under the same file name).
+    var iconKey: String {
+        guard let iconURL else { return "" }
+        let file = iconURL.deletingPathExtension().lastPathComponent
+        return Self.mergeNormalized(file)
+    }
+
     var mergeIdentityKey: String {
-        let nameKey = Self.mergeNormalized(displayName)
         if !hasSynthesizedBundleIdentifier {
-            return "bid|\(bundleIdentifier.lowercased())|\(nameKey)"
+            return "bid|\(bundleIdentifier.lowercased())"
         }
-        let developerKey = Self.mergeNormalized(developerName ?? "")
-        if !developerKey.isEmpty {
-            return "syn|\(nameKey)|dev|\(developerKey)"
+        if !strongDeveloperKey.isEmpty {
+            return "syn|\(strongNameKey)|dev|\(strongDeveloperKey)"
         }
-        if let iconURL {
-            return "syn|\(nameKey)|icon|\(iconURL.absoluteString.lowercased())"
+        if !iconKey.isEmpty {
+            return "syn|\(strongNameKey)|icon|\(iconKey)"
         }
-        return "syn|\(nameKey)|unique|\(id.uuidString)"
+        return "syn|\(strongNameKey)|unique|\(id.uuidString)"
     }
 
     private static func mergeNormalized(_ value: String) -> String {
         value.lowercased().filter { $0.isLetter || $0.isNumber }
+    }
+
+    /// Name normalization for identity matching:
+    /// fullwidth folds to halfwidth, version
+    /// suffixes and common repack suffixes
+    /// （汉化版/破解版/全功能/…) are stripped, then
+    /// only letters and digits remain. "DJ串烧集
+    /// 2.7.0", "DJ串烧集-汉化版" and "DJ串烧集"
+    /// all land on the same key.
+    static func strongNormalized(_ value: String) -> String {
+        var text = value.applyingTransform(.fullwidthToHalfwidth, reverse: false) ?? value
+        text = text.lowercased()
+        let suffixes = [
+            "汉化版", "破解版", "全功能", "解锁版", "专业版", "高级版",
+            "去广告", "多开版", "多开", "免费版", "内购版", "直装版",
+            "签到版", "最新版", "官方版", "中文版", "英文版", "纯净版",
+            "精简版", "魔改版", "增强版", "会员版", "永久版", "稳定版",
+            "测试版", "体验版", "ios版", "iphone版", "ipad版", "ios",
+        ]
+        var stripped = true
+        while stripped {
+            stripped = false
+            let trimmed = text.trimmingCharacters(in: CharacterSet(charactersIn: " -_·.|()[]【】"))
+            if trimmed != text {
+                text = trimmed
+                stripped = true
+            }
+            // Trailing version token: 2.7.0 / v1.2 / 41.6.0
+            if let range = text.range(of: "[\\s\\-_]*v?\\d+(\\.\\d+)+$", options: .regularExpression) {
+                text = String(text[..<range.lowerBound])
+                stripped = true
+            }
+            for suffix in suffixes where text.hasSuffix(suffix) && text.count > suffix.count {
+                text = String(text.dropLast(suffix.count))
+                stripped = true
+                break
+            }
+        }
+        return mergeNormalized(text)
     }
 
     /// Installable entries carry a real download URL.
@@ -582,7 +639,10 @@ struct LCInstalledAppRecord {
 
 enum LCMergedInstallVerdict {
     case install
-    case update
+    /// Index into the installed array: the guest
+    /// this update belongs to (one 更新 entry per
+    /// guest, deduped on this).
+    case update(Int)
     /// Index into the installed array passed to the
     /// evaluator: the copy to launch.
     case open(Int)
@@ -646,7 +706,7 @@ enum LCMergedInstallEvaluator {
             guard let targetVersionText, !targetVersionText.isEmpty else {
                 return exactMatches.isEmpty
                     ? nameVerdict(variants: variants, installed: installed, targetVersionText: targetVersionText, targetParsed: targetParsed)
-                    : .update
+                    : .update(exactMatches[0])
             }
             // Unorderable target version (commit hash):
             // installed means open, never update.
@@ -659,7 +719,7 @@ enum LCMergedInstallEvaluator {
                 }
             }
             if !exactMatches.isEmpty {
-                return .update
+                return .update(exactMatches[0])
             }
             // Fallback-only matches older than the
             // target never produce "update" on their
@@ -678,15 +738,22 @@ enum LCMergedInstallEvaluator {
         targetVersionText: String?,
         targetParsed: LCSourceVersionOrder.Parsed?
     ) -> LCMergedInstallVerdict {
+        // Strong normalization on both sides so
+        // repack listings ("DJ串烧集-汉化版",
+        // "DJ串烧集 2.7.0") attach to the same
+        // installed guest as the plain listing.
         let targetNames = variants
-            .map { LCInstalledAppRecord.normalized($0.app.name) }
+            .map { AltStoreSourceApp.strongNormalized($0.app.displayName) }
             .filter { !$0.isEmpty }
         guard !targetNames.isEmpty else {
             return .install
         }
         var matches: [Int] = []
         for (index, record) in installed.enumerated() {
-            let candidates = [record.displayNameNormalized, record.bidLastComponentNormalized]
+            let candidates = [
+                AltStoreSourceApp.strongNormalized(record.displayName),
+                record.bidLastComponentNormalized,
+            ]
             let matched = candidates.contains { candidate in
                 !candidate.isEmpty && targetNames.contains { target in
                     candidate == target || prefixMatches(candidate, target)
@@ -700,7 +767,7 @@ enum LCMergedInstallEvaluator {
             return .install
         }
         guard let targetVersionText, !targetVersionText.isEmpty else {
-            return .update
+            return .update(matches[0])
         }
         guard let targetParsed else {
             return .open(matches[0])
@@ -710,7 +777,7 @@ enum LCMergedInstallEvaluator {
                 return .open(index)
             }
         }
-        return .update
+        return .update(matches[0])
     }
 
     private static func isAtOrPast(_ record: LCInstalledAppRecord, _ target: LCSourceVersionOrder.Parsed) -> Bool {
@@ -2302,16 +2369,37 @@ struct LCSourcesView: View {
     /// all-updates list is the unfiltered set the
     /// 全部更新 bar acts on; the displayed updates
     /// list is its search-filtered subset.
-    /// Both 软件 orders from the last background
-    /// pass; the page shows one of them, so a sort
-    /// switch is an array pick, never a recompute.
-    @State private var cachedAppsByName: [FlatSourceApp] = []
-    @State private var cachedAppsByRecent: [FlatSourceApp] = []
+    /// Every chip's 软件 lists (both orders) from
+    /// the last background pass, keyed by chip:
+    /// "all" for 全部源， else the source URL. Chip
+    /// and sort switches are array picks, never a
+    /// recompute — recomputing on a chip tap merged
+    /// ~30k entries again and then diffed the whole
+    /// list, which froze the switch.
+    private struct ChipEntries {
+        let byName: [FlatSourceApp]
+        let byRecent: [FlatSourceApp]
+    }
+    @State private var cachedAppsByChip: [String: ChipEntries] = [:]
+    @State private var cachedChipCounts: [String: Int] = [:]
+
+    /// Chip badge count: exact under 1000, else
+    /// K with one decimal, rounded (4,883 → 4.9K,
+    /// 12,987 → 13.0K, 24,205 → 24.2K).
+    private func chipCountText(_ count: Int) -> String {
+        if count < 1000 {
+            return "\(count)"
+        }
+        let k = (Double(count) / 100.0).rounded() / 10.0
+        return String(format: "%.1fK", k)
+    }
     @State private var cachedUpdateEntries: [FlatSourceApp] = []
     @State private var cachedAllUpdateEntries: [FlatSourceApp] = []
 
     private var cachedAppsEntries: [FlatSourceApp] {
-        sortMode == .name ? cachedAppsByName : cachedAppsByRecent
+        let key = selectedSourceURL?.absoluteString ?? "all"
+        guard let chip = cachedAppsByChip[key] else { return [] }
+        return sortMode == .name ? chip.byName : chip.byRecent
     }
 
     /// Download-engine records for the 下载 page,
@@ -2541,6 +2629,11 @@ struct LCSourcesView: View {
             // just warm its first screen of icons.
             warmEntryIcons(from: 0, in: cachedAppsEntries)
         }
+        .onChange(of: selectedSourceURL) { _ in
+            // Every chip's list is already computed;
+            // just warm its first screen of icons.
+            warmEntryIcons(from: 0, in: cachedAppsEntries)
+        }
         .task(id: flatCacheKey) {
             await refreshFlatEntries()
         }
@@ -2563,15 +2656,29 @@ struct LCSourcesView: View {
         .padding(.bottom, 8)
     }
 
-    @ViewBuilder
+    /// All three pages stay alive in a ZStack:
+    /// switching the segmented tab only flips
+    /// visibility instead of tearing down and
+    /// rebuilding a list of thousands of rows
+    /// (the rebuild was the tab-switch freeze).
+    /// Data for every page is precomputed in the
+    /// same background pass, so a switch does no
+    /// computation either. Scroll positions
+    /// survive switches as a side benefit.
     private var pageContent: some View {
-        switch selectedPage {
-        case .apps:
+        ZStack {
             appsPage
-        case .updates:
+                .opacity(selectedPage == .apps ? 1 : 0)
+                .allowsHitTesting(selectedPage == .apps)
+                .accessibilityHidden(selectedPage != .apps)
             updatesPage
-        case .downloads:
+                .opacity(selectedPage == .updates ? 1 : 0)
+                .allowsHitTesting(selectedPage == .updates)
+                .accessibilityHidden(selectedPage != .updates)
             downloadsPage
+                .opacity(selectedPage == .downloads ? 1 : 0)
+                .allowsHitTesting(selectedPage == .downloads)
+                .accessibilityHidden(selectedPage != .downloads)
         }
     }
 
@@ -2606,6 +2713,11 @@ struct LCSourcesView: View {
                 Text("lc.sources.allSources".loc)
                     .font(.subheadline.weight(selected ? .semibold : .regular))
                     .lineLimit(1)
+                if let count = cachedChipCounts["all"] {
+                    Text(chipCountText(count))
+                        .font(.caption2)
+                        .foregroundStyle(selected ? Color.white.opacity(0.85) : Color.secondary)
+                }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 7)
@@ -2629,6 +2741,11 @@ struct LCSourcesView: View {
                 Text(item.displayName)
                     .font(.subheadline.weight(selected ? .semibold : .regular))
                     .lineLimit(1)
+                if let count = cachedChipCounts[item.url.absoluteString] {
+                    Text(chipCountText(count))
+                        .font(.caption2)
+                        .foregroundStyle(selected ? Color.white.opacity(0.85) : Color.secondary)
+                }
                 if item.isLoading {
                     ProgressView()
                         .controlSize(.small)
@@ -2788,7 +2905,7 @@ struct LCSourcesView: View {
         }
         if enqueued > 0 {
             withAnimation {
-                DataManager.shared.model.selectedTab = .apps
+                selectedPage = .downloads
             }
         }
     }
@@ -2805,12 +2922,31 @@ struct LCSourcesView: View {
                 downloadsEmptyView
             } else {
                 ScrollView {
-                    LazyVStack(spacing: 12) {
-                        ForEach(filteredDownloadRecords) { record in
-                            downloadRow(record)
+                    // Downloads follow the same display
+                    // mode as 软件/更新： 列表显示 is the
+                    // two-column card grid, 横幅显示 the
+                    // full-width rows.
+                    if layoutMode == .grid {
+                        LazyVGrid(
+                            columns: [
+                                GridItem(.flexible(), spacing: 12),
+                                GridItem(.flexible(), spacing: 12)
+                            ],
+                            spacing: 12
+                        ) {
+                            ForEach(filteredDownloadRecords) { record in
+                                downloadCard(record)
+                            }
                         }
+                        .padding()
+                    } else {
+                        LazyVStack(spacing: 12) {
+                            ForEach(filteredDownloadRecords) { record in
+                                downloadRow(record)
+                            }
+                        }
+                        .padding()
                     }
-                    .padding()
                 }
                 .refreshable {
                     reloadDownloadRecords()
@@ -2905,6 +3041,71 @@ struct LCSourcesView: View {
             .disabled(inProgress)
         }
         .padding()
+        .background(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .fill(Color(uiColor: .secondarySystemBackground))
+        )
+    }
+
+    /// 列表显示 card for a download record: same
+    /// shape as the 软件 grid cards (icon + name,
+    /// meta line, progress inside the card, action
+    /// row along the bottom).
+    private func downloadCard(_ record: LCDownloadRecordInfo) -> some View {
+        let pending = pendingInstall(for: record)
+        let inProgress = isDownloadInProgress(record)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 10) {
+                SourceIconView(url: record.iconURL, targetPointSize: 52)
+                    .frame(width: 52, height: 52)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(record.name)
+                        .font(.headline)
+                        .lineLimit(2)
+                    Text(downloadMetaText(record))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            if let pending, pending.phase == .downloading, pending.downloadProgress >= 0 {
+                ProgressView(value: Double(pending.downloadProgress))
+                    .progressViewStyle(.linear)
+            }
+            Text(downloadStatusText(record, pending: pending))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            Spacer(minLength: 0)
+            HStack(spacing: 8) {
+                Button {
+                    installDownload(record)
+                } label: {
+                    Text(downloadActionTitle(record, pending: pending))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Color.accentColor)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 32)
+                }
+                .buttonStyle(BasicButtonStyle())
+                .background(Capsule().fill(Color(uiColor: .tertiarySystemFill)))
+                Button {
+                    downloadPendingDeletion = record
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.subheadline)
+                        .foregroundStyle(inProgress ? Color.secondary : Color.red)
+                        .frame(width: 32, height: 32)
+                }
+                .buttonStyle(.plain)
+                .disabled(inProgress)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 22, style: .continuous)
                 .fill(Color(uiColor: .secondarySystemBackground))
@@ -3045,7 +3246,7 @@ struct LCSourcesView: View {
         let queueShape = sharedModel.installQueue.map {
             "\($0.id.uuidString)|\($0.phase)|\($0.downloadJobId ?? "")"
         }.joined(separator: ",")
-        return "\(selectedPage.rawValue)|\(downloadsRefreshToken)|\(queueShape)"
+        return "\(downloadsRefreshToken)|\(queueShape)"
     }
 
     private var downloadsEmptyView: some View {
@@ -3210,7 +3411,7 @@ struct LCSourcesView: View {
     /// thread) instead of once per cell per render.
     private enum EntryInstallVerdict {
         case install
-        case update
+        case update(bundleIdentifier: String)
         case open(bundleIdentifier: String)
     }
 
@@ -3273,15 +3474,13 @@ struct LCSourcesView: View {
     /// Everything the entry lists depend on, folded
     /// into one string: recomputation runs only when
     /// one of these actually changes, never per
-    /// render. Page and chip are part of the
-    /// fingerprint; sort is not — both orders are
-    /// computed in the same pass, so switching sort
-    /// never recomputes while the previous entries
-    /// stay on screen.
+    /// render. Page, chip and sort are NOT part of
+    /// the fingerprint — one pass computes both
+    /// pages, every chip and both orders, so
+    /// switching any of them is an array pick while
+    /// the previous entries stay on screen.
     private var flatCacheKey: String {
         var parts: [String] = [
-            selectedPage.rawValue,
-            selectedSourceURL?.absoluteString ?? "all",
             searchContext.debouncedQuery,
             viewModel.hiddenFromAllURLs.map { $0.absoluteString }.sorted().joined(separator: ","),
             viewModel.sources.map {
@@ -3300,12 +3499,15 @@ struct LCSourcesView: View {
     }
 
     private struct EntriesComputation {
-        /// Both 软件 orders, sorted in the same
-        /// background pass: a sort switch then only
-        /// picks the other array instead of redoing
-        /// the merge, the verdicts and the sort.
-        let appsByName: [FlatSourceApp]
-        let appsByRecent: [FlatSourceApp]
+        /// Every chip's 软件 lists in both orders,
+        /// merged and sorted in the same background
+        /// pass: chip and sort switches then only
+        /// pick another array instead of redoing the
+        /// merge, the verdicts and the sort.
+        let appsByChip: [String: ChipEntries]
+        /// Deduplicated app count per chip (before
+        /// search filtering), for the chip badges.
+        let chipCounts: [String: Int]
         let updates: [FlatSourceApp]
         let allUpdates: [FlatSourceApp]
     }
@@ -3315,7 +3517,6 @@ struct LCSourcesView: View {
     /// until the new ones land, so a recompute never
     /// blanks the list mid-scroll.
     private func refreshFlatEntries() async {
-        guard selectedPage != .downloads else { return }
         let page = selectedPage
         let sort = sortMode
         let query = searchContext.debouncedQuery
@@ -3333,18 +3534,19 @@ struct LCSourcesView: View {
         let result = await Task.detached(priority: .userInitiated) {
             Self.computeEntries(
                 items: items,
-                selectedSourceURL: selectedURL,
                 query: query,
                 hiddenFromAll: hiddenFromAll,
                 installed: installed
             )
         }.value
         if Task.isCancelled { return }
-        cachedAppsByName = result.appsByName
-        cachedAppsByRecent = result.appsByRecent
+        cachedAppsByChip = result.appsByChip
+        cachedChipCounts = result.chipCounts
         cachedUpdateEntries = result.updates
         cachedAllUpdateEntries = result.allUpdates
-        warmEntryIcons(from: 0, in: page == .updates ? result.updates : (sort == .name ? result.appsByName : result.appsByRecent))
+        let chipKey = selectedURL?.absoluteString ?? "all"
+        let chip = result.appsByChip[chipKey]
+        warmEntryIcons(from: 0, in: page == .updates ? result.updates : (sort == .name ? (chip?.byName ?? []) : (chip?.byRecent ?? [])))
     }
 
     /// Entry computation for both list pages from one
@@ -3362,7 +3564,6 @@ struct LCSourcesView: View {
     /// undecorate), never inside a comparator.
     private static func computeEntries(
         items: [AltStoreSourcesViewModel.SourceItem],
-        selectedSourceURL: URL?,
         query: String,
         hiddenFromAll: Set<URL>,
         installed: [InstalledAppSnapshot]
@@ -3380,22 +3581,80 @@ struct LCSourcesView: View {
         let index = InstalledIndex(installed: installed)
 
         func mergedEntries(for scopedItems: [AltStoreSourcesViewModel.SourceItem], respectHidden: Bool) -> [FlatSourceApp] {
-            var variantsByKey: [String: [LCSourceAppVariant]] = [:]
+            var allVariants: [LCSourceAppVariant] = []
             for item in scopedItems {
                 guard let source = item.source,
                       !respectHidden || !hiddenFromAll.contains(item.url) else { continue }
                 let displayName = LCSourceDisplayAlias.displayName(sourceName: source.name, url: item.url)
                 for app in source.apps {
-                    let variant = LCSourceAppVariant(
+                    allVariants.append(LCSourceAppVariant(
                         app: app,
                         source: source,
                         sourceURL: item.url,
                         sourceDisplayName: displayName
-                    )
-                    variantsByKey[app.mergeIdentityKey, default: []].append(variant)
+                    ))
                 }
             }
-            return variantsByKey.values.map {
+            // Layered identity grouping. Pass 1: real
+            // bundle IDs group together. Pass 2: a
+            // BID-less entry joins a BID group when
+            // its strong name matches a member's and
+            // developer or icon agrees. Pass 3: the
+            // rest group by name+developer, else
+            // name+icon, else stay unique — name
+            // alone never merges, and different BIDs
+            // never merge.
+            var groups: [[LCSourceAppVariant]] = []
+            var bidGroupIndex: [String: Int] = [:]
+            var bidless: [LCSourceAppVariant] = []
+            for variant in allVariants {
+                if variant.app.hasSynthesizedBundleIdentifier {
+                    bidless.append(variant)
+                } else {
+                    let key = variant.app.bundleIdentifier.lowercased()
+                    if let groupIndex = bidGroupIndex[key] {
+                        groups[groupIndex].append(variant)
+                    } else {
+                        bidGroupIndex[key] = groups.count
+                        groups.append([variant])
+                    }
+                }
+            }
+            var remaining: [LCSourceAppVariant] = []
+            for variant in bidless {
+                let app = variant.app
+                var attached = false
+                if !app.strongNameKey.isEmpty {
+                    for groupIndex in groups.indices {
+                        let agrees = groups[groupIndex].contains { member in
+                            member.app.strongNameKey == app.strongNameKey
+                                && ((!app.strongDeveloperKey.isEmpty && member.app.strongDeveloperKey == app.strongDeveloperKey)
+                                    || (!app.iconKey.isEmpty && member.app.iconKey == app.iconKey))
+                        }
+                        if agrees {
+                            groups[groupIndex].append(variant)
+                            attached = true
+                            break
+                        }
+                    }
+                }
+                if !attached {
+                    remaining.append(variant)
+                }
+            }
+            var synGroupIndex: [String: Int] = [:]
+            for variant in remaining {
+                let key = variant.app.mergeIdentityKey
+                if key.contains("|unique|") {
+                    groups.append([variant])
+                } else if let groupIndex = synGroupIndex[key] {
+                    groups[groupIndex].append(variant)
+                } else {
+                    synGroupIndex[key] = groups.count
+                    groups.append([variant])
+                }
+            }
+            return groups.map {
                 FlatSourceApp(
                     variants: $0,
                     shortDateFormatter: shortDateFormatter,
@@ -3405,26 +3664,84 @@ struct LCSourcesView: View {
         }
 
         let allMerged = mergedEntries(for: items, respectHidden: true)
-        let allUpdates = sortedByRecentUpdate(allMerged.filter { entry in
-            if case .update = entry.installVerdict { return true }
-            return false
-        })
+        // One 更新 entry per installed guest: when
+        // several merged entries still resolve to
+        // the same guest (repacks the identity
+        // layers could not merge), keep the one
+        // whose install target is the highest
+        // version (tie: newest release date). The
+        // other sources' versions stay reachable
+        // through the kept entry's 来源版本.
+        var bestUpdateByGuest: [String: FlatSourceApp] = [:]
+        var guestlessUpdates: [FlatSourceApp] = []
+        for entry in allMerged {
+            guard case .update(let guestBID) = entry.installVerdict else { continue }
+            if let existing = bestUpdateByGuest[guestBID] {
+                if Self.updateEntry(entry, beats: existing) {
+                    bestUpdateByGuest[guestBID] = entry
+                }
+            } else {
+                bestUpdateByGuest[guestBID] = entry
+            }
+        }
+        let allUpdates = sortedByRecentUpdate(Array(bestUpdateByGuest.values) + guestlessUpdates)
         let updates = lowerQuery.isEmpty ? allUpdates : allUpdates.filter(matches)
 
-        let appsBase: [FlatSourceApp]
-        if let selectedSourceURL,
-           let item = items.first(where: { $0.url == selectedSourceURL }) {
-            appsBase = mergedEntries(for: [item], respectHidden: false)
-        } else {
-            appsBase = allMerged
+        // Every chip's list in this same pass:
+        // 全部源 from the all-sources merge, each
+        // source chip from its own merge (hidden
+        // sources included, as before). A chip tap
+        // afterwards only swaps arrays.
+        func chipEntries(for base: [FlatSourceApp]) -> ChipEntries {
+            let filtered = lowerQuery.isEmpty ? base : base.filter(matches)
+            return ChipEntries(
+                byName: sortedByName(filtered),
+                byRecent: sortedByRecentUpdate(filtered)
+            )
         }
-        let filteredApps = lowerQuery.isEmpty ? appsBase : appsBase.filter(matches)
+        var appsByChip: [String: ChipEntries] = ["all": chipEntries(for: allMerged)]
+        var chipCounts: [String: Int] = ["all": allMerged.count]
+        for item in items where item.source != nil {
+            let merged = mergedEntries(for: [item], respectHidden: false)
+            appsByChip[item.url.absoluteString] = chipEntries(for: merged)
+            chipCounts[item.url.absoluteString] = merged.count
+        }
         return EntriesComputation(
-            appsByName: sortedByName(filteredApps),
-            appsByRecent: sortedByRecentUpdate(filteredApps),
+            appsByChip: appsByChip,
+            chipCounts: chipCounts,
             updates: updates,
             allUpdates: allUpdates
         )
+    }
+
+    /// Whether `candidate` should represent a
+    /// guest's update over `existing`: higher
+    /// install-target version wins, then newer
+    /// release date.
+    private static func updateEntry(_ candidate: FlatSourceApp, beats existing: FlatSourceApp) -> Bool {
+        func targetVersion(_ entry: FlatSourceApp) -> LCSourceVersionOrder.Parsed? {
+            LCSourceAppVariant.installTarget(in: entry.variants)?.app.latestVersion.flatMap {
+                LCSourceVersionOrder.parse(version: $0.version, buildVersion: $0.buildVersion)
+            }
+        }
+        switch (targetVersion(candidate), targetVersion(existing)) {
+        case let (left?, right?):
+            let order = LCSourceVersionOrder.compare(left, right)
+            if order != .orderedSame {
+                return order == .orderedDescending
+            }
+        case (_?, nil):
+            return true
+        case (nil, _?):
+            return false
+        case (nil, nil):
+            break
+        }
+        switch (candidate.latestReleaseDate, existing.latestReleaseDate) {
+        case let (left?, right?): return left > right
+        case (_?, nil): return true
+        default: return false
+        }
     }
 
     /// Name order; ties fall back to source name.
@@ -3491,8 +3808,8 @@ struct LCSourcesView: View {
             switch LCMergedInstallEvaluator.verdict(variants: variants, installed: records) {
             case .install:
                 return .install
-            case .update:
-                return .update
+            case .update(let index):
+                return .update(bundleIdentifier: records[index].bundleIdentifier)
             case .open(let index):
                 return .open(bundleIdentifier: records[index].bundleIdentifier)
             }
@@ -3642,7 +3959,7 @@ struct LCSourcesView: View {
         switch entry.installVerdict {
         case .install:
             return .install
-        case .update:
+        case .update(_):
             return .update
         case .open(let bundleIdentifier):
             if let model = installedByBID[bundleIdentifier] {
@@ -3681,7 +3998,7 @@ struct LCSourcesView: View {
         switch LCMergedInstallEvaluator.verdict(variants: variants, installed: records) {
         case .install:
             return .install
-        case .update:
+        case .update(_):
             return .update
         case .open(let index):
             return .open(models[index])
@@ -3735,8 +4052,11 @@ struct LCSourcesView: View {
     }
 
     private func showQueuedInstall() {
+        // Download/install progress lives on the
+        // 下载 page, never the App tab.
+        selectedAppDetail = nil
         withAnimation {
-            DataManager.shared.model.selectedTab = .apps
+            selectedPage = .downloads
         }
     }
 
@@ -3778,8 +4098,11 @@ struct LCSourcesView: View {
     @MainActor
     private func install(pending: PendingInstall) {
         enqueue(pending: pending)
+        // Progress shows on 软件源 → 下载； the App
+        // tab is never the install flow's home.
+        selectedAppDetail = nil
         withAnimation {
-            DataManager.shared.model.selectedTab = .apps
+            selectedPage = .downloads
         }
     }
 

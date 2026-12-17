@@ -64,6 +64,7 @@ struct LCSettingsView: View {
     @AppStorage("LCDontSignApp", store: LCUtils.appGroupUserDefault) var dontSignApp = false
     @AppStorage("LCStrictHiding", store: LCUtils.appGroupUserDefault) var strictHiding = false
     @AppStorage("dynamicColors", store: LCUtils.appGroupUserDefault) var dynamicColors = true
+    @AppStorage("iconFollowSystem", store: LCUtils.appGroupUserDefault) var iconFollowSystem = true
     @AppStorage("darkModeIcon", store: LCUtils.appGroupUserDefault) var darkModeIcon = false
     @AppStorage(LCFloatingHomeButtonManager.enabledKey) var showFloatingHomeButton = false
     @AppStorage(LCFloatingHomeButtonManager.opacityKey, store: LCUtils.appGroupUserDefault) var floatingHomeButtonOpacity: Double = 1.0
@@ -102,9 +103,13 @@ struct LCSettingsView: View {
                         Text("lc.settings.dynamicColors".loc)
                     }
                     if #available(iOS 18.0, *) {
+                        Toggle(isOn: $iconFollowSystem) {
+                            Text("lc.settings.iconFollowSystem".loc)
+                        }
                         Toggle(isOn: $darkModeIcon) {
                             Text("lc.settings.darkModeIcon".loc)
                         }
+                        .disabled(iconFollowSystem)
                     }
                     if #available(iOS 26.0, *) {
                         Toggle(isOn: $tabBarMinimizeOnScroll) {

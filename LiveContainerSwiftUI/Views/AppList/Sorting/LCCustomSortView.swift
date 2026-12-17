@@ -11,6 +11,9 @@ struct LCCustomSortView: View {
     @EnvironmentObject private var sharedModel: SharedModel
     @Environment(\.presentationMode) var presentationMode
     @AppStorage("darkModeIcon", store: LCUtils.appGroupUserDefault) var darkModeIcon = false
+    @AppStorage("iconFollowSystem", store: LCUtils.appGroupUserDefault) private var iconFollowSystem = true
+    @Environment(\.colorScheme) private var colorScheme
+    private var effectiveDarkModeIcon: Bool { iconFollowSystem ? colorScheme == .dark : darkModeIcon }
     
     // Local state for editing without modifying shared model
     @State private var localApps: [LCAppModel] = []
@@ -23,7 +26,7 @@ struct LCCustomSortView: View {
                 if !localApps.isEmpty {
                         ForEach(localApps, id: \.self) { app in
                             HStack {
-                                IconImageView(icon: app.appInfo.iconIsDarkIcon(darkModeIcon))
+                                IconImageView(icon: app.appInfo.iconIsDarkIcon(effectiveDarkModeIcon))
                                     .frame(width: 60, height: 60)
                                     .clipShape(RoundedRectangle(cornerRadius: 16))
                                 
@@ -54,7 +57,7 @@ struct LCCustomSortView: View {
                     Section("lc.appList.hiddenApps".loc) {
                         ForEach(localHiddenApps, id: \.self) { app in
                              HStack {
-                                 IconImageView(icon: app.appInfo.iconIsDarkIcon(darkModeIcon))
+                                 IconImageView(icon: app.appInfo.iconIsDarkIcon(effectiveDarkModeIcon))
                                     .frame(width: 60, height: 60)
                                 
                                 VStack(alignment: .leading, spacing: 2) {

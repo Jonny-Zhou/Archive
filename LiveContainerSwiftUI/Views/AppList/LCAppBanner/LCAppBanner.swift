@@ -53,8 +53,22 @@ struct LCAppBanner: UIViewControllerRepresentable {
     @ObservedObject var model: LCAppModel
 
     @AppStorage("dynamicColors", store: LCUtils.appGroupUserDefault) private var dynamicColors = true
+    @AppStorage("iconFollowSystem", store: LCUtils.appGroupUserDefault) private var iconFollowSystem = true
     @AppStorage("darkModeIcon", store: LCUtils.appGroupUserDefault) private var darkModeIcon = false
+    @Environment(\.colorScheme) private var colorScheme
     private let sharedModel = DataManager.shared.model
+
+    /// Which icon variant to show. Follow-system
+    /// on: the variant matching the current
+    /// appearance. Off: the manual dark toggle
+    /// (on = always dark, off = always light).
+    /// Appearance and toggle changes re-run
+    /// update, and the cell fingerprint carries
+    /// the effective variant, so icons switch
+    /// immediately.
+    private var effectiveDarkModeIcon: Bool {
+        iconFollowSystem ? colorScheme == .dark : darkModeIcon
+    }
 
     init(appModel: LCAppModel, delegate: LCAppBannerDelegate, layout: LCAppBannerLayout = .grid) {
         _model = ObservedObject(wrappedValue: appModel)
@@ -63,7 +77,7 @@ struct LCAppBanner: UIViewControllerRepresentable {
     }
 
     func makeUIViewController(context: Context) -> UIViewController {
-        let viewController = LCAppBannerViewController(delegate: delegate, config: LCAppBannerConfiguration(model: model, dynamicColors: dynamicColors, darkModeIcon: darkModeIcon, layout: layout))
+        let viewController = LCAppBannerViewController(delegate: delegate, config: LCAppBannerConfiguration(model: model, dynamicColors: dynamicColors, darkModeIcon: effectiveDarkModeIcon, layout: layout))
         return viewController
     }
 
@@ -74,7 +88,7 @@ struct LCAppBanner: UIViewControllerRepresentable {
         viewController.update(
             model: model,
             dynamicColors: dynamicColors,
-            darkModeIcon: darkModeIcon,
+            darkModeIcon: effectiveDarkModeIcon,
             layout: layout
         )
     }

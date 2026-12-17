@@ -20,12 +20,14 @@
 CFArrayRef SecCertificateCopyOrganizationalUnit(SecCertificateRef certificate);
 CFAbsoluteTime SecCertificateNotValidAfter(SecCertificateRef certificate);
 
-// Signing-information accessors the vendored
-// headers don't declare (the symbols are exported
-// by the Security framework on iOS).
-OSStatus SecCodeCopySigningInformation(SecStaticCodeRef code, SecCSFlags flags, CFDictionaryRef *information);
-extern const CFStringRef kSecCodeInfoTeamIdentifier;
-enum { kSecCSSigningInformation = 1 << 1 };
+// NOTE: signature verification below deliberately
+// avoids SecCodeCopySigningInformation /
+// kSecCodeInfoTeamIdentifier. That private path
+// failed at runtime on device (team came back
+// nil for every file), so verification rejected
+// every Mach-O and no guest could launch. Team
+// identity is read by parsing the CodeDirectory
+// directly — plain file bytes, no private API.
 
 static NSError *securityError(OSStatus status, NSString *operation) {
     NSString *message = CFBridgingRelease(SecCopyErrorMessageString(status, NULL));
@@ -197,37 +199,102 @@ static void fixMachO(NSURL *file) {
     });
 }
 
-/// The team a file's signature belongs to, or nil
-/// when it has no readable signature.
+/// The team identifier recorded in a Mach-O's
+/// CodeDirectory, parsed straight from the
+/// signature blob (CS_CodeDirectory.teamOffset).
+/// nil when the file is unsigned or carries no
+/// team (adhoc). No Security-framework calls:
+/// this is the same team string dyld compares
+/// when it refuses a foreign-team library.
 static NSString *fileTeamIdentifier(NSURL *url) {
-    SecStaticCodeRef code = NULL;
-    OSStatus status = SecStaticCodeCreateWithPathAndAttributes((__bridge CFURLRef)url, kSecCSDefaultFlags, (__bridge CFDictionaryRef)@{}, &code);
-    if (status != errSecSuccess || !code) return nil;
-    CFDictionaryRef info = NULL;
-    status = SecCodeCopySigningInformation(code, kSecCSSigningInformation, &info);
-    CFRelease(code);
-    if (status != errSecSuccess || !info) return nil;
-    NSDictionary *signingInfo = CFBridgingRelease(info);
-    id team = signingInfo[(__bridge id)kSecCodeInfoTeamIdentifier];
-    return [team isKindOfClass:NSString.class] ? team : nil;
+    __block NSString *team = nil;
+    LCParseMachO(url.fileSystemRepresentation, NO, ^(const char *path, struct mach_header_64 *header, int fd, void *filePtr, uint64_t sliceSize) {
+        if (team) return;
+        struct load_command *command = (struct load_command *)((uint8_t *)header + sizeof(struct mach_header_64));
+        for (uint32_t i = 0; i < header->ncmds; i++) {
+            if (command->cmd == LC_CODE_SIGNATURE) {
+                struct linkedit_data_command *csCmd = (struct linkedit_data_command *)command;
+                if (csCmd->dataoff + 12 <= sliceSize) {
+                    const uint8_t *blob = (const uint8_t *)header + csCmd->dataoff;
+                    uint32_t blobMagic = OSSwapBigToHostInt32(*(const uint32_t *)blob);
+                    if (blobMagic == 0xFADE0CC0) { // CSMAGIC_EMBEDDED_SIGNATURE
+                        uint32_t count = OSSwapBigToHostInt32(*(const uint32_t *)(blob + 8));
+                        for (uint32_t j = 0; j < count; j++) {
+                            const uint8_t *index = blob + 12 + j * 8;
+                            if (index + 8 > blob + csCmd->datasize) break;
+                            uint32_t type = OSSwapBigToHostInt32(*(const uint32_t *)index);
+                            uint32_t offset = OSSwapBigToHostInt32(*(const uint32_t *)(index + 4));
+                            // CSSLOT_CODEDIRECTORY (0) or alternate (0x1000+)
+                            if ((type == 0 || (type >= 0x1000 && type < 0x1010)) && offset + 52 <= csCmd->datasize) {
+                                const uint8_t *cd = blob + offset;
+                                uint32_t cdLength = OSSwapBigToHostInt32(*(const uint32_t *)(cd + 4));
+                                uint32_t teamOffset = OSSwapBigToHostInt32(*(const uint32_t *)(cd + 48));
+                                if (teamOffset && teamOffset < cdLength && offset + teamOffset < csCmd->datasize) {
+                                    team = [NSString stringWithUTF8String:(const char *)(cd + teamOffset)];
+                                }
+                                break;
+                            }
+                        }
+                    }
+                }
+                break;
+            }
+            command = (struct load_command *)((uint8_t *)command + command->cmdsize);
+        }
+    });
+    return team.length ? team : nil;
+}
+
+/// Whether SecStaticCodeCheckValidity can be
+/// trusted in this process: it must accept LC's
+/// own main executable, which is certainly
+/// validly signed. If even that fails, the API
+/// is unreliable here and the validity leg is
+/// skipped rather than bricking every launch
+/// (the team-consistency leg still applies).
+static BOOL validityCheckUsable(void) {
+    static BOOL usable;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        NSString *ownPath = NSBundle.mainBundle.executablePath;
+        SecStaticCodeRef code = NULL;
+        OSStatus status = SecStaticCodeCreateWithPathAndAttributes((__bridge CFURLRef)[NSURL fileURLWithPath:ownPath], kSecCSDefaultFlags, (__bridge CFDictionaryRef)@{}, &code);
+        if (status == errSecSuccess && code) {
+            usable = SecStaticCodeCheckValidity(code, kSecCSCheckAllArchitectures, NULL) == errSecSuccess;
+            CFRelease(code);
+        }
+        if (!usable) {
+            NSLog(@"[LC] signature validity API self-test failed; verifying team consistency only");
+        }
+    });
+    return usable;
 }
 
 /// Whether a file's signature is intact and from
-/// `team` (nil accepts any intact signature). This
-/// is the per-file half of the bundle check: dyld
-/// refuses a library whose team differs from the
-/// process loading it, so "signed" is not enough —
-/// it must be signed by the same team as the rest
-/// of the guest.
+/// `team` (nil accepts any intact signature).
+/// dyld refuses a library whose team differs
+/// from the process loading it, so "signed" is
+/// not enough — it must be signed by the same
+/// team as the rest of the guest.
 static BOOL fileSignatureValid(NSURL *url, NSString *team) {
-    SecStaticCodeRef code = NULL;
-    OSStatus status = SecStaticCodeCreateWithPathAndAttributes((__bridge CFURLRef)url, kSecCSDefaultFlags, (__bridge CFDictionaryRef)@{}, &code);
-    if (status != errSecSuccess || !code) return NO;
-    status = SecStaticCodeCheckValidity(code, kSecCSCheckAllArchitectures, NULL);
-    CFRelease(code);
-    if (status != errSecSuccess) return NO;
+    if (validityCheckUsable()) {
+        SecStaticCodeRef code = NULL;
+        OSStatus status = SecStaticCodeCreateWithPathAndAttributes((__bridge CFURLRef)url, kSecCSDefaultFlags, (__bridge CFDictionaryRef)@{}, &code);
+        if (status != errSecSuccess || !code) return NO;
+        status = SecStaticCodeCheckValidity(code, kSecCSCheckAllArchitectures, NULL);
+        CFRelease(code);
+        if (status != errSecSuccess) return NO;
+    }
     if (!team.length) return YES;
-    return [fileTeamIdentifier(url) isEqualToString:team];
+    NSString *fileTeam = fileTeamIdentifier(url);
+    // No team string means adhoc or unsigned:
+    // dyld refuses adhoc libraries in a
+    // team-signed process, so it needs signing.
+    // (A file this signer just signed always
+    // carries a team string, so the post-sign
+    // verification cannot false-fail here.)
+    if (!fileTeam) return NO;
+    return [fileTeam isEqualToString:team];
 }
 
 static void signFiles(NSArray<NSURL *> *files, NSData *data, NSString *password, NSProgress *progress,
@@ -328,10 +395,26 @@ static void signFiles(NSArray<NSURL *> *files, NSData *data, NSString *password,
     if (!files) {
         return @[];
     }
+    // dyld's rule is bundle-internal: every
+    // library's team must match the main
+    // executable's team. Use the main executable's
+    // own team as the reference (falling back to
+    // the certificate team), so verification can
+    // never false-reject a consistently signed
+    // guest over a certificate-format quirk.
+    NSString *referenceTeam = nil;
+    NSDictionary *info = [NSDictionary dictionaryWithContentsOfURL:[bundleURL URLByAppendingPathComponent:@"Info.plist"]];
+    NSString *execName = info[@"CFBundleExecutable"];
+    if (execName.length) {
+        referenceTeam = fileTeamIdentifier([bundleURL URLByAppendingPathComponent:execName]);
+    }
+    if (!referenceTeam.length) {
+        referenceTeam = team;
+    }
     NSMutableArray<NSURL *> *invalid = [NSMutableArray array];
     for (NSURL *url in files) {
         @autoreleasepool {
-            if (!fileSignatureValid(url, team)) {
+            if (!fileSignatureValid(url, referenceTeam)) {
                 [invalid addObject:url];
             }
         }

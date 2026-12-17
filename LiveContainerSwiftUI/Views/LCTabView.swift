@@ -14,6 +14,7 @@ struct LCTabView: View {
     @State var errorInfo = ""
     
     @EnvironmentObject var sharedModel : SharedModel
+    @ObservedObject var installReplaceAlert = DataManager.shared.model.installReplaceAlert
     @EnvironmentObject var sceneDelegate: SceneDelegate
     @State var shouldToggleMainWindowOpen = false
     @Environment(\.scenePhase) var scenePhase
@@ -50,6 +51,22 @@ struct LCTabView: View {
                 .tag(LCTabIdentifier.settings)
         }
         .tabBarMinimizeOnScroll(tabBarMinimizeOnScroll)
+        .alert("lc.appList.installation".loc, isPresented: $installReplaceAlert.show) {
+            ForEach(sharedModel.installOptions, id: \.self) { installOption in
+                Button(role: installOption.isReplace ? .destructive : nil, action: {
+                    installReplaceAlert.close(result: installOption)
+                }, label: {
+                    Text(installOption.isReplace ? installOption.nameOfFolderToInstall : "lc.appList.installAsNew".loc)
+                })
+            }
+            Button(role: .cancel, action: {
+                installReplaceAlert.close(result: nil)
+            }, label: {
+                Text("lc.appList.abortInstallation".loc)
+            })
+        } message: {
+            Text("lc.appList.installReplaceTip".loc)
+        }
         .alert("lc.common.error".loc, isPresented: $errorShow){
             Button("lc.common.ok".loc, action: {
             })

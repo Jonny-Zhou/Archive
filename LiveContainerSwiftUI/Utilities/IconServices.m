@@ -364,10 +364,9 @@ static UIImage* LCFallbackIconForBundleURL(NSURL* url, BOOL hasBorder) {
         iconLayer.cornerCurve = kCACornerCurveContinuous;
         iconLayer.masksToBounds = YES;
         [iconLayer renderInContext:context.CGContext];
-        UIBezierPath* border = [UIBezierPath bezierPathWithRoundedRect:rect cornerRadius:radius];
-        [[UIColor colorWithWhite:1 alpha:0.08] setStroke];
-        border.lineWidth = 1;
-        [border stroke];
+        // No border stroke: a light outline over the
+        // art reads as a white frame once the App tab
+        // bakes its own corners.
     }];
 }
 
@@ -425,7 +424,12 @@ static UIImage* LCFallbackIconForBundleURL(NSURL* url, BOOL hasBorder) {
         descriptor.specialIconOptions = 2;
     }
     
-    descriptor.drawBorder = hasBorder;
+    // No IconServices border: the drawn border is a
+    // light stroke baked into the icon, and the App
+    // tab's own corner baking then re-clips it into
+    // a visible white inset frame. The mask alone
+    // gives the clean home-screen look.
+    descriptor.drawBorder = NO;
     descriptor.shouldApplyMask = hasBorder;
     
     if(style == Original) {
