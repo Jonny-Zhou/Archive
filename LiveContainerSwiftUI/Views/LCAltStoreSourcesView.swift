@@ -4446,7 +4446,10 @@ struct LCSourcesView: View {
         // updates are excluded here (and from the
         // count, via actionableUpdateEntries) while
         // staying listed on the 更新 page.
-        sharedModel.updateUpdatableInstalls(Dictionary(uniqueKeysWithValues: result.allUpdates.filter { !$0.isUpdateIgnored }.compactMap { entry -> (String, SharedModel.SourceUpdateInfo)? in
+        // uniquingKeysWith, not uniqueKeysWithValues:
+        // a duplicate bundle id slipping through the
+        // dedupe must never trap here.
+        sharedModel.updateUpdatableInstalls(Dictionary(result.allUpdates.filter { !$0.isUpdateIgnored }.compactMap { entry -> (String, SharedModel.SourceUpdateInfo)? in
             guard case .update(let bundleIdentifier) = entry.installVerdict else { return nil }
             return (bundleIdentifier, SharedModel.SourceUpdateInfo(
                 name: entry.app.name,
@@ -4454,7 +4457,7 @@ struct LCSourcesView: View {
                 bundleId: bundleIdentifier,
                 chain: entry.downloadChain
             ))
-        }))
+        }, uniquingKeysWith: { first, _ in first }))
         if !firstFrameLogged, !result.appsByChip.isEmpty {
             firstFrameLogged = true
             LCSourcePerfLog.log("openpath firstframe ms=\(LCSourcePerfLog.ms(since: computeStarted)) entries=\(result.chipCounts["all"] ?? 0)")

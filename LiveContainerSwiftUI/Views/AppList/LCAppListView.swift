@@ -74,6 +74,10 @@ enum LCAppDisplayMode: String, CaseIterable {
 
 struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     @State var didAppear = false
+    /// Bumped when a background-generated icon lands,
+    /// so the SideStore toolbar icon swaps its interim
+    /// image for the real one.
+    @State private var iconRefreshTick = 0
     // ipa choosing stuff
     @State var choosingIPA = false
     @State var errorShow = false
@@ -343,6 +347,10 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                         } label: {
                             IconImageView(icon: BuiltInSideStoreAppInfo.shared.iconIsDarkIcon(effectiveDarkModeIcon))
                                 .frame(width: UIFont.preferredFont(forTextStyle: .body).lineHeight, height: UIFont.preferredFont(forTextStyle: .body).lineHeight)
+                                .id(iconRefreshTick)
+                                .onReceive(NotificationCenter.default.publisher(for: .LCAppIconDidGenerate)) { _ in
+                                    iconRefreshTick += 1
+                                }
 
                         }
                     } else {

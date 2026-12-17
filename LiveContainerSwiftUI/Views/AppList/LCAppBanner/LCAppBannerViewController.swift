@@ -75,6 +75,30 @@ final class LCAppBannerViewController: UIViewController, UIContextMenuInteractio
         tapGesture.cancelsTouchesInView = false
         tapGesture.delegate = self
         bannerView.addGestureRecognizer(tapGesture)
+
+        // Icons generate in the background now; when
+        // this cell's icon lands, swap the interim
+        // image for the real one.
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(iconDidGenerate(_:)),
+            name: .LCAppIconDidGenerate,
+            object: nil
+        )
+    }
+
+    @objc private func iconDidGenerate(_ notification: Notification) {
+        guard let bundlePath = notification.userInfo?["bundlePath"] as? String,
+              bundlePath == configuration.model.appInfo.bundlePath(),
+              let dark = notification.userInfo?["dark"] as? Bool,
+              dark == configuration.darkModeIcon else {
+            return
+        }
+        // The fingerprint would call this cell
+        // unchanged; the icon is the one thing that
+        // moved, so force the re-render.
+        lastRenderFingerprint = nil
+        refreshView()
     }
 
     /// The cell's press recognizer runs alongside the

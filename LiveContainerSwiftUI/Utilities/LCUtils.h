@@ -73,6 +73,13 @@ typedef NS_ENUM(NSInteger, GeneratedIconStyle){
 // square art; art with its own rounded alpha shape passes
 // through untouched.
 UIImage *LCIconSystemCornerImage(UIImage *image);
+// Posted on the main queue after an icon finishes its
+// background generation and lands in the caches.
+// userInfo: @"bundlePath" (NSString), @"dark" (NSNumber).
+extern NSNotificationName const LCAppIconDidGenerateNotification;
+// Neutral stand-in shown while a guest's icon is still
+// being generated in the background.
+UIImage *LCIconPlaceholderImage(void);
 BOOL saveCGImage(CGImageRef image, NSURL *url);
 CGImageRef loadCGImageFromURL(NSURL *url);
 NSNumber *LCGetDefaultClassicMode(NSURL *appURL);

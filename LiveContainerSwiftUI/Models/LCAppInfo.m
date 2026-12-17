@@ -30,6 +30,33 @@ static void LCClearSigningInProgress(void) {
     [NSUserDefaults.standardUserDefaults removeObjectForKey:@"SigningInProgressApp"];
 }
 
+NSNotificationName const LCAppIconDidGenerateNotification = @"LCAppIconDidGenerateNotification";
+
+// Icon generation runs on one serial background
+// queue: extracting a guest's raw bundle artwork
+// parses its asset catalog, and doing that for
+// every guest synchronously on the App tab's
+// first render is what made .31 die on launch.
+// The set dedupes in-flight generations per
+// bundle + appearance.
+static dispatch_queue_t LCIconGenerationQueue(void) {
+    static dispatch_queue_t queue;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        queue = dispatch_queue_create("com.kdt.livecontainer.icon-generation", DISPATCH_QUEUE_SERIAL);
+    });
+    return queue;
+}
+
+static NSMutableSet<NSString*>* LCIconGenerationsInFlight(void) {
+    static NSMutableSet<NSString*>* inFlight;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        inFlight = [NSMutableSet new];
+    });
+    return inFlight;
+}
+
 @implementation LCAppInfo
 
 - (instancetype)initWithBundlePath:(NSString*)bundlePath {
@@ -232,56 +259,116 @@ static void LCClearSigningInProgress(void) {
 }
 
 - (UIImage*)iconIsDarkIcon:(BOOL)isDarkIcon {
-    // if icon is already loaded in memory, return it
-    if(_cachedIcon && !isDarkIcon) {
-        return _cachedIcon;
-    } else if (_cachedIconDark && isDarkIcon) {
-        return _cachedIconDark;
+    // Cache-first and never blocking: memory, then
+    // the V3 disk cache. A miss schedules background
+    // generation and answers with an interim image
+    // (the previous cache generation when one is
+    // still on disk, else a placeholder) — icon
+    // extraction parses the guest's asset catalog
+    // and must stay off the launch path entirely.
+    @synchronized(self) {
+        if(_cachedIcon && !isDarkIcon) {
+            return _cachedIcon;
+        } else if (_cachedIconDark && isDarkIcon) {
+            return _cachedIconDark;
+        }
     }
-    
-    // check if icon is cached on disk
+
     // V3 cache: V2 icons are IconServices renderings whose
     // inset artwork and baked shadow margin read as a dark
     // ring; V3 is the bundle's own raw artwork with only
-    // the system corner. Drop the older files.
-    UIImage* uiIcon;
-    NSString* cachedIconPath;
-    if(isDarkIcon) {
-        cachedIconPath = [_bundlePath stringByAppendingPathComponent:@"LCAppIconDarkV3.png"];
-    } else {
-        cachedIconPath = [_bundlePath stringByAppendingPathComponent:@"LCAppIconLightV3.png"];
-    }
-    for(NSString* legacyName in @[@"LCAppIconLight.png", @"LCAppIconDark.png", @"LCAppIconLightV2.png", @"LCAppIconDarkV2.png"]) {
-        NSString* legacyPath = [_bundlePath stringByAppendingPathComponent:legacyName];
-        if([NSFileManager.defaultManager fileExistsAtPath:legacyPath]) {
-            [NSFileManager.defaultManager removeItemAtPath:legacyPath error:nil];
+    // the system corner. Legacy files are dropped only
+    // once their V3 replacement exists (background
+    // completion below), so an upgraded install keeps
+    // showing real icons while V3 fills in.
+    NSString* cachedIconPath = [_bundlePath stringByAppendingPathComponent:isDarkIcon ? @"LCAppIconDarkV3.png" : @"LCAppIconLightV3.png"];
+    UIImage* uiIcon = [self lcIconFromDiskCacheAtPath:cachedIconPath];
+    if(uiIcon) {
+        @synchronized(self) {
+            if(isDarkIcon) {
+                _cachedIconDark = uiIcon;
+            } else {
+                _cachedIcon = uiIcon;
+            }
         }
-    }
-    NSURL* cachedIconUrl = [NSURL fileURLWithPath:cachedIconPath];
-    
-    if([NSFileManager.defaultManager fileExistsAtPath:cachedIconPath]) {
-        CGImageRef imageRef = loadCGImageFromURL(cachedIconUrl);
-        uiIcon = [UIImage imageWithCGImage:imageRef];
-    }
-    
-    // generate and save icon cache to disk
-    if(!uiIcon) {
-        uiIcon = [self selectedAlternateIconWithBorder:YES];
-        if(!uiIcon) {
-            uiIcon = [UIImage rawIconForBundleURL:[NSURL fileURLWithPath:_bundlePath] isDarkIcon:isDarkIcon];
-        }
-        saveCGImage([uiIcon CGImage], cachedIconUrl);
-    }
-    
-    // cache icon to memory
-    if(isDarkIcon) {
-        _cachedIconDark = uiIcon;
-    } else {
-        _cachedIcon = uiIcon;
+        return uiIcon;
     }
 
-    return uiIcon;
+    [self lcScheduleIconGenerationDark:isDarkIcon];
 
+    // Interim: the older cache generations still on
+    // disk read fine; only a guest with no cache at
+    // all gets the placeholder.
+    for(NSString* legacyName in @[isDarkIcon ? @"LCAppIconDarkV2.png" : @"LCAppIconLightV2.png",
+                                   isDarkIcon ? @"LCAppIconDark.png" : @"LCAppIconLight.png"]) {
+        uiIcon = [self lcIconFromDiskCacheAtPath:[_bundlePath stringByAppendingPathComponent:legacyName]];
+        if(uiIcon) return uiIcon;
+    }
+    return LCIconPlaceholderImage();
+}
+
+- (UIImage*)lcIconFromDiskCacheAtPath:(NSString*)path {
+    if(![NSFileManager.defaultManager fileExistsAtPath:path]) return nil;
+    CGImageRef imageRef = loadCGImageFromURL([NSURL fileURLWithPath:path]);
+    if(!imageRef) return nil;
+    UIImage* image = [UIImage imageWithCGImage:imageRef];
+    CFRelease(imageRef);
+    return image;
+}
+
+- (void)lcScheduleIconGenerationDark:(BOOL)isDarkIcon {
+    NSString* key = [NSString stringWithFormat:@"%@|%d", _bundlePath, isDarkIcon];
+    NSMutableSet<NSString*>* inFlight = LCIconGenerationsInFlight();
+    @synchronized(inFlight) {
+        if([inFlight containsObject:key]) return;
+        [inFlight addObject:key];
+    }
+    NSString* bundlePath = _bundlePath;
+    __weak LCAppInfo* weakSelf = self;
+    dispatch_async(LCIconGenerationQueue(), ^{
+        UIImage* generated = nil;
+        @try {
+            generated = [weakSelf selectedAlternateIconWithBorder:YES];
+            if(!generated) {
+                generated = [UIImage rawIconForBundleURL:[NSURL fileURLWithPath:bundlePath] isDarkIcon:isDarkIcon];
+            }
+        } @catch(NSException* e) {
+            NSLog(@"LCIcon generate: %@ dark=%d exception %@", bundlePath.lastPathComponent, isDarkIcon, e.name);
+            generated = nil;
+        }
+        @synchronized(inFlight) {
+            [inFlight removeObject:key];
+        }
+        if(!generated) {
+            NSLog(@"LCIcon generate: %@ dark=%d produced nothing, interim icon stays", bundlePath.lastPathComponent, isDarkIcon);
+            return;
+        }
+        NSString* cachedIconPath = [bundlePath stringByAppendingPathComponent:isDarkIcon ? @"LCAppIconDarkV3.png" : @"LCAppIconLightV3.png"];
+        if(!saveCGImage(generated.CGImage, [NSURL fileURLWithPath:cachedIconPath])) {
+            NSLog(@"LCIcon generate: %@ dark=%d cache write failed", bundlePath.lastPathComponent, isDarkIcon);
+        }
+        // The V3 replacement exists now; the older
+        // cache generations can go.
+        for(NSString* legacyName in @[@"LCAppIconLight.png", @"LCAppIconDark.png", @"LCAppIconLightV2.png", @"LCAppIconDarkV2.png"]) {
+            [NSFileManager.defaultManager removeItemAtPath:[bundlePath stringByAppendingPathComponent:legacyName] error:nil];
+        }
+        NSLog(@"LCIcon generate: %@ dark=%d done", bundlePath.lastPathComponent, isDarkIcon);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            LCAppInfo* strongSelf = weakSelf;
+            if(strongSelf) {
+                @synchronized(strongSelf) {
+                    if(isDarkIcon) {
+                        strongSelf->_cachedIconDark = generated;
+                    } else {
+                        strongSelf->_cachedIcon = generated;
+                    }
+                }
+            }
+            [NSNotificationCenter.defaultCenter postNotificationName:LCAppIconDidGenerateNotification
+                                                              object:nil
+                                                            userInfo:@{@"bundlePath": bundlePath, @"dark": @(isDarkIcon)}];
+        });
+    });
 }
 
 - (void)clearIconCache {

@@ -369,6 +369,7 @@ static BOOL LCIconCornersTransparent(UIImage* image) {
 // rounded alpha shape passes through untouched.
 UIImage* LCIconSystemCornerImage(UIImage* image) {
     if(!image.CGImage) return image;
+    @try {
     if(LCIconCornersTransparent(image)) return image;
     CGSize px = LCIconPixelSize(image);
     CGFloat side = MAX(px.width, px.height);
@@ -396,6 +397,33 @@ UIImage* LCIconSystemCornerImage(UIImage* image) {
         iconLayer.masksToBounds = YES;
         [iconLayer renderInContext:context.CGContext];
     }];
+    } @catch(NSException* e) {
+        NSLog(@"LCIcon corner: exception %@, keeping original art", e.name);
+        return image;
+    }
+}
+
+// Neutral gray squircle shown while a guest's icon is
+// still being generated off the launch path.
+UIImage* LCIconPlaceholderImage(void) {
+    static UIImage* placeholder = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        CGFloat side = 180;
+        UIGraphicsImageRendererFormat* format = [UIGraphicsImageRendererFormat preferredFormat];
+        format.scale = 1;
+        format.opaque = NO;
+        UIGraphicsImageRenderer* renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(side, side) format:format];
+        placeholder = [renderer imageWithActions:^(UIGraphicsImageRendererContext * _Nonnull context) {
+            CALayer* layer = [CALayer layer];
+            layer.frame = CGRectMake(0, 0, side, side);
+            layer.backgroundColor = [UIColor colorWithWhite:0.55 alpha:0.35].CGColor;
+            layer.cornerRadius = side * 0.2237;
+            layer.cornerCurve = kCACornerCurveContinuous;
+            [layer renderInContext:context.CGContext];
+        }];
+    });
+    return placeholder;
 }
 
 // Whether two icon images render the same: both drawn into a
@@ -489,15 +517,22 @@ static UIImage* LCRawIconFromLooseFiles(NSURL* url) {
         [seen addObject:name];
         NSString* path = [url.path stringByAppendingPathComponent:name];
         if(![fm fileExistsAtPath:path]) continue;
-        CGImageRef cg = loadCGImageFromURL([NSURL fileURLWithPath:path]);
-        if(!cg) continue;
-        UIImage* image = [UIImage imageWithCGImage:cg];
-        CFRelease(cg);
-        if(!LCIconRawUsable(image)) continue;
-        CGFloat side = MIN(CGImageGetWidth(image.CGImage), CGImageGetHeight(image.CGImage));
-        if(side > bestSide) {
-            bestSide = side;
-            best = image;
+        // One bad icon file must not take the whole
+        // generation down: isolate each candidate.
+        @try {
+            CGImageRef cg = loadCGImageFromURL([NSURL fileURLWithPath:path]);
+            if(!cg) continue;
+            UIImage* image = [UIImage imageWithCGImage:cg];
+            CFRelease(cg);
+            if(!LCIconRawUsable(image)) continue;
+            CGFloat side = MIN(CGImageGetWidth(image.CGImage), CGImageGetHeight(image.CGImage));
+            if(side > bestSide) {
+                bestSide = side;
+                best = image;
+            }
+        } @catch(NSException* e) {
+            NSLog(@"LCIcon loose: %@ exception %@", name, e.name);
+            continue;
         }
     }
     return best;
@@ -560,8 +595,15 @@ static UIImage* LCRawIconFromCatalog(NSURL* url, BOOL dark) {
         UITraitCollection* scale = [UITraitCollection traitCollectionWithDisplayScale:3.0];
         UITraitCollection* traits = [UITraitCollection traitCollectionWithTraitsFromCollections:@[style, scale]];
         for(NSString* name in names) {
-            UIImage* image = [UIImage imageNamed:name inBundle:bundle compatibleWithTraitCollection:traits];
-            if(LCIconRawUsable(image)) return image;
+            // Catalog parsing can throw on malformed
+            // bundles; a throw here must degrade to
+            // the next route, never reach the caller.
+            @try {
+                UIImage* image = [UIImage imageNamed:name inBundle:bundle compatibleWithTraitCollection:traits];
+                if(LCIconRawUsable(image)) return image;
+            } @catch(NSException* e) {
+                NSLog(@"LCIcon catalog: %@ imageNamed %@ exception %@", url.lastPathComponent, name, e.name);
+            }
         }
     }
 
@@ -572,12 +614,23 @@ static UIImage* LCRawIconFromCatalog(NSURL* url, BOOL dark) {
     Class catalogClass = PrivClass(CUICatalog);
     if(!catalogClass) return nil;
     if(![catalogClass instancesRespondToSelector:@selector(initWithURL:error:)]) return nil;
-    CUICatalog* catalog = [[catalogClass alloc] initWithURL:catalogURL error:nil];
+    CUICatalog* catalog = nil;
+    @try {
+        catalog = [[catalogClass alloc] initWithURL:catalogURL error:nil];
+    } @catch(NSException* e) {
+        NSLog(@"LCIcon catalog: %@ init exception %@", url.lastPathComponent, e.name);
+        return nil;
+    }
     if(!catalog) return nil;
 
     UIImage* light = nil;
     for(NSString* name in names) {
-        light = LCIconImageFromAssetsCar(url, name);
+        @try {
+            light = LCIconImageFromAssetsCar(url, name);
+        } @catch(NSException* e) {
+            NSLog(@"LCIcon catalog: %@ assets-car %@ exception %@", url.lastPathComponent, name, e.name);
+            light = nil;
+        }
         if(LCIconRawUsable(light)) break;
         light = nil;
     }
@@ -598,7 +651,13 @@ static UIImage* LCRawIconFromCatalog(NSURL* url, BOOL dark) {
 // (for example when the icon only exists inside Assets.car and the
 // bundle record cannot be synthesized).
 static UIImage* LCFallbackIconForBundleURL(NSURL* url, BOOL hasBorder) {
-    UIImage* image = LCIconImageFromAssetsCar(url, LCPrimaryIconNameForBundleURL(url));
+    UIImage* image = nil;
+    @try {
+        image = LCIconImageFromAssetsCar(url, LCPrimaryIconNameForBundleURL(url));
+    } @catch(NSException* e) {
+        NSLog(@"LCIcon fallback: %@ exception %@", url.lastPathComponent, e.name);
+        return nil;
+    }
     if(!image) return nil;
     if(!hasBorder) return image;
     return LCIconSystemCornerImage(image);
@@ -673,7 +732,16 @@ static UIImage* LCIconServicesImage(NSURL* url, GeneratedIconStyle style, BOOL a
         [iconsNeedToGenerateOriginalIcon addObject:icon];
     }
     
-    IFImage* ifImage = [request generateImageReturningRecordIdentifiers:nil];
+    IFImage* ifImage = nil;
+    @try {
+        ifImage = [request generateImageReturningRecordIdentifiers:nil];
+    } @catch(NSException* e) {
+        NSLog(@"LCIcon iconservices: %@ exception %@", url.lastPathComponent, e.name);
+        if(style == Original) {
+            [iconsNeedToGenerateOriginalIcon removeObject:icon];
+        }
+        return nil;
+    }
     CGImageRef imageRef = [ifImage CGImage];
 
     if(style == Original) {
@@ -707,6 +775,24 @@ static UIImage* LCIconServicesImage(NSURL* url, GeneratedIconStyle style, BOOL a
 // yields no usable raw art — its unmasked square output
 // first, its masked rendering last.
 + (instancetype)rawIconForBundleURL:(NSURL*)url isDarkIcon:(BOOL)isDarkIcon {
+    // Last-resort isolation: no stage of raw
+    // extraction may throw into its caller. Any
+    // escape degrades to the masked IconServices
+    // rendering, then to nil.
+    @try {
+        return [self lcRawIconForBundleURL:url isDarkIcon:isDarkIcon];
+    } @catch(NSException* e) {
+        NSLog(@"LCIcon raw: %@ dark=%d exception %@, falling back", url.lastPathComponent, isDarkIcon, e.name);
+        @try {
+            return LCIconServicesImage(url, isDarkIcon ? Dark : Light, YES);
+        } @catch(NSException* e2) {
+            NSLog(@"LCIcon raw: %@ fallback exception %@", url.lastPathComponent, e2.name);
+            return nil;
+        }
+    }
+}
+
++ (instancetype)lcRawIconForBundleURL:(NSURL*)url isDarkIcon:(BOOL)isDarkIcon {
     UIImage* raw = nil;
     NSString* source = nil;
     if(!isDarkIcon) {

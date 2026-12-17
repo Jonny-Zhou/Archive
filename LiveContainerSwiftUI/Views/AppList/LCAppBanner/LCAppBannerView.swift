@@ -533,7 +533,12 @@ final class LCAppBannerRootView: UIView {
         // icon: the 1x1 draw then scales a small image
         // instead of the full-size original. Cached per
         // app after the first extraction either way.
-        let mainColor = Self.extractMainHueColor(appInfo: appInfo, icon: iconImageView.image ?? icon, darkModeIcon: darkModeIcon)
+        // A placeholder icon (real one still generating
+        // in the background) must not seed the cached
+        // banner color with its gray; the icon-ready
+        // re-render extracts from the real art.
+        let isPlaceholderIcon = icon === LCIconPlaceholderImage()
+        let mainColor = isPlaceholderIcon ? Self.fontColor : Self.extractMainHueColor(appInfo: appInfo, icon: iconImageView.image ?? icon, darkModeIcon: darkModeIcon)
         let accentColor = dynamicColors ? mainColor : Self.fontColor
         let textColor = Self.readableTextColor(for: accentColor, traitCollection: traitCollection)
         nameLabel.text = model.displayName
