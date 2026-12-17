@@ -40,6 +40,8 @@ struct LCSettingsView: View {
 
     @State private var certificateDataFound = false
     @State private var downloadsHeldBytes: Int64 = 0
+    @State private var logoutConfirmShow = false
+    @State private var logoutWorking = false
 
     private var downloadsHeldText: String {
         ByteCountFormatter.string(fromByteCount: downloadsHeldBytes, countStyle: .file)
@@ -403,6 +405,32 @@ struct LCSettingsView: View {
                     }
                 } footer: {
                     Text("lc.settings.debugLogDesc".loc)
+                }
+
+                Section {
+                    Button(role: .destructive) {
+                        logoutConfirmShow = true
+                    } label: {
+                        HStack {
+                            Text("lc.settings.logout".loc)
+                            if logoutWorking {
+                                Spacer()
+                                ProgressView()
+                            }
+                        }
+                    }
+                    .disabled(logoutWorking)
+                } footer: {
+                    Text("lc.settings.logoutDesc".loc)
+                }
+                .alert("lc.settings.logoutConfirmTitle".loc, isPresented: $logoutConfirmShow) {
+                    Button("lc.settings.logoutConfirmAction".loc, role: .destructive) {
+                        logoutWorking = true
+                        LCRestartManager.clearCachesAndRelaunch(apps: sharedModel.apps + sharedModel.hiddenApps)
+                    }
+                    Button("lc.common.cancel".loc, role: .cancel) {}
+                } message: {
+                    Text("lc.settings.logoutConfirmMsg".loc)
                 }
 
                 if sharedModel.developerMode {

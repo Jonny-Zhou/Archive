@@ -12223,6 +12223,116 @@
      }
     }
    }
+  },
+  "lc.settings.logout": {
+   "localizations": {
+    "en": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Log Out & Restart"
+     }
+    },
+    "zh-Hans": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "一键注销"
+     }
+    },
+    "zh-Hant": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "一鍵註銷"
+     }
+    }
+   }
+  },
+  "lc.settings.logoutDesc": {
+   "localizations": {
+    "en": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Clears icon and source caches, then restarts LiveContainer. Your apps and data are not affected."
+     }
+    },
+    "zh-Hans": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "清除图标与软件源缓存并重启 LiveContainer，应用与数据不受影响。"
+     }
+    },
+    "zh-Hant": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "清除圖示與軟體源快取並重新啟動 LiveContainer，應用與資料不受影響。"
+     }
+    }
+   }
+  },
+  "lc.settings.logoutConfirmTitle": {
+   "localizations": {
+    "en": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Log Out & Restart?"
+     }
+    },
+    "zh-Hans": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "一键注销？"
+     }
+    },
+    "zh-Hant": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "一鍵註銷？"
+     }
+    }
+   }
+  },
+  "lc.settings.logoutConfirmMsg": {
+   "localizations": {
+    "en": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Icon and source caches will be cleared and LiveContainer will restart. Your apps, settings and wallpaper stay untouched."
+     }
+    },
+    "zh-Hans": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "将清除图标与软件源缓存并重启 LiveContainer。你的应用、设置和壁纸不受影响。"
+     }
+    },
+    "zh-Hant": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "將清除圖示與軟體源快取並重新啟動 LiveContainer。你的應用、設定和桌布不受影響。"
+     }
+    }
+   }
+  },
+  "lc.settings.logoutConfirmAction": {
+   "localizations": {
+    "en": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Log Out & Restart"
+     }
+    },
+    "zh-Hans": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "注销并重启"
+     }
+    },
+    "zh-Hant": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "註銷並重新啟動"
+     }
+    }
+   }
   }
  },
  "version": "1.0"
