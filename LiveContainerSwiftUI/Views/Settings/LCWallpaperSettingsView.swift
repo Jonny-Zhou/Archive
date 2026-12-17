@@ -50,14 +50,13 @@ struct LCWallpaperSettingsView: View {
                 Section {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("lc.settings.wallpaper.videoResolution".loc)
-                        Picker(selection: videoResolution) {
-                            Text(verbatim: "480P").tag(480)
-                            Text(verbatim: "720P").tag(720)
-                            Text(verbatim: "1080P").tag(1080)
-                        } label: {
-                            Text("lc.settings.wallpaper.videoResolution".loc)
-                        }
-                        .pickerStyle(.segmented)
+                        LCWallpaperCapsuleSegmented(
+                            options: [480, 720, 1080],
+                            selection: wallpaper.videoResolution,
+                            label: { "\($0)P" },
+                            isEnabled: { _ in true },
+                            onSelect: { wallpaper.setVideoResolution($0) }
+                        )
                     }
                     VStack(alignment: .leading, spacing: 8) {
                         Text("lc.settings.wallpaper.videoFPS".loc)
@@ -65,31 +64,13 @@ struct LCWallpaperSettingsView: View {
                         // change nothing (transcoding never
                         // duplicates frames), so they grey
                         // out instead of pretending to work.
-                        HStack(spacing: 2) {
-                            ForEach([30, 60, 120], id: \.self) { fps in
-                                let allowed = fps <= wallpaper.maxSelectableVideoFPS
-                                Button {
-                                    wallpaper.setVideoFPS(fps)
-                                } label: {
-                                    Text(verbatim: "\(fps)Hz")
-                                        .font(.subheadline)
-                                        .frame(maxWidth: .infinity)
-                                        .padding(.vertical, 6)
-                                        .background(
-                                            RoundedRectangle(cornerRadius: 7)
-                                                .fill(wallpaper.videoFPS == fps
-                                                      ? Color(UIColor.systemBackground)
-                                                      : Color.clear)
-                                                .shadow(color: wallpaper.videoFPS == fps ? Color.black.opacity(0.12) : .clear, radius: 2, y: 1)
-                                        )
-                                        .foregroundStyle(allowed ? Color.primary : Color.secondary.opacity(0.5))
-                                }
-                                .buttonStyle(.plain)
-                                .disabled(!allowed)
-                            }
-                        }
-                        .padding(2)
-                        .background(RoundedRectangle(cornerRadius: 9).fill(Color(UIColor.tertiarySystemFill)))
+                        LCWallpaperCapsuleSegmented(
+                            options: [30, 60, 120],
+                            selection: wallpaper.videoFPS,
+                            label: { "\($0)Hz" },
+                            isEnabled: { $0 <= wallpaper.maxSelectableVideoFPS },
+                            onSelect: { wallpaper.setVideoFPS($0) }
+                        )
                     }
                 } footer: {
                     if wallpaper.videoRetranscodeFailed {
@@ -127,15 +108,48 @@ struct LCWallpaperSettingsView: View {
         .lcWallpaperPicker(isPresented: $isChoosing)
     }
 
-    /// The resolution choice, saved and re-transcoded
-    /// from the kept original as soon as it changes.
-    private var videoResolution: Binding<Int> {
-        Binding(
-            get: { wallpaper.videoResolution },
-            set: { wallpaper.setVideoResolution($0) }
-        )
-    }
+}
 
+/// The one segmented style for the wallpaper
+/// video options: a capsule track with a capsule
+/// selection thumb — the system segmented look —
+/// shared by the resolution and frame-rate rows
+/// so the two never drift apart visually.
+/// Segments a caller disables stay in place,
+/// greyed, inside the same capsule.
+private struct LCWallpaperCapsuleSegmented: View {
+    let options: [Int]
+    let selection: Int
+    let label: (Int) -> String
+    let isEnabled: (Int) -> Bool
+    let onSelect: (Int) -> Void
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(options, id: \.self) { option in
+                let enabled = isEnabled(option)
+                let selected = selection == option
+                Button {
+                    onSelect(option)
+                } label: {
+                    Text(verbatim: label(option))
+                        .font(.subheadline)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 28)
+                        .background(
+                            Capsule()
+                                .fill(selected ? Color(UIColor.systemBackground) : Color.clear)
+                                .shadow(color: selected ? Color.black.opacity(0.12) : .clear, radius: 2, y: 1)
+                        )
+                        .foregroundStyle(enabled ? Color.primary : Color.secondary.opacity(0.5))
+                }
+                .buttonStyle(.plain)
+                .disabled(!enabled)
+            }
+        }
+        .padding(2)
+        .background(Capsule().fill(Color(UIColor.tertiarySystemFill)))
+    }
 }
 
 /// The wallpaper as the app list shows it, small and in
@@ -157,7 +171,17 @@ struct LCWallpaperPreview: View {
     var body: some View {
         let height = Self.height
         let screen = UIScreen.main.bounds.size
-        let width = screen.height > 0 ? height * screen.width / screen.height : height / 2
+        // The preview frame follows the media's own
+        // aspect when known: forcing the screen's
+        // aspect made a 9:16 video render as a
+        // zoom-cropped close-up under aspect-fill.
+        let mediaAspect: CGFloat = {
+            if let size = wallpaper.wallpaperPixelSize, size.height > 0 {
+                return size.width / size.height
+            }
+            return screen.height > 0 ? screen.width / screen.height : 0.5
+        }()
+        let width = min(height * mediaAspect, screen.width * 0.62)
         let isDimmed = wallpaper.isCustom && wallpaper.dimsInDarkMode && colorScheme == .dark
 
         Group {
@@ -168,7 +192,18 @@ struct LCWallpaperPreview: View {
                         .scaledToFill()
 
                     if let videoURL = wallpaper.videoURL {
-                        LCWallpaperPreviewPlayer(url: videoURL, isPlaying: isPlayingPreview)
+                        // Keyed to the store's video
+                        // revision: the file path is
+                        // stable across selections, so
+                        // without the revision the
+                        // player kept showing the
+                        // previous video.
+                        LCWallpaperPreviewPlayer(
+                            url: videoURL,
+                            revision: wallpaper.videoRevision,
+                            isPlaying: isPlayingPreview
+                        )
+                        .id(wallpaper.videoRevision)
                     }
 
                     Color.black
@@ -257,7 +292,7 @@ struct LCWallpaperPreview: View {
         .onDisappear {
             isPlayingPreview = false
         }
-        .onChange(of: wallpaper.videoURL) { _ in
+        .onChange(of: wallpaper.videoRevision) { _ in
             isPlayingPreview = false
         }
         .overlay {
@@ -300,16 +335,21 @@ struct LCWallpaperPreview: View {
 /// flashes black.
 struct LCWallpaperPreviewPlayer: UIViewRepresentable {
     let url: URL
+    /// The store's video revision: the file path is
+    /// stable across selections, so the revision —
+    /// not the URL — says when the player must
+    /// rebuild with a fresh item.
+    let revision: Int
     let isPlaying: Bool
 
     func makeUIView(context: Context) -> LCWallpaperPlayerView {
         let view = LCWallpaperPlayerView()
-        context.coordinator.attach(to: view, url: url, isPlaying: isPlaying)
+        context.coordinator.attach(to: view, url: url, revision: revision, isPlaying: isPlaying)
         return view
     }
 
     func updateUIView(_ view: LCWallpaperPlayerView, context: Context) {
-        context.coordinator.update(url: url, isPlaying: isPlaying)
+        context.coordinator.update(url: url, revision: revision, isPlaying: isPlaying)
     }
 
     static func dismantleUIView(_ view: LCWallpaperPlayerView, coordinator: Coordinator) {
@@ -325,18 +365,20 @@ struct LCWallpaperPreviewPlayer: UIViewRepresentable {
         private var player: AVQueuePlayer?
         private var looper: AVPlayerLooper?
         private var url: URL?
+        private var revision: Int?
         private var isPlaying = false
         private var layerReadyObservation: NSKeyValueObservation?
 
-        func attach(to view: LCWallpaperPlayerView, url: URL, isPlaying: Bool) {
+        func attach(to view: LCWallpaperPlayerView, url: URL, revision: Int, isPlaying: Bool) {
             self.view = view
-            update(url: url, isPlaying: isPlaying)
+            update(url: url, revision: revision, isPlaying: isPlaying)
         }
 
-        func update(url: URL, isPlaying: Bool) {
+        func update(url: URL, revision: Int, isPlaying: Bool) {
             self.isPlaying = isPlaying
-            if url != self.url {
+            if url != self.url || revision != self.revision {
                 self.url = url
+                self.revision = revision
                 load(url)
             }
             applyPlayback()

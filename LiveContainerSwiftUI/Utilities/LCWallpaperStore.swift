@@ -1442,12 +1442,16 @@ enum LCWallpaperVideo {
     }
 
     /// Snaps a measured rate to the nearest standard
-    /// rate when within 6% (119.88 → 120, 29.97 → 30),
-    /// else rounds it.
+    /// rate when within 15% (119.88 → 120, 29.97 → 30,
+    /// and counted-rate noise like 33 → 30), else
+    /// rounds it. The badge, the option gating and
+    /// the transcode cap all use this snapped value,
+    /// so a noisy measurement never shows a
+    /// non-standard rate.
     private static func snappedFrameRate(_ rate: Double) -> Int {
         let standards = [12.0, 15, 24, 25, 30, 48, 50, 60, 90, 120, 240]
         if let nearest = standards.min(by: { abs($0 - rate) < abs($1 - rate) }),
-           abs(nearest - rate) / nearest <= 0.06 {
+           abs(nearest - rate) / nearest <= 0.15 {
             return Int(nearest)
         }
         return max(1, Int(rate.rounded()))
