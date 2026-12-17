@@ -203,6 +203,34 @@ final class LCWallpaperStore: ObservableObject {
         videoResolution = LCWallpaperFile.savedVideoResolution
         videoFPS = LCWallpaperFile.savedVideoFPS
         load()
+        registerDesktopNotifications()
+    }
+
+    /// Listens for the LCDesktop module's desktop going
+    /// away, and re-reads the wallpaper files then. The
+    /// desktop covers the app list in its own window, so
+    /// the app list neither disappears nor changes scene
+    /// phase while it's up: without this, a wallpaper
+    /// the module set on the desktop would only show
+    /// here at the next relaunch. Registered once on
+    /// the shared store, which lives for the process, so
+    /// the observer is never removed. Image wallpapers
+    /// need this as much as videos, which is why it
+    /// lives here and not in the video view.
+    private func registerDesktopNotifications() {
+        let center = CFNotificationCenterGetDarwinNotifyCenter()
+        let observer = Unmanaged.passUnretained(self).toOpaque()
+        let callback: CFNotificationCallback = { _, observer, name, _, _ in
+            guard let observer, let name,
+                  (name.rawValue as String) == "com.kdt.livecontainer.lcdDesktopHidden" else {
+                return
+            }
+            let store = Unmanaged<LCWallpaperStore>.fromOpaque(observer).takeUnretainedValue()
+            DispatchQueue.main.async {
+                store.reloadIfChanged()
+            }
+        }
+        CFNotificationCenterAddObserver(center, observer, callback, "com.kdt.livecontainer.lcdDesktopHidden" as CFString, nil, .deliverImmediately)
     }
 
     /// Makes a photo's data the wallpaper. Throws when it
