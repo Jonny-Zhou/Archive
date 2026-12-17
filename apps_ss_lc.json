@@ -1,0 +1,103 @@
+{
+  "name": "LiveContainer+SideStore（Jonny）",
+  "identifier": "com.livecontainer.source",
+  "website": "https://github.com/Jonny-Zhou/LiveContainer",
+  "subtitle": "Jonny 的二合一自更新源，只提供 LiveContainer + SideStore 的更新。",
+  "description": "这是 Jonny 的 LiveContainer + SideStore 二合一专用源，只提供这一个应用的更新。\n\n无需真正安装，就能在 LiveContainer 里运行 iOS 应用！",
+  "tintColor": "#0784FC",
+  "iconURL": "https://raw.githubusercontent.com/Jonny-Zhou/LiveContainer/main/screenshots/AppIcon1024.png",
+  "headerURL": "https://raw.githubusercontent.com/Jonny-Zhou/LiveContainer/main/screenshots/header.png",
+  "apps": [
+    {
+      "beta": false,
+      "name": "LiveContainer+SideStore（Jonny）",
+      "bundleIdentifier": "com.kdt.livecontainer",
+      "developerName": "Jonny",
+      "subtitle": "无需真正安装，就能在 LiveContainer 里运行 iOS 应用！",
+      "version": "3.8.15.31",
+      "versionDate": "2026-12-17T15:09:31Z",
+      "versionDescription": "更新时间：2026-12-17 23:09\n\n更新：\n- 软件、更新页卡片长按菜单：复制链接、忽略更新（忽略后不计入更新数与全部更新，新版本发布会重新提醒）\n\n修复：\n- App 图标改用应用包内的原始图标，只切系统圆角：暗色图标边缘不再有一圈黑边\n- 视频壁纸在 LC 与桌面各自独立播放：切换时互不打断，各自从暂停处继续，不再来回跳转",
+      "downloadURL": "https://github.com/Jonny-Zhou/LiveContainer/releases/download/nightly/LiveContainer+SideStore.ipa",
+      "localizedDescription": "更新时间：2026-12-17 23:09\n\n更新：\n- 软件、更新页卡片长按菜单：复制链接、忽略更新（忽略后不计入更新数与全部更新，新版本发布会重新提醒）\n\n修复：\n- App 图标改用应用包内的原始图标，只切系统圆角：暗色图标边缘不再有一圈黑边\n- 视频壁纸在 LC 与桌面各自独立播放：切换时互不打断，各自从暂停处继续，不再来回跳转",
+      "iconURL": "https://raw.githubusercontent.com/Jonny-Zhou/LiveContainer/main/screenshots/AppIcon1024.png",
+      "tintColor": "#0784FC",
+      "category": "utilities",
+      "size": 22287055,
+      "screenshotURLs": [
+        "https://raw.githubusercontent.com/Jonny-Zhou/LiveContainer/main/screenshots/1.png"
+      ],
+      "appPermissions": {
+        "entitlements": [
+          "application-identifier",
+          "com.apple.security.application-groups",
+          "get-task-allow",
+          "keychain-access-groups",
+          "com.apple.developer.kernel.extended-virtual-addressing",
+          "com.apple.developer.kernel.increased-memory-limit",
+          "com.apple.developer.healthkit.background-delivery",
+          "com.apple.developer.healthkit",
+          "com.apple.developer.healthkit.access"
+        ],
+        "privacy": {
+          "NFCReaderUsageDescription": "The guest app is requesting for this permission.",
+          "NSAlarmKitUsageDescription": "The guest app is requesting for this permission.",
+          "NSAppleMusicUsageDescription": "The guest app is requesting for this permission.",
+          "NSBluetoothAlwaysUsageDescription": "The guest app is requesting for this permission.",
+          "NSBluetoothPeripheralUsageDescription": "The guest app is requesting for this permission.",
+          "NSCalendarsFullAccessUsageDescription": "The guest app is requesting for this permission.",
+          "NSCalendarsWriteOnlyAccessUsageDescription": "The guest app is requesting for this permission.",
+          "NSCameraUsageDescription": "The guest app is requesting for this permission.",
+          "NSContactsUsageDescription": "The guest app is requesting for this permission.",
+          "NSFaceIDUsageDescription": "The guest app is requesting for this permission.",
+          "NSFallDetectionUsageDescription": "The guest app is requesting for this permission.",
+          "NSGKFriendListUsageDescription": "The guest app is requesting for this permission.",
+          "NSHealthClinicalHealthRecordsShareUsageDescription": "The guest app is requesting for this permission.",
+          "NSHealthShareUsageDescription": "The guest app is requesting for this permission.",
+          "NSHealthUpdateUsageDescription": "The guest app is requesting for this permission.",
+          "NSHomeKitUsageDescription": "The guest app is requesting for this permission.",
+          "NSIdentityUsageDescription": "The guest app is requesting for this permission.",
+          "NSLocalNetworkUsageDescription": "The guest app is requesting for this permission.",
+          "NSLocationAlwaysAndWhenInUseUsageDescription": "The guest app is requesting for this permission.",
+          "NSLocationTemporaryUsageDescriptionDictionary": "The guest app is requesting for this permission.",
+          "NSLocationUsageDescription": "The guest app is requesting for this permission.",
+          "NSLocationWhenInUseUsageDescription": "The guest app is requesting for this permission.",
+          "NSMicrophoneUsageDescription": "The guest app is requesting for this permission.",
+          "NSMotionUsageDescription": "The guest app is requesting for this permission.",
+          "NSNearbyInteractionAllowOnceUsageDescription": "The guest app is requesting for this permission.",
+          "NSNearbyInteractionUsageDescription": "The guest app is requesting for this permission.",
+          "NSPhotoLibraryAddUsageDescription": "The guest app is requesting for this permission.",
+          "NSPhotoLibraryUsageDescription": "The guest app is requesting for this permission.",
+          "NSRemindersFullAccessUsageDescription": "The guest app is requesting for this permission.",
+          "NSSensorKitUsageDescription": "The guest app is requesting for this permission.",
+          "NSSiriUsageDescription": "The guest app is requesting for this permission.",
+          "NSSpeechRecognitionUsageDescription": "The guest app is requesting for this permission.",
+          "NSUserTrackingUsageDescription": "The guest app is requesting for this permission."
+        }
+      },
+      "versions": [
+        {
+          "version": "3.8.15.31",
+          "date": "2026-12-17T15:09:31Z",
+          "localizedDescription": "更新时间：2026-12-17 23:09\n\n更新：\n- 软件、更新页卡片长按菜单：复制链接、忽略更新（忽略后不计入更新数与全部更新，新版本发布会重新提醒）\n\n修复：\n- App 图标改用应用包内的原始图标，只切系统圆角：暗色图标边缘不再有一圈黑边\n- 视频壁纸在 LC 与桌面各自独立播放：切换时互不打断，各自从暂停处继续，不再来回跳转",
+          "downloadURL": "https://github.com/Jonny-Zhou/LiveContainer/releases/download/nightly/LiveContainer+SideStore.ipa",
+          "size": 22287055
+        }
+      ],
+      "releaseChannels": [
+        {
+          "track": "nightly",
+          "releases": [
+            {
+              "version": "3.8.15.31",
+              "date": "2026-12-17T15:09:31Z",
+              "localizedDescription": "更新时间：2026-12-17 23:09\n\n更新：\n- 软件、更新页卡片长按菜单：复制链接、忽略更新（忽略后不计入更新数与全部更新，新版本发布会重新提醒）\n\n修复：\n- App 图标改用应用包内的原始图标，只切系统圆角：暗色图标边缘不再有一圈黑边\n- 视频壁纸在 LC 与桌面各自独立播放：切换时互不打断，各自从暂停处继续，不再来回跳转",
+              "downloadURL": "https://github.com/Jonny-Zhou/LiveContainer/releases/download/nightly/LiveContainer+SideStore.ipa",
+              "size": 22287055
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "news": []
+}
