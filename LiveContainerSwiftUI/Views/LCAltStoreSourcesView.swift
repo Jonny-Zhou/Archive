@@ -132,6 +132,24 @@ struct AltStoreSourceApp: Identifiable, Hashable {
     let versionSizeText: String
     let shortDateText: String?
     let cardIntroText: String
+    /// Display name and identity keys, resolved once
+    /// at decode time. These used to be computed
+    /// properties: the merge pass and the install
+    /// evaluator re-ran fullwidth transforms, regex
+    /// suffix stripping and ｜ scans per app per
+    /// recompute (and the evaluator re-normalized
+    /// every installed record per group), which made
+    /// each progressive source landing pay a
+    /// quadratic-feeling merge on top of rendering.
+    let displayName: String
+    let strongNameKey: String
+    let strongDeveloperKey: String
+    let iconKey: String
+    /// Banner-row strings, formatted at decode time
+    /// like the card strings: the banner body used
+    /// to rebuild them per render.
+    let bannerMetadataText: String
+    let bannerSubtitleText: String
 
     var displayVersion: String? {
         latestVersion?.version ?? versionString
@@ -153,7 +171,7 @@ struct AltStoreSourceApp: Identifiable, Hashable {
     /// part before it is displayed. Anything else
     /// keeps the original name, and `name` itself is
     /// untouched for matching, search and sorting.
-    var displayName: String {
+    static func makeDisplayName(_ name: String) -> String {
         guard let separator = name.firstIndex(of: "｜") else {
             return name
         }
@@ -168,42 +186,51 @@ struct AltStoreSourceApp: Identifiable, Hashable {
         return trimmed.isEmpty ? name : trimmed
     }
 
+    /// Icon identity from the icon URL's file name
+    /// (host-agnostic: the same artwork is served
+    /// from many CDNs under the same file name).
+    static func makeIconKey(_ iconURL: URL?) -> String {
+        guard let iconURL else { return "" }
+        let file = iconURL.deletingPathExtension().lastPathComponent
+        return mergeNormalized(file)
+    }
+
+    /// Banner "version · size · date • BID" line,
+    /// resolved at decode time.
+    static func makeBannerMetadataText(
+        displayVersion: String?,
+        buildVersion: String?,
+        displaySizeText: String?,
+        displayDateText: String?,
+        bundleIdentifier: String,
+        hasSynthesizedBundleIdentifier: Bool
+    ) -> String {
+        var parts: [String] = []
+        if let version = displayVersion, !version.isEmpty {
+            if let build = buildVersion, !build.isEmpty {
+                parts.append("\(version) (\(build))")
+            } else {
+                parts.append(version)
+            }
+        }
+        if let displaySizeText {
+            parts.append(displaySizeText)
+        }
+        if let displayDateText {
+            parts.append(displayDateText)
+        }
+        var text = parts.joined(separator: " · ")
+        if !hasSynthesizedBundleIdentifier {
+            text = text.isEmpty ? bundleIdentifier : "\(text) • \(bundleIdentifier)"
+        }
+        return text
+    }
+
     /// Whether the bundle ID was synthesized for a
     /// source entry that carried none: such IDs are
     /// internal plumbing and never shown to the user.
     var hasSynthesizedBundleIdentifier: Bool {
         bundleIdentifier.hasPrefix("lc.compat.")
-    }
-
-    /// Layered identity for merging duplicate
-    /// listings of the same app across sources:
-    /// 1. a real bundle ID is the primary key
-    ///    (different BID never merges, same BID
-    ///    always merges);
-    /// 2. BID-less entries merge on strongly
-    ///    normalized name plus developer agreement,
-    ///    or name plus icon agreement — never on
-    ///    name alone;
-    /// 3. a BID-less entry joins a BID group when
-    ///    its name matches a member's and developer
-    ///    or icon agrees.
-    /// The grouping itself lives in the entry
-    /// computation; these are its per-app keys.
-    var strongNameKey: String {
-        Self.strongNormalized(displayName)
-    }
-
-    var strongDeveloperKey: String {
-        Self.strongNormalized(developerName ?? "")
-    }
-
-    /// Icon identity from the icon URL's file name
-    /// (host-agnostic: the same artwork is served
-    /// from many CDNs under the same file name).
-    var iconKey: String {
-        guard let iconURL else { return "" }
-        let file = iconURL.deletingPathExtension().lastPathComponent
-        return Self.mergeNormalized(file)
     }
 
     var mergeIdentityKey: String {
@@ -355,6 +382,15 @@ private struct LCSourceModelSnapshot: Codable {
         var versionSizeText: String
         var shortDateText: String?
         var cardIntroText: String
+        // Optional so snapshots written before these
+        // precomputed fields existed still decode;
+        // makeSource recomputes them when absent.
+        var displayName: String?
+        var strongNameKey: String?
+        var strongDeveloperKey: String?
+        var iconKey: String?
+        var bannerMetadataText: String?
+        var bannerSubtitleText: String?
     }
 
     var id: UUID
@@ -419,7 +455,13 @@ private struct LCSourceModelSnapshot: Codable {
                 displayDateText: app.displayDateText,
                 versionSizeText: app.versionSizeText,
                 shortDateText: app.shortDateText,
-                cardIntroText: app.cardIntroText
+                cardIntroText: app.cardIntroText,
+                displayName: app.displayName,
+                strongNameKey: app.strongNameKey,
+                strongDeveloperKey: app.strongDeveloperKey,
+                iconKey: app.iconKey,
+                bannerMetadataText: app.bannerMetadataText,
+                bannerSubtitleText: app.bannerSubtitleText
             )
         }
     }
@@ -473,7 +515,28 @@ private struct LCSourceModelSnapshot: Codable {
                     displayDateText: app.displayDateText,
                     versionSizeText: app.versionSizeText,
                     shortDateText: app.shortDateText,
-                    cardIntroText: app.cardIntroText
+                    cardIntroText: app.cardIntroText,
+                    displayName: app.displayName ?? AltStoreSourceApp.makeDisplayName(app.name),
+                    strongNameKey: app.strongNameKey ?? AltStoreSourceApp.strongNormalized(app.displayName ?? AltStoreSourceApp.makeDisplayName(app.name)),
+                    strongDeveloperKey: app.strongDeveloperKey ?? AltStoreSourceApp.strongNormalized(app.developerName ?? ""),
+                    iconKey: app.iconKey ?? AltStoreSourceApp.makeIconKey(app.iconURL),
+                    bannerMetadataText: app.bannerMetadataText ?? AltStoreSourceApp.makeBannerMetadataText(
+                        displayVersion: versions.first { $0.id == app.latestVersionID }?.version ?? app.versionString,
+                        buildVersion: versions.first { $0.id == app.latestVersionID }?.buildVersion,
+                        displaySizeText: app.displaySizeText,
+                        displayDateText: app.displayDateText,
+                        bundleIdentifier: app.bundleIdentifier,
+                        hasSynthesizedBundleIdentifier: app.bundleIdentifier.hasPrefix("lc.compat.")
+                    ),
+                    bannerSubtitleText: app.bannerSubtitleText ?? {
+                        if let subtitle = app.subtitle, !subtitle.isEmpty {
+                            return subtitle
+                        }
+                        if let developer = app.developerName, !developer.isEmpty {
+                            return developer
+                        }
+                        return ""
+                    }()
                 )
             },
             firstAppIconURL: firstAppIconURL
@@ -814,6 +877,13 @@ struct LCInstalledAppRecord {
     let bidLowercased: String
     let bidLastComponentNormalized: String
     let displayNameNormalized: String
+    /// Strong-normalized display name, computed once
+    /// per record: the evaluator's name step used to
+    /// re-run the transform+regex normalization for
+    /// every record against every merged group
+    /// (thousands of groups × dozens of records per
+    /// recompute).
+    let strongDisplayNameKey: String
 
     init(bundleIdentifier: String, displayName: String, version: String) {
         self.bundleIdentifier = bundleIdentifier
@@ -824,6 +894,7 @@ struct LCInstalledAppRecord {
             bundleIdentifier.components(separatedBy: ".").last ?? ""
         )
         self.displayNameNormalized = Self.normalized(displayName)
+        self.strongDisplayNameKey = AltStoreSourceApp.strongNormalized(displayName)
     }
 
     static func normalized(_ value: String) -> String {
@@ -937,7 +1008,7 @@ enum LCMergedInstallEvaluator {
         // "DJ串烧集 2.7.0") attach to the same
         // installed guest as the plain listing.
         let targetNames = variants
-            .map { AltStoreSourceApp.strongNormalized($0.app.displayName) }
+            .map { $0.app.strongNameKey }
             .filter { !$0.isEmpty }
         guard !targetNames.isEmpty else {
             return .install
@@ -945,7 +1016,7 @@ enum LCMergedInstallEvaluator {
         var matches: [Int] = []
         for (index, record) in installed.enumerated() {
             let candidates = [
-                AltStoreSourceApp.strongNormalized(record.displayName),
+                record.strongDisplayNameKey,
                 record.bidLastComponentNormalized,
             ]
             let matched = candidates.contains { candidate in
@@ -2441,7 +2512,28 @@ enum AltStoreSourceLoader {
             displayDateText: dateValue.map { Self.displayDateText($0) },
             versionSizeText: versionSizeParts.joined(separator: " · "),
             shortDateText: dateValue.map { Self.shortDateText($0) },
-            cardIntroText: introText
+            cardIntroText: introText,
+            displayName: AltStoreSourceApp.makeDisplayName(name),
+            strongNameKey: AltStoreSourceApp.strongNormalized(AltStoreSourceApp.makeDisplayName(name)),
+            strongDeveloperKey: AltStoreSourceApp.strongNormalized(response.developerName ?? ""),
+            iconKey: AltStoreSourceApp.makeIconKey(url(for: response.iconURL, baseURL: baseURL)),
+            bannerMetadataText: AltStoreSourceApp.makeBannerMetadataText(
+                displayVersion: latest?.version ?? response.version,
+                buildVersion: latest?.buildVersion,
+                displaySizeText: sizeText,
+                displayDateText: dateValue.map { Self.displayDateText($0) },
+                bundleIdentifier: bundleIdentifier,
+                hasSynthesizedBundleIdentifier: bundleIdentifier.hasPrefix("lc.compat.")
+            ),
+            bannerSubtitleText: {
+                if let subtitle = response.subtitle, !subtitle.isEmpty {
+                    return subtitle
+                }
+                if let developer = response.developerName, !developer.isEmpty {
+                    return developer
+                }
+                return ""
+            }()
         )
     }
 
@@ -2815,6 +2907,22 @@ struct LCSourcesView: View {
     /// delete/install action here.
     @State private var downloadRecords: [LCDownloadRecordInfo] = []
     @State private var downloadsRefreshToken = 0
+    /// Rows materialized so far per list page (the
+    /// old line's batching): a 5K-entry ForEach diffs
+    /// 5K identities on every body evaluation, so
+    /// the list renders a prefix and grows it as the
+    /// last row appears, prefetching the next
+    /// batch's icons ahead of the scroll.
+    @State private var appsVisibleCount = 240
+    @State private var updatesVisibleCount = 240
+    private static let entryBatchSize = 240
+    /// Installed models by bundle identifier for
+    /// verdict resolution, rebuilt when entries
+    /// recompute (the installed set is part of the
+    /// entries cache key) instead of per body
+    /// evaluation.
+    @State private var installedByBIDState: [String: LCAppModel] = [:]
+    @State private var firstFrameLogged = false
     @State private var showDeleteAllDownloads = false
     @State private var downloadPendingDeletion: LCDownloadRecordInfo?
 
@@ -3033,13 +3141,23 @@ struct LCSourcesView: View {
         }
         .onChange(of: sortMode) { _ in
             // The other order is already computed;
-            // just warm its first screen of icons.
+            // restart pagination at its first screen
+            // and warm its icons.
+            appsVisibleCount = Self.entryBatchSize
             warmEntryIcons(from: 0, in: cachedAppsEntries)
         }
         .onChange(of: selectedSourceURL) { _ in
             // Every chip's list is already computed;
-            // just warm its first screen of icons.
+            // restart pagination and warm icons.
+            appsVisibleCount = Self.entryBatchSize
             warmEntryIcons(from: 0, in: cachedAppsEntries)
+        }
+        .onChange(of: flatCacheKey) { _ in
+            // New entry set (search, source landing,
+            // installed-set change): restart both
+            // lists at their first batch.
+            appsVisibleCount = Self.entryBatchSize
+            updatesVisibleCount = Self.entryBatchSize
         }
         .task(id: flatCacheKey) {
             await refreshFlatEntries()
@@ -3063,29 +3181,24 @@ struct LCSourcesView: View {
         .padding(.bottom, 8)
     }
 
-    /// All three pages stay alive in a ZStack:
-    /// switching the segmented tab only flips
-    /// visibility instead of tearing down and
-    /// rebuilding a list of thousands of rows
-    /// (the rebuild was the tab-switch freeze).
-    /// Data for every page is precomputed in the
-    /// same background pass, so a switch does no
-    /// computation either. Scroll positions
-    /// survive switches as a side benefit.
+    /// Only the selected page builds its list. The
+    /// previous ZStack kept all three pages alive:
+    /// hidden pages still materialized their visible
+    /// cells and re-ran their bodies on every
+    /// publish, tripling cell work on open and
+    /// during scroll. Data for every page is
+    /// precomputed in the same background pass, so
+    /// a switch only builds one screen of cells
+    /// from ready arrays (pagination caps the diff).
+    @ViewBuilder
     private var pageContent: some View {
-        ZStack {
+        switch selectedPage {
+        case .apps:
             appsPage
-                .opacity(selectedPage == .apps ? 1 : 0)
-                .allowsHitTesting(selectedPage == .apps)
-                .accessibilityHidden(selectedPage != .apps)
+        case .updates:
             updatesPage
-                .opacity(selectedPage == .updates ? 1 : 0)
-                .allowsHitTesting(selectedPage == .updates)
-                .accessibilityHidden(selectedPage != .updates)
+        case .downloads:
             downloadsPage
-                .opacity(selectedPage == .downloads ? 1 : 0)
-                .allowsHitTesting(selectedPage == .downloads)
-                .accessibilityHidden(selectedPage != .downloads)
         }
     }
 
@@ -3225,7 +3338,7 @@ struct LCSourcesView: View {
                   viewModel.sources.contains(where: { $0.isLoading }) {
             loadingView
         } else {
-            entriesList(cachedAppsEntries) {
+            entriesList(cachedAppsEntries, visibleCount: $appsVisibleCount) {
                 noAppsView
             }
         }
@@ -3242,7 +3355,7 @@ struct LCSourcesView: View {
                 if !cachedAllUpdateEntries.isEmpty {
                     updateAllBar
                 }
-                entriesList(cachedUpdateEntries) {
+                entriesList(cachedUpdateEntries, visibleCount: $updatesVisibleCount) {
                     if isFiltering {
                         noAppsView
                     } else {
@@ -3671,12 +3784,17 @@ struct LCSourcesView: View {
     /// Merged-entry list shared by the 软件 and 更新
     /// pages: banner rows, or a two-column card grid
     /// in 列表显示. Entries arrive precomputed; a
-    /// render is layout only.
+    /// render is layout only. Only a prefix is
+    /// materialized (see appsVisibleCount): the
+    /// prefix grows as its last row appears, with
+    /// the next batch's icons warmed ahead.
     private func entriesList<EmptyContent: View>(
         _ entries: [FlatSourceApp],
+        visibleCount: Binding<Int>,
         @ViewBuilder emptyContent: () -> EmptyContent
     ) -> some View {
-        let installedByBID = installedModelsByBID
+        let installedByBID = installedByBIDState
+        let visible = Array(entries.prefix(visibleCount.wrappedValue))
         return ScrollView {
             if layoutMode == .grid {
                 LazyVGrid(
@@ -3686,13 +3804,13 @@ struct LCSourcesView: View {
                     ],
                     spacing: 12
                 ) {
-                    ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
+                    ForEach(Array(visible.enumerated()), id: \.element.id) { index, entry in
                         LCSourceAppGridCard(
                             app: entry.app,
                             source: entry.source,
                             sourceURL: entry.sourceURL,
-                            sourceName: entry.sourceName,
-                            dateText: entry.shortDateText,
+                            sourceLineText: entry.sourceLineText,
+                            declaredColors: entry.declaredColors,
                             installState: installState(for: entry, installedByBID: installedByBID),
                             queuedInstall: queuedInstall(for: entry),
                             installAction: { install(app: $0, source: entry.source) },
@@ -3707,8 +3825,9 @@ struct LCSourcesView: View {
                                 )
                             }
                         )
+                        .equatable()
                         .onAppear {
-                            warmEntryIcons(from: index, in: entries)
+                            growVisibleIfNeeded(at: index, visibleCount: visibleCount, entries: entries)
                         }
                     }
                 }
@@ -3716,7 +3835,7 @@ struct LCSourcesView: View {
                 .padding(.vertical)
             } else {
                 LazyVStack(spacing: 12) {
-                    ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
+                    ForEach(Array(visible.enumerated()), id: \.element.id) { index, entry in
                         VStack(alignment: .leading, spacing: 4) {
                             HStack(alignment: .firstTextBaseline, spacing: 8) {
                                 Text(entry.sourceName)
@@ -3750,10 +3869,11 @@ struct LCSourcesView: View {
                                     )
                                 }
                             )
+                            .equatable()
                         }
                         .padding(.horizontal)
                         .onAppear {
-                            warmEntryIcons(from: index, in: entries)
+                            growVisibleIfNeeded(at: index, visibleCount: visibleCount, entries: entries)
                         }
                     }
                 }
@@ -3767,6 +3887,18 @@ struct LCSourcesView: View {
         .refreshable {
             await viewModel.refreshAllSources()
         }
+    }
+
+    /// Grows the materialized prefix as its last row
+    /// appears and warms the next batch's icons
+    /// before its rows draw.
+    private func growVisibleIfNeeded(at index: Int, visibleCount: Binding<Int>, entries: [FlatSourceApp]) {
+        warmEntryIcons(from: index, in: entries)
+        guard index >= visibleCount.wrappedValue - 1,
+              visibleCount.wrappedValue < entries.count else { return }
+        let nextStart = visibleCount.wrappedValue
+        warmEntryIcons(from: nextStart, in: entries)
+        visibleCount.wrappedValue += Self.entryBatchSize
     }
 
     /// Warms the icon cache for the rows around
@@ -3840,20 +3972,21 @@ struct LCSourcesView: View {
         let installVerdict: EntryInstallVerdict
         let downloadURLs: Set<URL>
         let downloadJobIDs: Set<String>
+        /// Representative source name (aliases applied,
+        /// merged count noted) and the card's
+        /// "来源 · MM-dd" line, resolved at build: the
+        /// computed forms ran a localized-format call
+        /// per access — in the name sort's key pass
+        /// and again per card render.
+        let sourceName: String
+        let sourceLineText: String
+        /// Card colors derived from a declared tint,
+        /// computed at build; nil when neither the
+        /// app nor its source declares one (the card
+        /// then uses extracted icon colors).
+        let declaredColors: LCSourceCardColors?
 
         var id: UUID { app.id }
-
-        /// Representative source name (aliases applied),
-        /// noting the merged count when several sources
-        /// list the app.
-        var sourceName: String {
-            let primary = variants.first?.sourceDisplayName
-                ?? LCSourceDisplayAlias.displayName(sourceName: source.name, url: sourceURL)
-            if variants.count > 1 {
-                return "lc.sources.mergedSourceCount".localizeWithFormat(primary, variants.count)
-            }
-            return primary
-        }
 
         init(variants: [LCSourceAppVariant], shortDateFormatter: DateFormatter, installVerdict: EntryInstallVerdict) {
             let sorted = LCSourceAppVariant.mergedOrder(variants)
@@ -3862,8 +3995,22 @@ struct LCSourcesView: View {
             self.app = primary.app
             self.source = primary.source
             self.sourceURL = primary.sourceURL
-            self.latestReleaseDate = sorted.compactMap { $0.latestReleaseDate }.max()
-            self.shortDateText = self.latestReleaseDate.map { shortDateFormatter.string(from: $0) }
+            let latestDate = sorted.compactMap { $0.latestReleaseDate }.max()
+            self.latestReleaseDate = latestDate
+            let resolvedShortDate = latestDate.map { shortDateFormatter.string(from: $0) }
+            self.shortDateText = resolvedShortDate
+            let primaryName = primary.sourceDisplayName
+            let resolvedSourceName = sorted.count > 1
+                ? "lc.sources.mergedSourceCount".localizeWithFormat(primaryName, sorted.count)
+                : primaryName
+            self.sourceName = resolvedSourceName
+            self.sourceLineText = [resolvedSourceName, resolvedShortDate]
+                .compactMap { $0 }
+                .filter { !$0.isEmpty }
+                .joined(separator: " · ")
+            self.declaredColors = (primary.app.tintColor ?? primary.source.tintColor).map {
+                LCSourceCardColors.derive(from: UIColor($0))
+            }
             self.installVerdict = installVerdict
             var urls = Set<URL>()
             var jobIDs = Set<String>()
@@ -3959,10 +4106,15 @@ struct LCSourcesView: View {
         }.value
         if Task.isCancelled { return }
         LCSourcePerfLog.log("entries sources=\(items.filter { $0.source != nil }.count)/\(items.count) ms=\(LCSourcePerfLog.ms(since: computeStarted)) all=\(result.chipCounts["all"] ?? 0)")
+        installedByBIDState = buildInstalledByBID()
         cachedAppsByChip = result.appsByChip
         cachedChipCounts = result.chipCounts
         cachedUpdateEntries = result.updates
         cachedAllUpdateEntries = result.allUpdates
+        if !firstFrameLogged, !result.appsByChip.isEmpty {
+            firstFrameLogged = true
+            LCSourcePerfLog.log("openpath firstframe ms=\(LCSourcePerfLog.ms(since: computeStarted)) entries=\(result.chipCounts["all"] ?? 0)")
+        }
         let chipKey = selectedURL?.absoluteString ?? "all"
         let chip = result.appsByChip[chipKey]
         warmEntryIcons(from: 0, in: page == .updates ? result.updates : (sort == .name ? (chip?.byName ?? []) : (chip?.byRecent ?? [])))
@@ -4443,9 +4595,10 @@ struct LCSourcesView: View {
         }
     }
 
-    /// Installed models by bundle identifier, built
-    /// once per list render for verdict resolution.
-    private var installedModelsByBID: [String: LCAppModel] {
+    /// Installed models by bundle identifier for
+    /// verdict resolution, rebuilt in
+    /// refreshFlatEntries into installedByBIDState.
+    private func buildInstalledByBID() -> [String: LCAppModel] {
         var models: [String: LCAppModel] = [:]
         for model in sharedModel.apps + sharedModel.hiddenApps + sharedModel.arm32EmuApps {
             models[model.bundleIdentifier] = model
@@ -5092,7 +5245,7 @@ private struct ManageSourcesSheet: View {
 /// base color (the declared tint, or the icon's
 /// extracted average): a deep background, a brighter
 /// install button, and readable text on both.
-private struct LCSourceCardColors {
+private struct LCSourceCardColors: Equatable {
     let background: Color
     let button: Color
     let foreground: Color
@@ -5245,50 +5398,6 @@ private actor LCSourceCardColorCache {
     }
 }
 
-/// Display-size icon thumbnails, decoded off the main
-/// thread: rendering a 180px source icon into a 52pt
-/// slot used to decode and resample on the main
-/// thread at first draw, which dropped frames while
-/// scrolling. Thumbnails are prepared once per icon
-/// URL and slot size (at 3x) and kept in memory.
-private final class LCSourceIconThumbnailCache: @unchecked Sendable {
-    static let shared = LCSourceIconThumbnailCache()
-
-    private let cache = NSCache<NSString, UIImage>()
-
-    private init() {
-        cache.countLimit = 600
-        // Costs are decoded bytes (~100–190 KB per
-        // thumbnail), so the byte cap binds first at
-        // roughly 200 thumbnails; the count cap is
-        // the backstop for small slots.
-        cache.totalCostLimit = 32 * 1024 * 1024
-    }
-
-    private func key(for url: URL, targetPointSize: CGFloat) -> NSString {
-        "\(url.absoluteString)@\(Int(targetPointSize * 3))" as NSString
-    }
-
-    func cachedThumbnail(for url: URL?, targetPointSize: CGFloat?) -> UIImage? {
-        guard let url, let targetPointSize else { return nil }
-        return cache.object(forKey: key(for: url, targetPointSize: targetPointSize))
-    }
-
-    /// Decodes and downscales `image` to the slot's
-    /// pixel size and caches it. Call off the main
-    /// thread; `preparingThumbnail` does the decode.
-    func storeThumbnail(from image: UIImage, for url: URL, targetPointSize: CGFloat) -> UIImage {
-        let pixels = targetPointSize * 3
-        let thumbnail = image.preparingThumbnail(of: CGSize(width: pixels, height: pixels)) ?? image
-        cache.setObject(
-            thumbnail,
-            forKey: key(for: url, targetPointSize: targetPointSize),
-            cost: Int(pixels * pixels * 4)
-        )
-        return thumbnail
-    }
-}
-
 /// 列表显示 card: a short half-width card — icon at
 /// the left, name / version·size / intro / source·date
 /// stacked at its right, and a full-width install
@@ -5305,8 +5414,11 @@ private struct LCSourceAppGridCard: View {
     let app: AltStoreSourceApp
     let source: AltStoreSource
     var sourceURL: URL? = nil
-    var sourceName: String? = nil
-    var dateText: String? = nil
+    /// "来源 · MM-dd", precomputed at entry build.
+    var sourceLineText: String = ""
+    /// Declared-tint colors, precomputed at entry
+    /// build; nil falls back to extracted icon colors.
+    var declaredColors: LCSourceCardColors? = nil
     let installState: LCSourceInstallState
     var queuedInstall: PendingInstall? = nil
     let installAction: (AltStoreSourceApp) -> Void
@@ -5329,14 +5441,14 @@ private struct LCSourceAppGridCard: View {
     /// dynamic colors are off or extraction is pending.
     private var colors: LCSourceCardColors {
         guard dynamicColors else { return .fallback }
-        if let tint = app.tintColor ?? source.tintColor {
-            return LCSourceCardColors.derive(from: UIColor(tint))
+        if let declaredColors {
+            return declaredColors
         }
         return extractedColors ?? .fallback
     }
 
     private var hasDeclaredTint: Bool {
-        app.tintColor != nil || source.tintColor != nil
+        declaredColors != nil
     }
 
     private var actionTitle: String {
@@ -5362,16 +5474,6 @@ private struct LCSourceAppGridCard: View {
         case .awaitingChoice:
             return "lc.appList.waitingChoice".loc
         }
-    }
-
-    /// "来源 · MM-dd" (grouped mode names no source —
-    /// the section header already does — and shows the
-    /// date alone).
-    private var sourceLineText: String {
-        [sourceName, dateText]
-            .compactMap { $0 }
-            .filter { !$0.isEmpty }
-            .joined(separator: " · ")
     }
 
     var body: some View {
@@ -5478,6 +5580,55 @@ private struct LCSourceAppGridCard: View {
     }
 }
 
+/// Render-relevant equality for the list cells: the
+/// parent view re-evaluates on every publish (source
+/// landings, install-queue progress ticks), and
+/// without this every visible card's body re-ran —
+/// text layout included — on each tick. The app's
+/// content-derived id covers listing changes; the
+/// signatures cover the button state. Extracted
+/// colors live in @State, whose changes still
+/// invalidate the card on their own.
+private func lcInstallStateSignature(_ state: LCSourceInstallState) -> String {
+    switch state {
+    case .install: return "i"
+    case .update: return "u"
+    case .open(let model): return "o:\(model.bundleIdentifier)"
+    }
+}
+
+private func lcQueuedSignature(_ queued: PendingInstall?) -> String {
+    guard let queued else { return "-" }
+    switch queued.phase {
+    case .downloading:
+        return "d:\(Int(queued.downloadProgress * 100))"
+    case .installing:
+        return "s"
+    case .awaitingChoice:
+        return "w"
+    }
+}
+
+extension LCSourceAppGridCard: Equatable {
+    static func == (lhs: LCSourceAppGridCard, rhs: LCSourceAppGridCard) -> Bool {
+        lhs.app.id == rhs.app.id
+            && lhs.sourceLineText == rhs.sourceLineText
+            && lhs.declaredColors == rhs.declaredColors
+            && lhs.dynamicColors == rhs.dynamicColors
+            && lcInstallStateSignature(lhs.installState) == lcInstallStateSignature(rhs.installState)
+            && lcQueuedSignature(lhs.queuedInstall) == lcQueuedSignature(rhs.queuedInstall)
+    }
+}
+
+extension LCSourceAppBanner: Equatable {
+    static func == (lhs: LCSourceAppBanner, rhs: LCSourceAppBanner) -> Bool {
+        lhs.app.id == rhs.app.id
+            && lhs.dynamicColors == rhs.dynamicColors
+            && lcInstallStateSignature(lhs.installState) == lcInstallStateSignature(rhs.installState)
+            && lcQueuedSignature(lhs.queuedInstall) == lcQueuedSignature(rhs.queuedInstall)
+    }
+}
+
 private struct LCSourceAppBanner: View {
     let app: AltStoreSourceApp
     let source: AltStoreSource
@@ -5561,43 +5712,12 @@ private struct LCSourceAppBanner: View {
         }
     }
 
-    /// Version · size · date, plus the bundle ID for
-    /// entries that carry a real one. Synthesized
-    /// `lc.compat.` IDs are internal plumbing and
-    /// never shown; locked entries show the version /
-    /// size / date the source states at app level.
-    private var metadataText: String {
-        var parts: [String] = []
-        if let version = app.displayVersion, !version.isEmpty {
-            if let build = app.latestVersion?.buildVersion, !build.isEmpty {
-                parts.append("\(version) (\(build))")
-            } else {
-                parts.append(version)
-            }
-        }
-        if let sizeText = app.displaySizeText {
-            parts.append(sizeText)
-        }
-        if let dateText = app.displayDateText {
-            parts.append(dateText)
-        }
-        var text = parts.joined(separator: " · ")
-        let identifier = app.hasSynthesizedBundleIdentifier ? nil : app.bundleIdentifier
-        if let identifier {
-            text = text.isEmpty ? identifier : "\(text) • \(identifier)"
-        }
-        return text
-    }
+    /// Version · size · date • BID and the subtitle
+    /// line, precomputed at decode time on the app
+    /// (see AltStoreSourceApp.makeBannerMetadataText).
+    private var metadataText: String { app.bannerMetadataText }
 
-    private var subtitleText: String {
-        if let subtitle = app.subtitle, !subtitle.isEmpty {
-            return subtitle
-        }
-        if let developer = app.developerName, !developer.isEmpty {
-            return developer
-        }
-        return ""
-    }
+    private var subtitleText: String { app.bannerSubtitleText }
 
     var body: some View {
         HStack {
@@ -5705,11 +5825,10 @@ private struct LCSourceAppBanner: View {
 struct SourceIconView: View {
     let url: URL?
     var sourceURL: URL? = nil
-    /// Display slot size in points. When set, the icon
-    /// is decoded and downscaled to the slot off the
-    /// main thread (see LCSourceIconThumbnailCache)
-    /// instead of letting the full-size image decode
-    /// at first draw.
+    /// Display slot size in points. When set, the
+    /// cache prepares the icon at the slot's pixel
+    /// size off the main thread instead of letting
+    /// the full-size image decode at first draw.
     var targetPointSize: CGFloat? = nil
 
     @StateObject private var loader = SourceIconLoader()
@@ -5745,11 +5864,12 @@ private final class SourceIconLoader: ObservableObject {
     @Published private(set) var image: UIImage?
     private var loadedKey: String?
 
-    /// Seeds from the caches, then loads through the
-    /// shared cache; while nothing is on screen the
-    /// attempt repeats with backoff (the task is
-    /// cancelled when the view leaves or its URL
-    /// changes, so the loop never outlives its row).
+    /// Seeds from the memory tier, then loads the
+    /// prepared thumbnail through the shared cache;
+    /// while nothing is on screen the attempt repeats
+    /// with backoff (the task is cancelled when the
+    /// view leaves or its URL changes, so the loop
+    /// never outlives its row).
     func load(url: URL?, sourceURL: URL?, targetPointSize: CGFloat?) async {
         guard let url else {
             image = nil
@@ -5759,10 +5879,6 @@ private final class SourceIconLoader: ObservableObject {
         let key = "\(url.absoluteString)@\(targetPointSize ?? 0)"
         if loadedKey == key, image != nil { return }
         loadedKey = key
-        if let thumbnail = LCSourceIconThumbnailCache.shared.cachedThumbnail(for: url, targetPointSize: targetPointSize) {
-            image = thumbnail
-            return
-        }
         if let seeded = LCSourceIconCache.shared.seedImage(for: url, targetPointSize: targetPointSize) {
             image = seeded
             // The seed paints now; the async path below
@@ -5772,10 +5888,10 @@ private final class SourceIconLoader: ObservableObject {
         var attempt = 0
         while !Task.isCancelled {
             attempt += 1
-            let loaded = await LCSourceIconCache.shared.image(for: url, sourceURL: sourceURL)
+            let loaded = await LCSourceIconCache.shared.image(for: url, sourceURL: sourceURL, targetPointSize: targetPointSize)
             if Task.isCancelled || loadedKey != key { return }
             if let loaded {
-                await publish(loaded, for: url, key: key, targetPointSize: targetPointSize)
+                image = loaded
                 return
             }
             // A nil here means "nothing better than
@@ -5791,27 +5907,6 @@ private final class SourceIconLoader: ObservableObject {
             // chips, never happens.
             if attempt >= 5 { return }
             try? await Task.sleep(nanoseconds: UInt64(2 << (attempt - 1)) * 1_000_000_000)
-        }
-    }
-
-    private func publish(_ loaded: UIImage, for url: URL, key: String, targetPointSize: CGFloat?) async {
-        guard let targetPointSize else {
-            image = loaded
-            return
-        }
-        // Decode + downscale off the main thread,
-        // then swap the placeholder for the prepared
-        // thumbnail (a full-size image set here would
-        // decode at first draw, on the main thread).
-        let thumbnail = await Task.detached(priority: .utility) {
-            LCSourceIconThumbnailCache.shared.storeThumbnail(
-                from: loaded,
-                for: url,
-                targetPointSize: targetPointSize
-            )
-        }.value
-        if loadedKey == key {
-            image = thumbnail
         }
     }
 }
