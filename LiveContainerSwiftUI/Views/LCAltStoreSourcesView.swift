@@ -26,6 +26,11 @@ enum LCSourcePerfLog {
     }()
 
     static func log(_ message: String) {
+        // Diagnostic only: written while the Settings
+        // diagnostic-logging switch is on.
+        guard LCDebugLog.enabled else {
+            return
+        }
         let line = "\(formatter.string(from: Date())) \(message)\n"
         queue.async {
             guard let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else {

@@ -12156,6 +12156,50 @@
           }
         }
       }
+    },
+    "lc.settings.debugLog": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diagnostic Logs"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "诊断日志"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "診斷日誌"
+          }
+        }
+      }
+    },
+    "lc.settings.debugLogDesc": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Writes diagnostic logs to the Documents folder for troubleshooting. Off by default; turning it off deletes the logs."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "把诊断日志写到 Documents 文件夹，用于排查问题。默认关闭，关闭时删除已有日志。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "把診斷日誌寫到 Documents 資料夾，用於排查問題。預設關閉，關閉時刪除已有日誌。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

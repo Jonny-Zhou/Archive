@@ -41,6 +41,14 @@ struct LCWallpaperBackgroundView: View {
     /// for as long as it plays.
     @State private var isPosterHidden = false
 
+    /// Bumped just after the LCDesktop desktop goes
+    /// away. A wallpaper commit landing while the
+    /// desktop covers this tab can leave the rebuilt
+    /// stack unpainted until the next tab switch;
+    /// folding this into the stack's identity forces
+    /// one more rebuild once the tab is uncovered.
+    @State private var repaintTick = 0
+
     var body: some View {
         let isDimmed = wallpaper.isCustom && wallpaper.dimsInDarkMode && colorScheme == .dark
         let isPlaying = isVisible && scenePhase == .active
@@ -75,7 +83,7 @@ struct LCWallpaperBackgroundView: View {
                     // still repaints the moment the desktop
                     // goes away, with no tab switch needed.
                     // The transition crossfades old into new.
-                    .id(wallpaper.wallpaperRevision)
+                    .id("\(wallpaper.wallpaperRevision)-\(repaintTick)")
                     .transition(.opacity)
                 }
             }
@@ -114,6 +122,18 @@ struct LCWallpaperBackgroundView: View {
                 // landed while it was covered. The stamp
                 // check makes this free when nothing moved.
                 wallpaper.reloadIfChanged()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: Notification.Name("LCDDesktopDidHide"))) { _ in
+                // The desktop went away (the module posts
+                // this in-process). Rebuild the picture
+                // stack once the exit animation has
+                // uncovered this tab, so a wallpaper
+                // committed under the desktop paints
+                // without waiting for a tab switch.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                    repaintTick += 1
+                    LCDebugLog.append("LCWallpaperReload.log", "background repaint tick=\(repaintTick) revision=\(wallpaper.wallpaperRevision)")
+                }
             }
     }
 }

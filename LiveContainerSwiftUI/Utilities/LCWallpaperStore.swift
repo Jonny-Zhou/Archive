@@ -139,6 +139,26 @@ final class LCWallpaperStore: ObservableObject {
         videoSourceFPS.map { min($0, videoFPS) }
     }
 
+    /// The stored video's pixel size (its track's
+    /// natural size with rotation applied), read off
+    /// the main thread during loads. Nil for a photo
+    /// wallpaper, whose picture carries its own size.
+    /// The settings preview badges it top-left.
+    @Published private(set) var videoPixelSize: CGSize?
+
+    /// The stored wallpaper's pixel size for the
+    /// settings preview badge: the video's track size,
+    /// or the picture's own pixels.
+    var wallpaperPixelSize: CGSize? {
+        if mediaType == .video {
+            return videoPixelSize
+        }
+        guard let cgImage = image?.cgImage else {
+            return nil
+        }
+        return CGSize(width: cgImage.width, height: cgImage.height)
+    }
+
     /// Counts the times a wallpaper video has been put in
     /// place, so the background view's player reloads
     /// when the video file is replaced at the same path
@@ -230,8 +250,36 @@ final class LCWallpaperStore: ObservableObject {
         videoResolution = LCWallpaperFile.savedVideoResolution
         videoFPS = LCWallpaperFile.savedVideoFPS
         videoSourceFPS = LCWallpaperFile.savedVideoSourceFPS
+        // The store is created on every launch (the app
+        // list observes it), so this is where diagnostic
+        // logs an older build left in Documents are
+        // cleaned up while logging is off.
+        LCDebugLog.cleanupIfDisabled()
         load()
         registerDesktopNotifications()
+    }
+
+    /// A re-check scheduled just after the desktop goes
+    /// away, so a reload that raced the exit animation
+    /// (or a signal that arrived before the module's
+    /// last write settled) still lands once the desktop
+    /// is fully gone. The stamp check makes it free
+    /// when the first reload already synced.
+    private var desktopHiddenRecheck: DispatchWorkItem?
+
+    /// The desktop went away: re-read the wallpaper
+    /// files now, and once more after the exit
+    /// animation, when the app list is fully uncovered.
+    private func desktopHiddenSignal(source: String) {
+        LCDebugLog.append("LCWallpaperReload.log", "desktop hidden signal source=\(source)")
+        reloadIfChanged()
+        desktopHiddenRecheck?.cancel()
+        let recheck = DispatchWorkItem { [weak self] in
+            LCDebugLog.append("LCWallpaperReload.log", "desktop hidden recheck source=\(source)")
+            self?.reloadIfChanged()
+        }
+        desktopHiddenRecheck = recheck
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: recheck)
     }
 
     /// Listens for the LCDesktop module's desktop going
@@ -255,10 +303,23 @@ final class LCWallpaperStore: ObservableObject {
             }
             let store = Unmanaged<LCWallpaperStore>.fromOpaque(observer).takeUnretainedValue()
             DispatchQueue.main.async {
-                store.reloadIfChanged()
+                store.desktopHiddenSignal(source: "darwin")
             }
         }
         CFNotificationCenterAddObserver(center, observer, callback, "com.kdt.livecontainer.lcdDesktopHidden" as CFString, nil, .deliverImmediately)
+        // The module runs in this process, so it also
+        // posts a plain notification, delivered
+        // synchronously on the posting thread: a second
+        // path to the same signal that no run-loop mode
+        // can starve. The Darwin listener stays for
+        // module builds that only post that.
+        NotificationCenter.default.addObserver(
+            forName: Notification.Name("LCDDesktopDidHide"),
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.desktopHiddenSignal(source: "local")
+        }
     }
 
     /// Makes a photo's data the wallpaper. Throws when it
@@ -301,6 +362,7 @@ final class LCWallpaperStore: ObservableObject {
                 self.hasVideoOriginal = false
                 self.videoRetranscodeFailed = false
                 self.videoSourceFPS = nil
+                self.videoPixelSize = nil
                 UserDefaults.standard.removeObject(forKey: LCWallpaperFile.videoSourceFPSKey)
                 self.wallpaperRevision += 1
                 self.lastStamp = LCWallpaperFile.currentStamp()
@@ -369,6 +431,9 @@ final class LCWallpaperStore: ObservableObject {
             let sourceFPS = await Task.detached(priority: .userInitiated) {
                 LCWallpaperVideo.sourceFrameRate(of: source)
             }.value
+            let preparedPixelSize = await Task.detached(priority: .userInitiated) {
+                LCWallpaperVideo.pixelSize(of: prepared.video)
+            }.value
             let committed = try await MainActor.run { () -> Bool in
                 guard setting == self.generation else {
                     return false
@@ -380,6 +445,7 @@ final class LCWallpaperStore: ObservableObject {
                     UserDefaults.standard.removeObject(forKey: LCWallpaperFile.videoSourceFPSKey)
                 }
                 self.videoSourceFPS = sourceFPS
+                self.videoPixelSize = preparedPixelSize
                 LCWallpaperFile.saveOriginal(stagedOriginal)
                 UserDefaults.standard.set(LCWallpaperMediaType.video.rawValue, forKey: Self.mediaTypeKey)
                 UserDefaults.standard.set(isLivePhoto, forKey: LCWallpaperFile.sourceIsLivePhotoKey)
@@ -449,6 +515,7 @@ final class LCWallpaperStore: ObservableObject {
             hasVideoOriginal = false
             videoRetranscodeFailed = false
             videoSourceFPS = nil
+            videoPixelSize = nil
             UserDefaults.standard.removeObject(forKey: LCWallpaperFile.videoSourceFPSKey)
             wallpaperRevision += 1
             lastStamp = LCWallpaperFile.currentStamp()
@@ -522,8 +589,16 @@ final class LCWallpaperStore: ObservableObject {
                     try? FileManager.default.removeItem(at: video)
                     return
                 }
+                let newPixelSize = await Task.detached(priority: .userInitiated) {
+                    LCWallpaperVideo.pixelSize(of: video)
+                }.value
+                guard setting == self.generation else {
+                    try? FileManager.default.removeItem(at: video)
+                    return
+                }
                 let url = try LCWallpaperFile.replaceVideo(video)
                 self.videoURL = url
+                self.videoPixelSize = newPixelSize
                 self.videoRevision += 1
                 self.wallpaperRevision += 1
                 self.videoRetranscodeFailed = false
@@ -595,8 +670,10 @@ final class LCWallpaperStore: ObservableObject {
         }
         let stamp = LCWallpaperFile.currentStamp()
         guard stamp != lastStamp else {
+            LCDebugLog.append("LCWallpaperReload.log", "reload skipped: stamp unchanged img=\(stamp.imageSize ?? -1)@\(stamp.imageModified?.timeIntervalSince1970 ?? 0) vid=\(stamp.videoName ?? "-"):\(stamp.videoSize ?? -1)@\(stamp.videoModified?.timeIntervalSince1970 ?? 0) type=\(stamp.mediaType ?? "-")")
             return
         }
+        LCDebugLog.append("LCWallpaperReload.log", "reload: stamp differs img=\(stamp.imageSize ?? -1)@\(stamp.imageModified?.timeIntervalSince1970 ?? 0) vid=\(stamp.videoName ?? "-"):\(stamp.videoSize ?? -1)@\(stamp.videoModified?.timeIntervalSince1970 ?? 0) type=\(stamp.mediaType ?? "-")")
         // Only the dimming choice or the kept original
         // moved: no picture to decode again.
         if let lastStamp, stamp.fileSignature == lastStamp.fileSignature {
@@ -663,13 +740,15 @@ final class LCWallpaperStore: ObservableObject {
             // the new wallpaper instead of waiting for a
             // tab switch to repaint it.
             self.wallpaperRevision += 1
+            LCDebugLog.append("LCWallpaperReload.log", "reload committed revision=\(self.wallpaperRevision) custom=\(self.isCustom) video=\(loaded?.videoURL != nil)")
             if self.dimsInDarkMode != now.dimmed {
                 self.dimsInDarkMode = now.dimmed
             }
-            self.videoSourceFPS = loaded?.videoURL == nil ? nil : LCWallpaperFile.savedVideoSourceFPS
-            if self.videoSourceFPS == nil, let videoURL = loaded?.videoURL {
-                self.videoSourceFPS = LCWallpaperVideo.sourceFrameRate(of: videoURL)
-            }
+            // The frame rate was read during the detached
+            // load: reading an asset's tracks here would
+            // block the main thread mid-exit.
+            self.videoSourceFPS = loaded?.videoURL == nil ? nil : (LCWallpaperFile.savedVideoSourceFPS ?? loaded?.sourceFPS)
+            self.videoPixelSize = loaded?.videoPixelSize
             self.hasVideoOriginal = now.hasOriginal
             self.videoRetranscodeFailed = false
             // When the files never settled, keep the stamp
@@ -720,18 +799,23 @@ final class LCWallpaperStore: ObservableObject {
             self.sourceIsLivePhoto = loaded.videoURL != nil && LCWallpaperFile.savedSourceIsLivePhoto
             self.isCustom = true
             self.wallpaperRevision += 1
-            if let videoURL = loaded.videoURL, self.videoSourceFPS == nil {
-                self.videoSourceFPS = LCWallpaperVideo.sourceFrameRate(of: videoURL)
+            if loaded.videoURL != nil, self.videoSourceFPS == nil {
+                self.videoSourceFPS = loaded.sourceFPS
             }
+            self.videoPixelSize = loaded.videoPixelSize
         }
     }
 }
 
 /// A saved wallpaper, loaded: its picture (the photo, or
 /// a video's poster), and its video file when it has one.
+/// The video's frame rate is read here, off the main
+/// thread, so commits never touch an asset on it.
 struct LCWallpaperLoaded {
     let image: UIImage
     let videoURL: URL?
+    var sourceFPS: Int?
+    var videoPixelSize: CGSize?
 }
 
 /// A fingerprint of the wallpaper's files and defaults
@@ -961,7 +1045,7 @@ enum LCWallpaperFile {
         guard savedType == .video, let video = savedVideoURL else {
             return LCWallpaperLoaded(image: image, videoURL: nil)
         }
-        return LCWallpaperLoaded(image: image, videoURL: video)
+        return LCWallpaperLoaded(image: image, videoURL: video, sourceFPS: LCWallpaperVideo.sourceFrameRate(of: video), videoPixelSize: LCWallpaperVideo.pixelSize(of: video))
     }
 
     /// Makes a wallpaper picture from a photo's data: the
@@ -1197,6 +1281,19 @@ enum LCWallpaperVideo {
             return nil
         }
         return max(1, Int(track.nominalFrameRate.rounded()))
+    }
+
+    /// The video track's pixel size with its rotation
+    /// applied, as displayed. Read off the main thread
+    /// (asset tracks load synchronously).
+    static func pixelSize(of url: URL) -> CGSize? {
+        let asset = AVURLAsset(url: url)
+        guard let track = asset.tracks(withMediaType: .video).first else {
+            return nil
+        }
+        let size = track.naturalSize.applying(track.preferredTransform)
+        let pixelSize = CGSize(width: abs(size.width), height: abs(size.height))
+        return pixelSize.width > 0 && pixelSize.height > 0 ? pixelSize : nil
     }
 
     /// Transcodes a video file again at the saved

@@ -284,6 +284,14 @@ final class LCFloatingHomeButtonWindow: UIWindow {
         isHidden = true
     }
 
+    /// Never key: this window only carries the button.
+    /// Left keyable, the system promoted it to key
+    /// window when the main window resigned (seen at
+    /// desktop exit, 2026-12-17), which read as a
+    /// guest taking over and hid the LCDesktop
+    /// launcher until the next tick settled it.
+    override var canBecomeKey: Bool { false }
+
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
@@ -562,22 +570,10 @@ final class LCFloatingHomeButtonManager: ObservableObject {
 
     /// Appends a line to Documents/LCFloatWake.log: the
     /// floating button's wake chain, for telling a silent
-    /// break from the last line written. Best-effort only.
+    /// break from the last line written. Written only
+    /// while diagnostic logging is on in Settings.
     private func logFloatWake(_ message: String) {
-        let stamp = ISO8601DateFormatter().string(from: Date())
-        let line = "\(stamp) \(message)\n"
-        guard let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?
-            .appendingPathComponent("LCFloatWake.log"),
-              let data = line.data(using: .utf8) else {
-            return
-        }
-        if let handle = try? FileHandle(forWritingTo: url) {
-            defer { try? handle.close() }
-            _ = try? handle.seekToEnd()
-            try? handle.write(contentsOf: data)
-        } else {
-            try? data.write(to: url)
-        }
+        LCDebugLog.append("LCFloatWake.log", message)
     }
 
     /// A touch landed somewhere on the screen (or the

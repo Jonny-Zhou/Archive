@@ -170,8 +170,24 @@ struct LCWallpaperPreview: View {
             }
         }
         .frame(width: width, height: height)
+        .overlay(alignment: .topLeading) {
+            // The stored media's pixel size, for every
+            // wallpaper kind: photo, Live Photo, video.
+            if wallpaper.isCustom, let size = wallpaper.wallpaperPixelSize {
+                Text(verbatim: "\(Int(size.width))×\(Int(size.height))")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(Color.black.opacity(0.45)))
+                    .padding(8)
+            }
+        }
         .overlay(alignment: .topTrailing) {
+            // Plain video only: a Live Photo badges its
+            // resolution alone.
             if wallpaper.mediaType == .video, wallpaper.isCustom,
+               !wallpaper.sourceIsLivePhoto,
                let fps = wallpaper.effectiveVideoFPS {
                 Text(verbatim: "\(fps)fps")
                     .font(.caption2.weight(.semibold))

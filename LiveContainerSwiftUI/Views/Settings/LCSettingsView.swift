@@ -74,6 +74,7 @@ struct LCSettingsView: View {
     
     @State var store : Store = .Unknown
     
+    @AppStorage(LCDebugLog.defaultsKey) var debugLogging = false
     @AppStorage("LCLoadTweaksToSelf") var injectToLCItelf = true
     @AppStorage("LCIgnoreJITOnLaunch") var ignoreJITOnLaunch = true
     @AppStorage("LCSelected32BitEmulator", store: LCUtils.appGroupUserDefault) var selected32BitEmulator : String = ""
@@ -384,6 +385,19 @@ struct LCSettingsView: View {
                     Text("lc.settings.downloads.title".loc)
                 } footer: {
                     Text("lc.settings.downloads.desc".loc)
+                }
+
+                Section {
+                    Toggle(isOn: $debugLogging) {
+                        Text("lc.settings.debugLog".loc)
+                    }
+                    .onChange(of: debugLogging) { enabled in
+                        if !enabled {
+                            LCDebugLog.cleanupIfDisabled()
+                        }
+                    }
+                } footer: {
+                    Text("lc.settings.debugLogDesc".loc)
                 }
 
                 if sharedModel.developerMode {
