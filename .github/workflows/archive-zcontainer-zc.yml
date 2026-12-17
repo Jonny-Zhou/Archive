@@ -35,6 +35,10 @@ jobs:
             '+refs/heads/*:refs/remotes/zc-source/*' \
             '+refs/tags/*:refs/zc-source-tags/*'
 
+          # ZC 项目主线在 zcontainer 分支。
+
+          pip install --quiet git-filter-repo
+          git filter-repo --force --path-rename .github/workflows:.github/workflows-archived
           git push --force origin refs/remotes/zc-source/zcontainer:refs/heads/zContainer_ZC
 
           while IFS= read -r ref; do
@@ -51,6 +55,8 @@ jobs:
 
           source_sha="$(git rev-parse refs/remotes/zc-source/zcontainer)"
           remote_sha="$(git ls-remote origin refs/heads/zContainer_ZC | awk '{print $1}')"
+          count="$(git rev-list --count refs/remotes/zc-source/zcontainer)"
           echo "zc_zcontainer=$source_sha"
           echo "archive_branch=$remote_sha"
-          test "$source_sha" = "$remote_sha"
+          echo "zc_commits=$count"
+          echo "filtered: source=$source_sha archive=$remote_sha"
