@@ -72,6 +72,14 @@ final class LCAppBannerRootView: UIView {
     /// percentage in the version/size line.
     private let signingProgressView = UIProgressView(progressViewStyle: .default)
 
+    /// 软件更新提醒 dot: the system update-badge
+    /// look (systemRed circle) straddling the
+    /// icon's top-right corner, count-less like an
+    /// app-icon update badge. Anchored to the icon
+    /// image view, so both layouts carry it with
+    /// no per-layout placement.
+    private let updateBadgeView = UIView()
+
     private var cardConstraints: [NSLayoutConstraint] = []
     private var gridConstraints: [NSLayoutConstraint] = []
 
@@ -186,6 +194,14 @@ final class LCAppBannerRootView: UIView {
         signingProgressView.isHidden = true
         signingProgressView.isAccessibilityElement = false
 
+        updateBadgeView.translatesAutoresizingMaskIntoConstraints = false
+        updateBadgeView.backgroundColor = .systemRed
+        updateBadgeView.layer.cornerRadius = 7.5
+        updateBadgeView.clipsToBounds = true
+        updateBadgeView.isUserInteractionEnabled = false
+        updateBadgeView.isHidden = true
+        updateBadgeView.isAccessibilityElement = false
+
         addSubview(visualBackgroundView)
         addSubview(iconImageView)
         addSubview(detailStack)
@@ -193,6 +209,7 @@ final class LCAppBannerRootView: UIView {
         addSubview(gridBadgeStack)
         addSubview(signingOverlayView)
         addSubview(signingProgressView)
+        addSubview(updateBadgeView)
 
         // Always-on: the background fills the cell, the
         // signing overlay hugs the icon with the spinner
@@ -217,7 +234,15 @@ final class LCAppBannerRootView: UIView {
             signingProgressView.leadingAnchor.constraint(equalTo: leadingAnchor),
             signingProgressView.trailingAnchor.constraint(equalTo: trailingAnchor),
             signingProgressView.bottomAnchor.constraint(equalTo: bottomAnchor),
-            signingProgressView.heightAnchor.constraint(equalToConstant: 3)
+            signingProgressView.heightAnchor.constraint(equalToConstant: 3),
+
+            // Update dot straddles the icon's
+            // top-right corner (center 3pt inside
+            // each edge), 15pt system-red circle.
+            updateBadgeView.widthAnchor.constraint(equalToConstant: 15),
+            updateBadgeView.heightAnchor.constraint(equalToConstant: 15),
+            updateBadgeView.centerXAnchor.constraint(equalTo: iconImageView.trailingAnchor, constant: -3),
+            updateBadgeView.centerYAnchor.constraint(equalTo: iconImageView.topAnchor, constant: 3)
         ])
 
         cardConstraints = [
@@ -408,7 +433,8 @@ final class LCAppBannerRootView: UIView {
         appInfo: LCAppInfo,
         dynamicColors: Bool,
         darkModeIcon: Bool,
-        traitCollection: UITraitCollection
+        traitCollection: UITraitCollection,
+        hasUpdate: Bool = false
     ) {
         let icon = appInfo.iconIsDarkIcon(darkModeIcon) ?? UIImage()
 
@@ -490,9 +516,13 @@ final class LCAppBannerRootView: UIView {
             signingIndicator.stopAnimating()
         }
         accessibilityValue = isSigning ? Self.percentText(model.signProgress) : nil
+        updateBadgeView.isHidden = !hasUpdate
         refreshVersionLabel()
 
         var accessibilityParts = [model.displayName, "\(model.version) - \(model.bundleIdentifier)"]
+        if hasUpdate {
+            accessibilityParts.append("lc.appBanner.updateAvailable".loc)
+        }
         if !model.uiRemark.isEmpty {
             accessibilityParts.append(model.uiRemark)
         }

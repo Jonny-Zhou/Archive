@@ -99,6 +99,115 @@ struct PendingInstall: Identifiable, Equatable {
 
 class SharedModel: ObservableObject {
     @Published var selectedTab: LCTabIdentifier = .apps
+    /// Pending "show 软件源 → 下载" request. Install
+    /// entry points set it (with the tab switch) instead
+    /// of only mutating the sources view's local page
+    /// state: the sources view may not be materialized
+    /// yet (its tab never selected this session), or a
+    /// detail-page pop in the same transaction can
+    /// swallow the local write — either way the request
+    /// survives here and the sources view consumes it
+    /// on appear / on change.
+    @Published var pendingShowDownloads = false
+
+    /// Routes the user to 软件源 → 下载： selects the
+    /// sources tab and leaves the page request for the
+    /// sources view to consume.
+    func showSourceDownloads() {
+        pendingShowDownloads = true
+        selectedTab = .sources
+    }
+
+    /// Bundle identifiers (lowercased) of installed
+    /// guests with an available update, from the
+    /// sources view's deduplicated update判定. Drives
+    /// the App-tab icon badges and the
+    /// LCUpdateBadges.json file LCDesktop reads.
+    @Published var updatableBundleIDs: Set<String> = []
+
+    /// 「软件更新提醒」 toggle (Settings, default on):
+    /// gates the App-tab per-icon badges and the
+    /// desktop badges (through the JSON enabled flag).
+    /// The 更新 segment count badge is not gated.
+    /// The key name is shared with LCDesktop, which
+    /// reads/writes the same switch through the JSON
+    /// enabled flag.
+    static let updateBadgesEnabledKey = "LCUpdateReminderEnabled"
+
+    var updateBadgesEnabled: Bool {
+        UserDefaults.standard.object(forKey: Self.updateBadgesEnabledKey) as? Bool ?? true
+    }
+
+    /// LCUpdateBadges.json in Documents: the updatable
+    /// BID set for LCDesktop's desktop badges.
+    /// Format: {"enabled": Bool, "bids": [String]
+    /// (sorted, lowercased), "timestamp": seconds
+    /// since 1970}.
+    static var updateBadgesFileURL: URL {
+        LCPath.docPath.appendingPathComponent("LCUpdateBadges.json")
+    }
+
+    private static func persistedUpdateBadgesObject() -> [String: Any]? {
+        guard let data = try? Data(contentsOf: updateBadgesFileURL),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return nil
+        }
+        return object
+    }
+
+    /// Records a fresh update判定： publishes the set
+    /// for the App-tab badges and rewrites the JSON
+    /// LCDesktop reads. Writes only when the set
+    /// actually changed, so recomputes that land on
+    /// the same set cost no disk churn.
+    func updateUpdatableBundleIDs(_ bundleIDs: Set<String>) {
+        let normalized = Set(bundleIDs.map { $0.lowercased() })
+        guard normalized != updatableBundleIDs else { return }
+        updatableBundleIDs = normalized
+        writeUpdateBadgesFile(adoptingFileEnabled: true)
+    }
+
+    /// Rewrites LCUpdateBadges.json. With
+    /// `adoptingFileEnabled` (the判定-recompute path),
+    /// the file's current enabled flag wins — LCDesktop
+    /// may have toggled it — and is adopted into
+    /// defaults so LC's own toggle reflects it. The
+    /// Settings toggle path passes false: the user's
+    /// flip in LC settings is authoritative.
+    func writeUpdateBadgesFile(adoptingFileEnabled: Bool) {
+        var enabled = updateBadgesEnabled
+        if adoptingFileEnabled,
+           let fileEnabled = Self.persistedUpdateBadgesObject()?["enabled"] as? Bool {
+            enabled = fileEnabled
+            UserDefaults.standard.set(fileEnabled, forKey: Self.updateBadgesEnabledKey)
+        }
+        let payload: [String: Any] = [
+            "enabled": enabled,
+            "bids": updatableBundleIDs.sorted(),
+            "timestamp": Date().timeIntervalSince1970,
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]) else {
+            return
+        }
+        try? data.write(to: Self.updateBadgesFileURL, options: .atomic)
+    }
+
+    /// Seeds the badge set (and the enabled flag,
+    /// which LCDesktop may have toggled) from the
+    /// last session's file so App-tab badges show
+    /// before the sources view's first recompute
+    /// lands.
+    private func loadPersistedUpdateBadges() {
+        guard let object = Self.persistedUpdateBadgesObject() else {
+            return
+        }
+        if let fileEnabled = object["enabled"] as? Bool {
+            UserDefaults.standard.set(fileEnabled, forKey: Self.updateBadgesEnabledKey)
+        }
+        if let bids = object["bids"] as? [String] {
+            updatableBundleIDs = Set(bids.map { $0.lowercased() })
+        }
+    }
     /// Install replace-choice alert, presented at
     /// the tab-view level so it can appear while
     /// the user watches progress on 软件源 → 下载
@@ -174,6 +283,7 @@ class SharedModel: ObservableObject {
     }
     
     init() {
+        loadPersistedUpdateBadges()
         updateMultiLCStatus()
         // Always-subscribed install receiver: external
         // installers hand IPAs to LC by posting

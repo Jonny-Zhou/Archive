@@ -68,6 +68,7 @@ struct LCSettingsView: View {
     @AppStorage("dynamicColors", store: LCUtils.appGroupUserDefault) var dynamicColors = true
     @AppStorage("iconFollowSystem", store: LCUtils.appGroupUserDefault) var iconFollowSystem = true
     @AppStorage("darkModeIcon", store: LCUtils.appGroupUserDefault) var darkModeIcon = false
+    @AppStorage(SharedModel.updateBadgesEnabledKey) var updateBadgesEnabled = true
     @AppStorage(LCFloatingHomeButtonManager.enabledKey) var showFloatingHomeButton = false
     @AppStorage(LCFloatingHomeButtonManager.opacityKey, store: LCUtils.appGroupUserDefault) var floatingHomeButtonOpacity: Double = 1.0
     
@@ -118,6 +119,18 @@ struct LCSettingsView: View {
                             Text("lc.settings.tabBarMinimize".loc)
                         }
                     }
+                    Toggle(isOn: $updateBadgesEnabled) {
+                        Text("lc.settings.updateBadges".loc)
+                    }
+                    .onChange(of: updateBadgesEnabled) { _ in
+                        // LCDesktop reads the enabled
+                        // flag from LCUpdateBadges.json;
+                        // rewrite it at once so desktop
+                        // badges follow the toggle. The
+                        // flip here is authoritative (no
+                        // adopting the file's old flag).
+                        DataManager.shared.model.writeUpdateBadgesFile(adoptingFileEnabled: false)
+                    }
                     Toggle(isOn: $lockScreenRotation) {
                         Text("lc.settings.lockScreenRotation".loc)
                     }
@@ -149,9 +162,9 @@ struct LCSettingsView: View {
                     Text("lc.settings.interface".loc)
                 } footer: {
                     if #available(iOS 26.0, *) {
-                        Text("lc.settings.dynamicColors.desc".loc + "\n" + "lc.settings.tabBarMinimize.desc".loc + "\n" + "lc.settings.floatingButton.desc".loc)
+                        Text("lc.settings.dynamicColors.desc".loc + "\n" + "lc.settings.tabBarMinimize.desc".loc + "\n" + "lc.settings.updateBadges.desc".loc + "\n" + "lc.settings.floatingButton.desc".loc)
                     } else {
-                        Text("lc.settings.dynamicColors.desc".loc + "\n" + "lc.settings.floatingButton.desc".loc)
+                        Text("lc.settings.dynamicColors.desc".loc + "\n" + "lc.settings.updateBadges.desc".loc + "\n" + "lc.settings.floatingButton.desc".loc)
                     }
                 }
                 if sharedModel.multiLCStatus != 2 {

@@ -3105,6 +3105,7 @@ struct LCSourcesView: View {
             if sharedModel.selectedTab == .sources {
                 viewModel.loadSourcesIfNeeded()
             }
+            consumePendingDownloadsNavigation()
             // One-time migration from the old display
             // mode: 最近更新 carries over as the sort.
             if let legacyMode = UserDefaults.standard.string(forKey: "lcSourcesDisplayMode") {
@@ -3126,6 +3127,12 @@ struct LCSourcesView: View {
         .onChange(of: sharedModel.selectedTab) { tab in
             if tab == .sources {
                 viewModel.loadSourcesIfNeeded()
+                consumePendingDownloadsNavigation()
+            }
+        }
+        .onChange(of: sharedModel.pendingShowDownloads) { pending in
+            if pending {
+                consumePendingDownloadsNavigation()
             }
         }
         .onChange(of: viewModel.sources) { newSources in
@@ -3176,9 +3183,40 @@ struct LCSourcesView: View {
             }
         }
         .pickerStyle(.segmented)
+        .overlay {
+            // 更新 count badge, system badge styling
+            // (red pill, white semibold number) over
+            // the 更新 segment's top-right corner.
+            // Overlaid, never in layout: the picker
+            // keeps its exact frame and segments.
+            // Always shown while updates exist (the
+            // 软件更新提醒 toggle gates only the
+            // per-icon badges).
+            if !cachedAllUpdateEntries.isEmpty {
+                GeometryReader { geometry in
+                    updatesCountBadge
+                        .position(
+                            x: geometry.size.width * 2 / 3 - 4,
+                            y: 7
+                        )
+                }
+                .allowsHitTesting(false)
+            }
+        }
         .padding(.horizontal)
         .padding(.top, 8)
         .padding(.bottom, 8)
+    }
+
+    private var updatesCountBadge: some View {
+        let count = cachedAllUpdateEntries.count
+        return Text(count > 99 ? "99+" : "\(count)")
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(Color.white)
+            .padding(.horizontal, 5)
+            .frame(minWidth: 18, minHeight: 18)
+            .background(Capsule().fill(Color.red))
+            .accessibilityLabel("lc.sources.updates.count %lld".localizeWithFormat(count))
     }
 
     /// Only the selected page builds its list. The
@@ -3369,10 +3407,9 @@ struct LCSourcesView: View {
     /// 全部更新 capsule: enqueues every updatable
     /// entry's install target into the shared serial
     /// install queue (downloads parallel, installs
-    /// one at a time), then switches to the apps tab
+    /// one at a time), then lands on the 下载 page
     /// once — the same landing a single install uses —
-    /// where each app's progress shows; the cards
-    /// here carry the same per-app progress on return.
+    /// where each app's progress shows.
     private var updateAllBar: some View {
         let total = cachedAllUpdateEntries.count
         let queuedCount = cachedAllUpdateEntries.filter { queuedInstall(for: $0) != nil }.count
@@ -3424,9 +3461,8 @@ struct LCSourcesView: View {
             enqueued += 1
         }
         if enqueued > 0 {
-            withAnimation {
-                selectedPage = .downloads
-            }
+            sharedModel.showSourceDownloads()
+            consumePendingDownloadsNavigation()
         }
     }
 
@@ -4111,6 +4147,17 @@ struct LCSourcesView: View {
         cachedChipCounts = result.chipCounts
         cachedUpdateEntries = result.updates
         cachedAllUpdateEntries = result.allUpdates
+        // The deduplicated update判定 feeds the
+        // badges: the 更新 segment count, the App-tab
+        // per-icon dots, and LCUpdateBadges.json for
+        // LCDesktop. One entry per guest, carrying
+        // the guest's bundle identifier.
+        sharedModel.updateUpdatableBundleIDs(Set(result.allUpdates.compactMap { entry in
+            if case .update(let bundleIdentifier) = entry.installVerdict {
+                return bundleIdentifier
+            }
+            return nil
+        }))
         if !firstFrameLogged, !result.appsByChip.isEmpty {
             firstFrameLogged = true
             LCSourcePerfLog.log("openpath firstframe ms=\(LCSourcePerfLog.ms(since: computeStarted)) entries=\(result.chipCounts["all"] ?? 0)")
@@ -4678,13 +4725,36 @@ struct LCSourcesView: View {
         }
     }
 
-    private func showQueuedInstall() {
-        // Download/install progress lives on the
-        // 下载 page, never the App tab.
+    /// Lands the user on the 下载 page: pops any
+    /// pushed detail, switches the segment, and
+    /// refreshes the records so the just-queued
+    /// download is already listed.
+    private func navigateToDownloads() {
         selectedAppDetail = nil
         withAnimation {
             selectedPage = .downloads
         }
+        reloadDownloadRecords()
+    }
+
+    /// Consumes a pending 软件源 → 下载 request
+    /// (see SharedModel.showSourceDownloads). Runs
+    /// on appear and on change, so the landing
+    /// happens whether this view was already alive
+    /// on the sources tab, alive on another tab, or
+    /// not materialized at all when the install
+    /// started.
+    private func consumePendingDownloadsNavigation() {
+        guard sharedModel.pendingShowDownloads else { return }
+        sharedModel.pendingShowDownloads = false
+        navigateToDownloads()
+    }
+
+    private func showQueuedInstall() {
+        // Download/install progress lives on the
+        // 下载 page, never the App tab.
+        sharedModel.showSourceDownloads()
+        consumePendingDownloadsNavigation()
     }
 
     private func openInstalled(_ model: LCAppModel) {
@@ -4726,11 +4796,15 @@ struct LCSourcesView: View {
     private func install(pending: PendingInstall) {
         enqueue(pending: pending)
         // Progress shows on 软件源 → 下载； the App
-        // tab is never the install flow's home.
-        selectedAppDetail = nil
-        withAnimation {
-            selectedPage = .downloads
-        }
+        // tab is never the install flow's home. The
+        // request goes through the shared model
+        // (tab switch + pending page request) and is
+        // consumed here at once, so the landing
+        // survives a detail-page pop in the same
+        // transaction and a not-yet-materialized
+        // sources view alike.
+        sharedModel.showSourceDownloads()
+        consumePendingDownloadsNavigation()
     }
 
     /// Queues an install without switching tabs (the

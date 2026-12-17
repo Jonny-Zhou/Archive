@@ -12,6 +12,10 @@ struct LCAppBannerConfiguration {
     let dynamicColors: Bool
     let darkModeIcon: Bool
     var layout: LCAppBannerLayout = .grid
+    /// 软件更新提醒 badge on the icon's top-right
+    /// corner (already gated by the settings toggle
+    /// at the SwiftUI side).
+    var hasUpdate: Bool = false
 }
 
 
@@ -111,14 +115,16 @@ final class LCAppBannerViewController: UIViewController, UIContextMenuInteractio
         model: LCAppModel,
         dynamicColors: Bool,
         darkModeIcon: Bool,
-        layout: LCAppBannerLayout = .grid
+        layout: LCAppBannerLayout = .grid,
+        hasUpdate: Bool = false
     ) {
         loadViewIfNeeded()
         configuration = LCAppBannerConfiguration(
             model: model,
             dynamicColors: dynamicColors,
             darkModeIcon: darkModeIcon,
-            layout: layout
+            layout: layout,
+            hasUpdate: hasUpdate
         )
         let fingerprint = [
             "\(ObjectIdentifier(model))",
@@ -129,7 +135,8 @@ final class LCAppBannerViewController: UIViewController, UIContextMenuInteractio
             "\(model.uiIsShared)", "\(model.uiIsJITNeeded)", "\(model.uiIs32bit)",
             "\(model.uiIsLocked)", "\(model.uiIsHidden)",
             "\(model.isSigningInProgress)",
-            model.isSigningInProgress ? "\(model.signProgress)" : ""
+            model.isSigningInProgress ? "\(model.signProgress)" : "",
+            "\(hasUpdate)"
         ].joined(separator: "|")
         guard fingerprint != lastRenderFingerprint else {
             return
@@ -146,7 +153,8 @@ final class LCAppBannerViewController: UIViewController, UIContextMenuInteractio
             appInfo: configuration.model.appInfo,
             dynamicColors: configuration.dynamicColors,
             darkModeIcon: configuration.darkModeIcon,
-            traitCollection: traitCollection
+            traitCollection: traitCollection,
+            hasUpdate: configuration.hasUpdate
         )
     }
 

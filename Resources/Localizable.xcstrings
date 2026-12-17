@@ -6348,6 +6348,72 @@
     }
    }
   },
+  "lc.settings.updateBadges": {
+   "localizations": {
+    "en": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Update Badges"
+     }
+    },
+    "zh-Hans": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "软件更新提醒"
+     }
+    },
+    "zh-Hant": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "軟件更新提醒"
+     }
+    }
+   }
+  },
+  "lc.settings.updateBadges.desc": {
+   "localizations": {
+    "en": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Shows a red badge on app icons (App tab and desktop mode) when an update is available."
+     }
+    },
+    "zh-Hans": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "有可用更新时，在 App 界面和桌面模式的图标右上角显示红色标记。"
+     }
+    },
+    "zh-Hant": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "有可用更新時，在 App 介面和桌面模式的圖示右上角顯示紅色標記。"
+     }
+    }
+   }
+  },
+  "lc.appBanner.updateAvailable": {
+   "localizations": {
+    "en": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Update available"
+     }
+    },
+    "zh-Hans": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "有可用更新"
+     }
+    },
+    "zh-Hant": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "有可用更新"
+     }
+    }
+   }
+  },
   "lc.settings.dataManagement": {
    "extractionState": "stale",
    "localizations": {

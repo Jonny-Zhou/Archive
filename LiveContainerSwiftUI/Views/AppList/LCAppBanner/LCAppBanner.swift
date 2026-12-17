@@ -55,8 +55,24 @@ struct LCAppBanner: UIViewControllerRepresentable {
     @AppStorage("dynamicColors", store: LCUtils.appGroupUserDefault) private var dynamicColors = true
     @AppStorage("iconFollowSystem", store: LCUtils.appGroupUserDefault) private var iconFollowSystem = true
     @AppStorage("darkModeIcon", store: LCUtils.appGroupUserDefault) private var darkModeIcon = false
+    @AppStorage(SharedModel.updateBadgesEnabledKey) private var updateBadgesEnabled = true
     @Environment(\.colorScheme) private var colorScheme
-    private let sharedModel = DataManager.shared.model
+    /// Observed (not just held) so a fresh update判定
+    /// re-runs updateUIViewController and the icon
+    /// badge appears/disappears live; the view
+    /// controller's render fingerprint still skips
+    /// cells whose badge state did not move.
+    @ObservedObject private var sharedModel = DataManager.shared.model
+
+    /// 软件更新提醒： this guest has an available
+    /// update per the sources view's deduplicated
+    ///判定. The toggle gates this badge (and the
+    /// desktop one); the 更新 segment count badge
+    /// is not gated.
+    private var hasUpdate: Bool {
+        updateBadgesEnabled
+            && sharedModel.updatableBundleIDs.contains(model.bundleIdentifier.lowercased())
+    }
 
     /// Which icon variant to show. Follow-system
     /// on: the variant matching the current
@@ -77,7 +93,7 @@ struct LCAppBanner: UIViewControllerRepresentable {
     }
 
     func makeUIViewController(context: Context) -> UIViewController {
-        let viewController = LCAppBannerViewController(delegate: delegate, config: LCAppBannerConfiguration(model: model, dynamicColors: dynamicColors, darkModeIcon: effectiveDarkModeIcon, layout: layout))
+        let viewController = LCAppBannerViewController(delegate: delegate, config: LCAppBannerConfiguration(model: model, dynamicColors: dynamicColors, darkModeIcon: effectiveDarkModeIcon, layout: layout, hasUpdate: hasUpdate))
         return viewController
     }
 
@@ -89,7 +105,8 @@ struct LCAppBanner: UIViewControllerRepresentable {
             model: model,
             dynamicColors: dynamicColors,
             darkModeIcon: effectiveDarkModeIcon,
-            layout: layout
+            layout: layout,
+            hasUpdate: hasUpdate
         )
     }
 
