@@ -49,6 +49,56 @@ static void LCSignLog(NSString *message) {
     }
 }
 
+/// Launch-failure marker, verify stage: written
+/// before signature verification runs and cleared
+/// on every handled completion. If LC dies
+/// mid-verification (the stage that used to leave
+/// no evidence at all), the leftover marker makes
+/// the next launch surface the failure with the
+/// sign log attached. LCBootstrap overwrites the
+/// marker at the dlopen stage.
+static NSURL *LCLaunchMarkerURL(void) {
+    NSURL *documents = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
+    if (!documents) return nil;
+    NSURL *logs = [documents URLByAppendingPathComponent:@"Logs" isDirectory:YES];
+    [NSFileManager.defaultManager createDirectoryAtURL:logs withIntermediateDirectories:YES attributes:nil error:nil];
+    return [logs URLByAppendingPathComponent:@".lc-launch-marker"];
+}
+
+static void LCLaunchMarkerWriteVerify(NSString *guest) {
+    NSURL *url = LCLaunchMarkerURL();
+    if (!url) return;
+    NSString *content = [NSString stringWithFormat:@"guest=%@\nstage=verify\n", guest ?: @""];
+    [content writeToURL:url atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    // Unconditional launch log line (bounded like
+    // LCSign.log): the absence of a verify-start
+    // line now proves the launch died before
+    // verification even began.
+    NSURL *logURL = [url.URLByDeletingLastPathComponent URLByAppendingPathComponent:@"LCLaunch.log"];
+    NSNumber *size = nil;
+    [logURL getResourceValue:&size forKey:NSURLFileSizeKey error:nil];
+    if (size.longLongValue > 256 * 1024) {
+        [NSFileManager.defaultManager removeItemAtURL:logURL error:nil];
+    }
+    NSString *line = [NSString stringWithFormat:@"%@ verify-start guest=%@\n",
+                      [[NSISO8601DateFormatter new] stringFromDate:[NSDate date]], guest ?: @""];
+    NSFileHandle *handle = [NSFileHandle fileHandleForWritingToURL:logURL error:nil];
+    if (handle) {
+        [handle seekToEndOfFile];
+        [handle writeData:[line dataUsingEncoding:NSUTF8StringEncoding]];
+        [handle closeFile];
+    } else {
+        [line writeToURL:logURL atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    }
+}
+
+static void LCLaunchMarkerClearVerify(void) {
+    NSURL *url = LCLaunchMarkerURL();
+    if (url) {
+        [NSFileManager.defaultManager removeItemAtURL:url error:nil];
+    }
+}
+
 @implementation LCUtils
 #pragma mark Certificate & password
 
@@ -131,6 +181,12 @@ static void LCSignLog(NSString *message) {
 
 + (void)verifyAndRepairAppBundleWithURL:(NSURL *)url progressHandler:(void (^)(NSProgress * _Nullable progress))progressHandler completionHandler:(void (^)(BOOL success, NSError * _Nullable error))completionHandler {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        // Evidence first: the verify-start line and
+        // marker land before any enumeration or
+        // parsing, so a death anywhere below is
+        // localizable instead of silent.
+        LCSignLog([NSString stringWithFormat:@"verify-start guest=%@", url.lastPathComponent]);
+        LCLaunchMarkerWriteVerify(url.lastPathComponent);
         NSString *team = [self getCertTeamIdWithKeyData:self.certificateData password:LCSharedUtils.certificatePassword];
         NSArray<NSURL *> *invalid = [SecuritySigner invalidlySignedFilesInBundleAtURL:url team:team];
         // Re-sign manifest: every nested Mach-O in
@@ -146,26 +202,30 @@ static void LCSignLog(NSString *message) {
         }
         LCSignLog([NSString stringWithFormat:@"verify guest=%@ macho=%lu invalid=%lu signed=0 skipped=%lu invalidFiles=[%@]",
                    url.lastPathComponent, (unsigned long)allMachO.count, (unsigned long)invalid.count,
-                   (unsigned long)(allMachO.count - invalid.count), [invalidNames componentsJoinedByString:@", "]]);
+                   (unsigned long)(allMachO.count >= invalid.count ? allMachO.count - invalid.count : 0), [invalidNames componentsJoinedByString:@", "]]);
         if (!invalid.count) {
+            LCLaunchMarkerClearVerify();
             completionHandler(YES, nil);
             return;
         }
         if (!self.certificateData) {
+            LCLaunchMarkerClearVerify();
             completionHandler(NO, [NSError errorWithDomain:@"LCUtils" code:-1 userInfo:@{NSLocalizedDescriptionKey: @"lc.signer.noCertificateFoundErr"}]);
             return;
         }
         NSProgress *progress = [self signFilesWithURLs:invalid completionHandler:^(BOOL success, NSError *error) {
             if (!success) {
                 LCSignLog([NSString stringWithFormat:@"sign guest=%@ failed err=%@", url.lastPathComponent, error.localizedDescription]);
+                LCLaunchMarkerClearVerify();
                 completionHandler(NO, error);
                 return;
             }
             NSArray<NSURL *> *stillInvalid = [SecuritySigner invalidlySignedFilesInBundleAtURL:url team:team];
             LCSignLog([NSString stringWithFormat:@"verify guest=%@ macho=%lu invalid=%lu signed=%lu skipped=%lu stillInvalid=%lu",
                        url.lastPathComponent, (unsigned long)allMachO.count, (unsigned long)invalid.count,
-                       (unsigned long)invalid.count, (unsigned long)(allMachO.count - invalid.count),
+                       (unsigned long)invalid.count, (unsigned long)(allMachO.count >= invalid.count ? allMachO.count - invalid.count : 0),
                        (unsigned long)stillInvalid.count]);
+            LCLaunchMarkerClearVerify();
             if (stillInvalid.count) {
                 NSLog(@"[LC] verifyAndRepair: still invalid after signing: %@", [[stillInvalid valueForKey:@"path"] componentsJoinedByString:@", "]);
                 completionHandler(NO, [NSError errorWithDomain:@"LCUtils" code:-2 userInfo:@{NSLocalizedDescriptionKey: @"lc.signer.latestCertificateInvalidErr"}]);

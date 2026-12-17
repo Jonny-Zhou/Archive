@@ -17,14 +17,12 @@ protocol LCAppBannerDelegate {
 }
 
 /// App-tab grid icon size （设置 → 界面 → 图标大小）.
-/// One icon/badge spec shared with LCDesktop's
-/// desktop, measured from the iOS home screen:
-/// 大 icon 63pt, squircle ratio 0.2237 continuous,
-/// label 12pt, badge 23.5pt tall with 14pt
-/// semibold text and 9pt overhang past the icon's
-/// corner. 中 is the grid's long-standing 60pt,
-/// 小 is 中 scaled 0.85; the badge scales with
-/// the icon.
+/// 中 is the iOS home-screen icon size for the
+/// running device's width class — the same table
+/// LCDesktop's desktop uses, so the App tab and
+/// the desktop match exactly. 大 is 中 × 1.15,
+/// 小 is 中 × 0.87; badges and labels scale with
+/// the icon. Default 中.
 enum LCAppIconSizeSetting: String, CaseIterable {
     case large
     case medium
@@ -33,28 +31,115 @@ enum LCAppIconSizeSetting: String, CaseIterable {
     static let storageKey = "LCAppIconSize"
 
     static var current: LCAppIconSizeSetting {
-        LCAppIconSizeSetting(rawValue: LCUtils.appGroupUserDefault.string(forKey: storageKey) ?? "") ?? .large
+        LCAppIconSizeSetting(rawValue: LCUtils.appGroupUserDefault.string(forKey: storageKey) ?? "") ?? .medium
     }
 
-    /// The shared spec's 大 icon size.
-    static let largeIconSize: CGFloat = 63
-    /// The shared spec's badge height at 大.
-    static let largeBadgeHeight: CGFloat = 23.5
-    /// Badge overhang past the icon corner at 大.
-    static let largeBadgeOverhang: CGFloat = 9
+    /// The iOS home-screen icon size （中） for the
+    /// current window size: LCDesktop's phone
+    /// table (nearest width class, scaled by the
+    /// tighter of the across/down ratios), with
+    /// its iPad fallback. Portrait-normalized, so
+    /// landscape keeps the portrait size.
+    static var mediumIconSize: CGFloat {
+        mediumIconSize(for: currentWindowSize)
+    }
+
+    static var currentWindowSize: CGSize {
+        let keyWindow = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap { $0.windows }
+            .first { $0.isKeyWindow }
+        return keyWindow?.bounds.size ?? UIScreen.main.bounds.size
+    }
+
+    static func mediumIconSize(for size: CGSize) -> CGFloat {
+        if size.width > 700 {
+            return min(68, (size.width - 40) / 6 * 0.8)
+        }
+        // (width, height, iconSize) — LCDesktop's
+        // HomePhoneLayout table.
+        let table: [(CGFloat, CGFloat, CGFloat)] = [
+            (375, 667, 60), (375, 812, 64), (390, 844, 64),
+            (393, 852, 64), (402, 874, 64), (414, 896, 64),
+            (420, 912, 68), (428, 926, 68), (430, 932, 68),
+            (440, 956, 68)
+        ]
+        let w = min(size.width, size.height)
+        let h = max(size.width, size.height)
+        var best = table[0]
+        var bestDiff = CGFloat.greatestFiniteMagnitude
+        for entry in table {
+            if abs(entry.0 - w) < 0.5 && abs(entry.1 - h) < 0.5 {
+                return entry.2
+            }
+            let diff = abs(entry.0 - w)
+            if diff < bestDiff {
+                bestDiff = diff
+                best = entry
+            }
+        }
+        return best.2 * min(w / best.0, h / best.1)
+    }
 
     var gridIconSize: CGFloat {
         switch self {
-        case .large: return Self.largeIconSize
-        case .medium: return 60
-        case .small: return 60 * 0.85
+        case .large: return Self.mediumIconSize * 1.15
+        case .medium: return Self.mediumIconSize
+        case .small: return Self.mediumIconSize * 0.87
         }
     }
 
-    /// Update-badge height for an icon of `iconSize`:
-    /// 23.5pt at 63pt, scaled proportionally.
+    /// Proportional scale of an icon against 中：
+    /// badge and label metrics multiply by it.
+    static func scale(forIconSize iconSize: CGFloat) -> CGFloat {
+        iconSize / mediumIconSize
+    }
+
+    // MARK: Update badge (pixel-measured 1:1
+    // against the iOS home screen at 中， shared
+    // with LCDesktop 1.0.41): 26.4pt tall,
+    // 16.3pt regular digits, overhang 11.3pt
+    // right / 11.6pt top past the icon corner,
+    // red #FF383D. All values scale with the
+    // icon tier.
+    static let badgeHeightAtMedium: CGFloat = 26.4
+    static let badgeFontSizeAtMedium: CGFloat = 16.3
+    static let badgeOverhangRightAtMedium: CGFloat = 11.3
+    static let badgeOverhangTopAtMedium: CGFloat = 11.6
+    static let badgeHPaddingAtMedium: CGFloat = 6.8
+    static let badgeColor = UIColor(red: 1, green: 56 / 255, blue: 61 / 255, alpha: 1)
+
     static func badgeHeight(forIconSize iconSize: CGFloat) -> CGFloat {
-        largeBadgeHeight * iconSize / largeIconSize
+        badgeHeightAtMedium * scale(forIconSize: iconSize)
+    }
+
+    static func badgeFontSize(forIconSize iconSize: CGFloat) -> CGFloat {
+        badgeFontSizeAtMedium * scale(forIconSize: iconSize)
+    }
+
+    static func badgeOverhangRight(forIconSize iconSize: CGFloat) -> CGFloat {
+        badgeOverhangRightAtMedium * scale(forIconSize: iconSize)
+    }
+
+    static func badgeOverhangTop(forIconSize iconSize: CGFloat) -> CGFloat {
+        badgeOverhangTopAtMedium * scale(forIconSize: iconSize)
+    }
+
+    /// Grid column spacing (points).
+    static let gridSpacing: CGFloat = 8
+
+    /// Columns for the grid at the current icon
+    /// size: as many as fit while every cell stays
+    /// wide enough for the icon plus the badge's
+    /// right overhang on both sides, so the badge
+    /// never crosses the cell edge (it would clip
+    /// in the long-press preview snapshot). Clamped
+    /// to 3...6 like the home screen's range.
+    static func gridColumnCount(availableWidth: CGFloat) -> Int {
+        let iconSize = current.gridIconSize
+        let minCellWidth = iconSize + 2 * badgeOverhangRight(forIconSize: iconSize)
+        let count = Int((availableWidth + gridSpacing) / (minCellWidth + gridSpacing))
+        return min(6, max(3, count))
     }
 }
 
@@ -80,14 +165,22 @@ enum LCAppBannerLayout: Equatable {
         }
     }
 
-    /// The cell's height in points. The grid cell
-    /// carries 8pt of headroom above the icon so
-    /// the update badge's overhang is never clipped
-    /// by the cell above.
+    /// Headroom above the grid icon: the update
+    /// badge's top overhang, so the badge is never
+    /// clipped by the cell (or the row above).
+    var gridHeadroom: CGFloat {
+        ceil(LCAppIconSizeSetting.badgeOverhangTop(forIconSize: iconSize))
+    }
+
+    /// The cell's height in points: headroom,
+    /// icon, scaled label gap and two label lines,
+    /// and the mini-badge row.
     var height: CGFloat {
         switch self {
         case .card: return 72
-        case .grid: return iconSize + 56
+        case .grid:
+            let scale = LCAppIconSizeSetting.scale(forIconSize: iconSize)
+            return gridHeadroom + iconSize + 5 * scale + ceil(28.6 * scale) + 19
         }
     }
 }
@@ -101,7 +194,7 @@ struct LCAppBanner: UIViewControllerRepresentable {
     @AppStorage("dynamicColors", store: LCUtils.appGroupUserDefault) private var dynamicColors = true
     @AppStorage("iconFollowSystem", store: LCUtils.appGroupUserDefault) private var iconFollowSystem = true
     @AppStorage("darkModeIcon", store: LCUtils.appGroupUserDefault) private var darkModeIcon = false
-    @AppStorage(LCAppIconSizeSetting.storageKey, store: LCUtils.appGroupUserDefault) private var iconSizeRawValue = LCAppIconSizeSetting.large.rawValue
+    @AppStorage(LCAppIconSizeSetting.storageKey, store: LCUtils.appGroupUserDefault) private var iconSizeRawValue = LCAppIconSizeSetting.medium.rawValue
     @AppStorage(SharedModel.updateBadgesEnabledKey) private var updateBadgesEnabled = true
     @Environment(\.colorScheme) private var colorScheme
     /// Observed (not just held) so a fresh update判定

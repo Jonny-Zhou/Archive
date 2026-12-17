@@ -120,6 +120,10 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     @AppStorage("darkModeIcon", store: LCUtils.appGroupUserDefault) private var darkModeIcon = false
     @AppStorage("iconFollowSystem", store: LCUtils.appGroupUserDefault) private var iconFollowSystem = true
     @Environment(\.colorScheme) private var colorScheme
+    // Read so rotation re-renders the grid with a
+    // column count for the new window width.
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     private var effectiveDarkModeIcon: Bool { iconFollowSystem ? colorScheme == .dark : darkModeIcon }
     /// Stored as the raw string so pre-.9 values
     /// (list1/list2/grid3/grid4/grid5) survive to be
@@ -194,8 +198,19 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 }
             }
         case .grid:
+            // Columns adapt to the icon size tier:
+            // every cell keeps room for the icon
+            // plus the update badge's overhang, so
+            // badges never clip or overlap the
+            // neighboring cell at any tier.
+            let _ = (horizontalSizeClass, verticalSizeClass)
+            let windowWidth = LCAppIconSizeSetting.currentWindowSize.width
+            let columns = LCAppIconSizeSetting.gridColumnCount(availableWidth: windowWidth - 16)
             LazyVGrid(
-                columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 4),
+                columns: Array(
+                    repeating: GridItem(.flexible(), spacing: LCAppIconSizeSetting.gridSpacing),
+                    count: columns
+                ),
                 spacing: 16
             ) {
                 ForEach(apps, id: \.self) { app in
@@ -230,7 +245,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 }
 
                 appCells(filteredApps, locked: false)
-                    .padding()
+                    .padding(EdgeInsets(top: 16, leading: displayMode == .grid ? 8 : 16, bottom: 16, trailing: displayMode == .grid ? 8 : 16))
                     .animation(searchContext.isTyping ? nil : .easeInOut, value: filteredApps)
                     .animation(.easeInOut, value: displayMode)
 
@@ -246,7 +261,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
 
                                 appCells(filteredHiddenApps, locked: false)
                             }
-                            .padding()
+                            .padding(EdgeInsets(top: 16, leading: displayMode == .grid ? 8 : 16, bottom: 16, trailing: displayMode == .grid ? 8 : 16))
                             .transition(.opacity)
                             .animation(searchContext.isTyping ? nil : .easeInOut, value: filteredHiddenApps)
                             
@@ -268,7 +283,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                                     Task { await authenticateUser() }
                                 }
                         }
-                        .padding()
+                        .padding(EdgeInsets(top: 16, leading: displayMode == .grid ? 8 : 16, bottom: 16, trailing: displayMode == .grid ? 8 : 16))
                         .animation(searchContext.isTyping ? nil : .easeInOut, value: filteredHiddenApps)
                     }
 

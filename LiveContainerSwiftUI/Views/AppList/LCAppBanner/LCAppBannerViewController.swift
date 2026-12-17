@@ -371,10 +371,13 @@ final class LCAppBannerViewController: UIViewController, UIContextMenuInteractio
         }
     }
 
-    /// The lift/dismiss previews expand the visible
-    /// path past the cell bounds so the update
-    /// badge's overhang is never clipped by the
-    /// snapshot, in either layout.
+    /// The lift/dismiss previews use the banner's
+    /// shaped visible path (icon, badge, label)
+    /// with a clear background, so the wallpaper
+    /// shows through around the lifted icon like
+    /// the system home screen. An expanded
+    /// rectangle path made the system fill the
+    /// content-free area with black.
     func contextMenuInteraction(
         _ interaction: UIContextMenuInteraction,
         previewForHighlightingMenuWithConfiguration configuration: UIContextMenuConfiguration
@@ -393,7 +396,7 @@ final class LCAppBannerViewController: UIViewController, UIContextMenuInteractio
         guard let container = bannerView.superview else { return nil }
         let parameters = UIPreviewParameters()
         parameters.backgroundColor = .clear
-        parameters.visiblePath = UIBezierPath(rect: bannerView.bounds.insetBy(dx: -12, dy: -12))
+        parameters.visiblePath = bannerView.previewVisiblePath
         let center = bannerView.convert(CGPoint(x: bannerView.bounds.midX, y: bannerView.bounds.midY), to: container)
         let target = UIPreviewTarget(container: container, center: center)
         return UITargetedPreview(view: bannerView, parameters: parameters, target: target)
@@ -405,7 +408,17 @@ final class LCAppBannerViewController: UIViewController, UIContextMenuInteractio
     /// preview image instead of being cut at the
     /// cell's bounds.
     private func makeBadgeSafePreview() -> UIViewController {
-        let padding: CGFloat = 12
+        // Padding covers the badge's overhang past
+        // the icon (the grid keeps the badge inside
+        // the cell, but the card layout's badge can
+        // sit closer to the edge); the canvas stays
+        // transparent so no black rectangle frames
+        // the lifted icon.
+        let iconSize = bannerView.layout.iconSize
+        let padding = ceil(max(
+            LCAppIconSizeSetting.badgeOverhangRight(forIconSize: iconSize),
+            LCAppIconSizeSetting.badgeOverhangTop(forIconSize: iconSize)
+        )) + 4
         let size = CGSize(
             width: bannerView.bounds.width + padding * 2,
             height: bannerView.bounds.height + padding * 2
@@ -420,6 +433,7 @@ final class LCAppBannerViewController: UIViewController, UIContextMenuInteractio
         let imageView = UIImageView(image: image)
         imageView.frame = CGRect(origin: .zero, size: size)
         imageView.backgroundColor = .clear
+        imageView.isOpaque = false
         let viewController = UIViewController()
         viewController.view = imageView
         viewController.preferredContentSize = size

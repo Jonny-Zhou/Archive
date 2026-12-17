@@ -191,13 +191,30 @@ struct LCTabView: View {
     /// (force-quit leaves exactly that) and is
     /// dropped quietly.
     private func consumeLaunchMarker() -> String? {
-        let markerURL = LCPath.docPath
-            .appendingPathComponent("Logs", isDirectory: true)
-            .appendingPathComponent(".lc-launch-marker")
-        guard let content = try? String(contentsOf: markerURL, encoding: .utf8) else {
+        // The marker lives in LC's Documents/Logs,
+        // or in the app group's LiveContainer/Logs
+        // when the guest ran in the LiveProcess
+        // extension (its own container is invisible
+        // here).
+        let logsDirs = [
+            LCPath.docPath.appendingPathComponent("Logs", isDirectory: true),
+            LCPath.lcGroupDocPath.appendingPathComponent("Logs", isDirectory: true)
+        ]
+        var markerURL: URL?
+        var content: String?
+        for dir in logsDirs {
+            let candidate = dir.appendingPathComponent(".lc-launch-marker")
+            if let text = try? String(contentsOf: candidate, encoding: .utf8) {
+                markerURL = candidate
+                content = text
+                break
+            }
+        }
+        guard let markerURL, let content else {
             return nil
         }
         try? FileManager.default.removeItem(at: markerURL)
+        let markerLogsDir = markerURL.deletingLastPathComponent()
         var guest = ""
         var stage = ""
         var signalNumber: Int?
@@ -211,20 +228,32 @@ struct LCTabView: View {
             default: break
             }
         }
-        guard signalNumber != nil || stage == "dlopen" else {
+        guard signalNumber != nil || stage == "dlopen" || stage == "verify" else {
             return nil
         }
         var text = "lc.bootstrap.launchCrashed %@".localizeWithFormat(guest.isEmpty ? "?" : guest)
         if let signalNumber {
             text += "\n" + "lc.bootstrap.launchSignal %lld".localizeWithFormat(signalNumber)
         }
-        let logURL = LCPath.docPath
-            .appendingPathComponent("Logs", isDirectory: true)
-            .appendingPathComponent("LCLaunch.log")
+        let logURL = markerLogsDir.appendingPathComponent("LCLaunch.log")
         if let log = try? String(contentsOf: logURL, encoding: .utf8) {
             let tail = log.split(separator: "\n").suffix(12).joined(separator: "\n")
             if !tail.isEmpty {
                 text += "\n\n" + tail
+            }
+        }
+        if stage == "verify" {
+            // Died during signature verification:
+            // the sign log's tail names the exact
+            // Mach-O that was being checked.
+            let signLogURL = LCPath.docPath
+                .appendingPathComponent("Logs", isDirectory: true)
+                .appendingPathComponent("LCSign.log")
+            if let log = try? String(contentsOf: signLogURL, encoding: .utf8) {
+                let tail = log.split(separator: "\n").suffix(12).joined(separator: "\n")
+                if !tail.isEmpty {
+                    text += "\n\n" + tail
+                }
             }
         }
         return text

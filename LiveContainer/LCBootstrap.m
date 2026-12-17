@@ -47,13 +47,38 @@ static int (*appMain)(int, char**, char**);
 // diagnosable without the diagnostic switch.
 
 static char lcLaunchMarkerPath[1024];
+// Defined below (guest-launch state).
+bool isLiveProcess;
+// LC's own Documents path, captured in
+// LiveContainerMain before the guest HOME
+// redirect. Resolving NSDocumentDirectory at
+// marker-write time lands in the GUEST's
+// container (HOME/CFFIXED_USER_HOME already
+// point there), which is why the launch log
+// never appeared where LCTabView looks.
+static NSString *lcOwnDocumentsPath;
 
 static NSString *LCLaunchLogsDirectory(void) {
-    NSURL *documents = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
-    if (!documents) return nil;
-    NSString *logs = [documents.path stringByAppendingPathComponent:@"Logs"];
-    [NSFileManager.defaultManager createDirectoryAtPath:logs withIntermediateDirectories:YES attributes:nil error:nil];
-    return logs;
+    NSString *base = nil;
+    if (isLiveProcess) {
+        // The extension's own container is
+        // invisible to the main app; the app
+        // group is the shared ground.
+        NSURL *group = [NSFileManager.defaultManager containerURLForSecurityApplicationGroupIdentifier:[NSClassFromString(@"LCSharedUtils") appGroupID]];
+        if (group) {
+            base = [[group.path stringByAppendingPathComponent:@"LiveContainer"] stringByAppendingPathComponent:@"Logs"];
+        }
+    }
+    if (!base && lcOwnDocumentsPath.length) {
+        base = [lcOwnDocumentsPath stringByAppendingPathComponent:@"Logs"];
+    }
+    if (!base) {
+        NSURL *documents = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
+        if (!documents) return nil;
+        base = [documents.path stringByAppendingPathComponent:@"Logs"];
+    }
+    [NSFileManager.defaultManager createDirectoryAtPath:base withIntermediateDirectories:YES attributes:nil error:nil];
+    return base;
 }
 
 static void LCLaunchLog(NSString *message) {
@@ -1027,6 +1052,9 @@ static void exceptionHandler(NSException *exception) {
 }
 
 int LiveContainerMain(int argc, char *argv[]) {
+    // Capture LC's own Documents before any guest
+    // HOME redirect (see lcOwnDocumentsPath).
+    lcOwnDocumentsPath = [[NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject.path copy];
     lcMainBundle = [NSBundle mainBundle];
     lcUserDefaults = NSUserDefaults.standardUserDefaults;
     // Defaults for settings that are on unless the user explicitly turned

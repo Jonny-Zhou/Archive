@@ -73,13 +73,15 @@ final class LCAppBannerRootView: UIView {
     private let signingProgressView = UIProgressView(progressViewStyle: .default)
 
     /// 软件更新提醒 badge: the iOS home-screen
-    /// badge (systemRed capsule, white semibold
-    /// 「1」) straddling the icon's top-right
-    /// corner — center 4.5pt inside the corner at
-    /// the 24pt size, ~7.5pt of overhang. Anchored
-    /// to the icon image view, so both layouts
-    /// carry it with no per-layout placement; its
-    /// size scales with the icon.
+    /// badge, pixel-measured 1:1 (shared with
+    /// LCDesktop 1.0.41): 25.5pt tall at the 中
+    /// icon, 16pt medium white 「1」, red
+    /// #FF383D, straddling the icon's top-right
+    /// corner with 10.8pt right / 11.2pt top
+    /// overhang. Anchored to the icon image
+    /// view, so both layouts carry it with no
+    /// per-layout placement; its size scales
+    /// with the icon.
     private let updateBadgeView = UILabel()
 
     private var cardConstraints: [NSLayoutConstraint] = []
@@ -205,7 +207,7 @@ final class LCAppBannerRootView: UIView {
         updateBadgeView.text = "1"
         updateBadgeView.textAlignment = .center
         updateBadgeView.textColor = .white
-        updateBadgeView.backgroundColor = .systemRed
+        updateBadgeView.backgroundColor = LCAppIconSizeSetting.badgeColor
         updateBadgeView.layer.cornerCurve = .continuous
         updateBadgeView.clipsToBounds = true
         updateBadgeView.isUserInteractionEnabled = false
@@ -270,30 +272,75 @@ final class LCAppBannerRootView: UIView {
     }
 
     /// Badge metrics for the current layout, from
-    /// the shared iOS spec: 23.5pt tall at the 63pt
-    /// icon, scaled with the icon; the badge
-    /// overhangs the icon's top-right corner by
-    /// 9pt (scaled), right-anchored — center inset
-    /// = height/2 − overhang.
+    /// the pixel-measured iOS spec (shared with
+    /// LCDesktop 1.0.41): 26.4pt tall at the 中
+    /// icon, scaled with the icon; anchored by
+    /// edges — the badge's right edge overhangs
+    /// the icon's right edge by 11.3pt (scaled)
+    /// and its top edge overhangs the icon's top
+    /// by 11.6pt (scaled), so the badge straddles
+    /// the corner exactly like the home screen.
     private var badgeHeight: CGFloat {
         LCAppIconSizeSetting.badgeHeight(forIconSize: layout.iconSize)
     }
 
     private func applyBadgeMetrics() {
         let height = badgeHeight
-        let scale = height / LCAppIconSizeSetting.largeBadgeHeight
-        let overhang = LCAppIconSizeSetting.largeBadgeOverhang * scale
-        let inset = height / 2 - overhang
-        updateBadgeView.font = .systemFont(ofSize: 14 * scale, weight: .semibold)
+        let overhangRight = LCAppIconSizeSetting.badgeOverhangRight(forIconSize: layout.iconSize)
+        let overhangTop = LCAppIconSizeSetting.badgeOverhangTop(forIconSize: layout.iconSize)
+        updateBadgeView.font = .systemFont(
+            ofSize: LCAppIconSizeSetting.badgeFontSize(forIconSize: layout.iconSize),
+            weight: .regular
+        )
         updateBadgeView.layer.cornerRadius = height / 2
+        // Capsule width: text plus the measured
+        // horizontal padding, never narrower than
+        // the height (single digit stays a circle).
+        let scale = LCAppIconSizeSetting.scale(forIconSize: layout.iconSize)
+        let textWidth = (updateBadgeView.text ?? "1").size(
+            withAttributes: [.font: updateBadgeView.font as Any]
+        ).width
+        let width = max(height, ceil(textWidth) + LCAppIconSizeSetting.badgeHPaddingAtMedium * scale * 2)
         NSLayoutConstraint.deactivate(badgeConstraints)
         badgeConstraints = [
             updateBadgeView.heightAnchor.constraint(equalToConstant: height),
-            updateBadgeView.widthAnchor.constraint(greaterThanOrEqualToConstant: height),
-            updateBadgeView.centerXAnchor.constraint(equalTo: iconImageView.trailingAnchor, constant: -inset),
-            updateBadgeView.centerYAnchor.constraint(equalTo: iconImageView.topAnchor, constant: inset)
+            updateBadgeView.widthAnchor.constraint(equalToConstant: width),
+            updateBadgeView.trailingAnchor.constraint(equalTo: iconImageView.trailingAnchor, constant: overhangRight),
+            updateBadgeView.topAnchor.constraint(equalTo: iconImageView.topAnchor, constant: -overhangTop)
         ]
         NSLayoutConstraint.activate(badgeConstraints)
+    }
+
+    /// The context-menu preview's visible path:
+    /// only the shapes that carry pixels — the
+    /// icon, the update badge, the label and the
+    /// mini-badge row (the whole card in card
+    /// layout). A plain expanded rectangle made
+    /// the system fill the content-free padding
+    /// with black; shaped paths leave the
+    /// wallpaper showing through everywhere else.
+    var previewVisiblePath: UIBezierPath {
+        layoutIfNeeded()
+        let path = UIBezierPath()
+        switch layout {
+        case .card:
+            path.append(UIBezierPath(roundedRect: bounds, cornerRadius: 18))
+        case .grid:
+            path.append(UIBezierPath(roundedRect: iconImageView.frame, cornerRadius: iconCornerRadius))
+            if !gridNameLabel.isHidden {
+                path.append(UIBezierPath(rect: gridNameLabel.frame))
+            }
+            if !gridBadgeStack.isHidden {
+                path.append(UIBezierPath(rect: gridBadgeStack.frame))
+            }
+        }
+        if !updateBadgeView.isHidden {
+            path.append(UIBezierPath(
+                roundedRect: updateBadgeView.frame,
+                cornerRadius: updateBadgeView.bounds.height / 2
+            ))
+        }
+        return path
     }
 
     private func applyLayout(_ newLayout: LCAppBannerLayout) {
@@ -315,17 +362,20 @@ final class LCAppBannerRootView: UIView {
             accessibilityTraits = .button
         case .grid:
             let iconSize = newLayout.iconSize
+            let scale = LCAppIconSizeSetting.scale(forIconSize: iconSize)
+            gridNameLabel.font = .systemFont(ofSize: 12 * scale)
             gridConstraints = [
-                // 8pt of headroom: the update badge
+                // Headroom = the badge's top
+                // overhang: the update badge
                 // overhangs the icon's top edge and
                 // must never be clipped by the cell
                 // (or the row above).
-                iconImageView.topAnchor.constraint(equalTo: topAnchor, constant: 8),
+                iconImageView.topAnchor.constraint(equalTo: topAnchor, constant: newLayout.gridHeadroom),
                 iconImageView.centerXAnchor.constraint(equalTo: centerXAnchor),
                 iconImageView.widthAnchor.constraint(equalToConstant: iconSize),
                 iconImageView.heightAnchor.constraint(equalToConstant: iconSize),
 
-                gridNameLabel.topAnchor.constraint(equalTo: iconImageView.bottomAnchor, constant: 5),
+                gridNameLabel.topAnchor.constraint(equalTo: iconImageView.bottomAnchor, constant: 5 * scale),
                 gridNameLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
                 gridNameLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2),
 

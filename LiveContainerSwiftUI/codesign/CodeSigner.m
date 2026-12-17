@@ -35,6 +35,36 @@ static NSError *securityError(OSStatus status, NSString *operation) {
     return [NSError errorWithDomain:NSOSStatusErrorDomain code:status userInfo:@{NSLocalizedDescriptionKey: description}];
 }
 
+/// Appends one line to Documents/Logs/LCSign.log
+/// while the diagnostic-log switch is on (same
+/// file and bound as LCUtils' LCSignLog). The
+/// per-file lines written here are what localize
+/// a verification crash to the exact Mach-O:
+/// the last verify-file line before the log ends
+/// is the file that was being checked.
+static void LCCodeSignLog(NSString *message) {
+    if (![NSUserDefaults.standardUserDefaults boolForKey:@"LCDebugLogging"]) return;
+    NSURL *documents = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
+    if (!documents) return;
+    NSURL *logs = [documents URLByAppendingPathComponent:@"Logs" isDirectory:YES];
+    [NSFileManager.defaultManager createDirectoryAtURL:logs withIntermediateDirectories:YES attributes:nil error:nil];
+    NSURL *url = [logs URLByAppendingPathComponent:@"LCSign.log"];
+    NSNumber *size = nil;
+    [url getResourceValue:&size forKey:NSURLFileSizeKey error:nil];
+    if (size.longLongValue > 256 * 1024) {
+        [NSFileManager.defaultManager removeItemAtURL:url error:nil];
+    }
+    NSString *line = [NSString stringWithFormat:@"%@ %@\n", [[NSISO8601DateFormatter new] stringFromDate:[NSDate date]], message];
+    NSFileHandle *handle = [NSFileHandle fileHandleForWritingToURL:url error:nil];
+    if (handle) {
+        [handle seekToEndOfFile];
+        [handle writeData:[line dataUsingEncoding:NSUTF8StringEncoding]];
+        [handle closeFile];
+    } else {
+        [line writeToURL:url atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    }
+}
+
 static bool appleG3Installed = false;
 static void installAppleDevelopmentIntermediate(void) {
     static dispatch_once_t onceToken;
@@ -120,11 +150,21 @@ static NSArray<NSURL *> *nestedMachOFiles(NSURL *bundleURL, NSError **error) {
         return NO;
     }];
     NSMutableArray<NSURL *> *files = [NSMutableArray array];
+    NSUInteger skippedEntries = 0;
     for (NSURL *url in enumerator) {
         NSNumber *isRegularFile;
         NSNumber *isSymbolicLink;
-        if (![url getResourceValue:&isRegularFile forKey:NSURLIsRegularFileKey error:error]) return nil;
-        if (![url getResourceValue:&isSymbolicLink forKey:NSURLIsSymbolicLinkKey error:error]) return nil;
+        // A single unreadable entry (dangling link,
+        // transient I/O error) must not fail the
+        // whole enumeration: skip it and count it.
+        // Directory-level failures still fail
+        // closed through enumerationError below —
+        // an unreadable subtree could hide code.
+        if (![url getResourceValue:&isRegularFile forKey:NSURLIsRegularFileKey error:nil]
+            || ![url getResourceValue:&isSymbolicLink forKey:NSURLIsSymbolicLinkKey error:nil]) {
+            skippedEntries++;
+            continue;
+        }
         // A symlink to a Mach-O inside the bundle is
         // signed through its link path (signing
         // replaces the link with the signed file), so
@@ -141,6 +181,10 @@ static NSArray<NSURL *> *nestedMachOFiles(NSURL *bundleURL, NSError **error) {
     if (enumerationError) {
         *error = enumerationError;
         return nil;
+    }
+    if (skippedEntries) {
+        LCCodeSignLog([NSString stringWithFormat:@"enum guest=%@ macho=%lu skippedEntries=%lu",
+                       bundleURL.lastPathComponent, (unsigned long)files.count, (unsigned long)skippedEntries]);
     }
 
     [files sortUsingComparator:^NSComparisonResult(NSURL *left, NSURL *right) {
@@ -196,8 +240,20 @@ static NSError *signFile(NSURL *url, NSDictionary *parameters) {
 
 static void fixMachO(NSURL *file) {
     LCParseMachO(file.fileSystemRepresentation, NO, ^(const char *path, struct mach_header_64 *header, int fd, void *filePtr, uint64_t sliceSize) {
+        // 32-bit slices have a 28-byte header: the
+        // 64-bit command walk below would start
+        // four bytes into the first load command
+        // and follow garbage. The signature-size
+        // fixup only matters for slices dyld loads
+        // as 64-bit code; SecCodeSigner stamps the
+        // rest itself.
+        if (header->magic != MH_MAGIC_64) return;
         struct load_command *command = (struct load_command *)((uint8_t*)header + sizeof(struct mach_header_64));
         for(int i = 0; i < header->ncmds; i++) {
+            if ((uint8_t *)command + 8 > (uint8_t *)header + sliceSize || command->cmdsize < 8
+                || (uint8_t *)command + command->cmdsize > (uint8_t *)header + sliceSize) {
+                break;
+            }
             if (command->cmd == LC_CODE_SIGNATURE) {
                 // fix #1794, malformed mach-o file, LC_CODE_SIGNATURE does not point to end of file
                 // https://github.com/apple-oss-distributions/Security/blob/db15acbe6a7f257a859ad9a3bb86097bfe0679d9/OSX/include/security_codesigning/codesign_alloc.cpp#L244
@@ -213,75 +269,189 @@ static void fixMachO(NSURL *file) {
     });
 }
 
+/// Reads `length` bytes at `offset` from `file`
+/// into a fresh buffer; nil when the range is
+/// outside the file or absurdly large. All
+/// verification parsing goes through bounded
+/// reads like this — never through a raw pointer
+/// walk — so a malformed or unexpected slice
+/// (32-bit header, truncated blob) reads as
+/// "invalid" instead of crashing the verifier.
+static NSData *readFileRange(FILE *file, uint64_t offset, uint64_t length) {
+    if (length == 0 || length > 64 * 1024 * 1024) return nil;
+    if (fseeko(file, (off_t)offset, SEEK_SET) != 0) return nil;
+    NSMutableData *data = [NSMutableData dataWithLength:(NSUInteger)length];
+    if (fread(data.mutableBytes, 1, (size_t)length, file) != length) return nil;
+    return data;
+}
+
+static uint32_t be32At(const uint8_t *bytes, uint64_t offset) {
+    return OSSwapBigToHostInt32(*(const uint32_t *)(bytes + offset));
+}
+
 /// The team identifier recorded in one Mach-O
 /// slice's CodeDirectory, parsed straight from
 /// the signature blob (CS_CodeDirectory.teamOffset).
 /// nil when the slice is unsigned or carries no
-/// team (adhoc). No Security-framework calls:
-/// this is the same team string dyld compares
-/// when it refuses a foreign-team library.
-static NSString *sliceTeamIdentifier(struct mach_header_64 *header, uint64_t sliceSize) {
-    struct load_command *command = (struct load_command *)((uint8_t *)header + sizeof(struct mach_header_64));
-    for (uint32_t i = 0; i < header->ncmds; i++) {
-        if (command->cmd == LC_CODE_SIGNATURE) {
-            struct linkedit_data_command *csCmd = (struct linkedit_data_command *)command;
-            if (csCmd->dataoff + 12 <= sliceSize) {
-                const uint8_t *blob = (const uint8_t *)header + csCmd->dataoff;
-                uint32_t blobMagic = OSSwapBigToHostInt32(*(const uint32_t *)blob);
-                if (blobMagic == 0xFADE0CC0) { // CSMAGIC_EMBEDDED_SIGNATURE
-                    uint32_t count = OSSwapBigToHostInt32(*(const uint32_t *)(blob + 8));
-                    for (uint32_t j = 0; j < count; j++) {
-                        const uint8_t *index = blob + 12 + j * 8;
-                        if (index + 8 > blob + csCmd->datasize) break;
-                        uint32_t type = OSSwapBigToHostInt32(*(const uint32_t *)index);
-                        uint32_t offset = OSSwapBigToHostInt32(*(const uint32_t *)(index + 4));
-                        // CSSLOT_CODEDIRECTORY (0) or alternate (0x1000+)
-                        if ((type == 0 || (type >= 0x1000 && type < 0x1010)) && offset + 52 <= csCmd->datasize) {
-                            const uint8_t *cd = blob + offset;
-                            uint32_t cdLength = OSSwapBigToHostInt32(*(const uint32_t *)(cd + 4));
-                            uint32_t teamOffset = OSSwapBigToHostInt32(*(const uint32_t *)(cd + 48));
-                            if (teamOffset && teamOffset < cdLength && offset + teamOffset < csCmd->datasize) {
-                                NSString *team = [NSString stringWithUTF8String:(const char *)(cd + teamOffset)];
-                                return team.length ? team : nil;
-                            }
-                            break;
-                        }
+/// team (adhoc). Handles 32-bit (28-byte header)
+/// and 64-bit (32-byte header) slices, and every
+/// offset is bounds-checked against the slice:
+/// the previous 64-bit-only pointer walk read a
+/// 32-bit slice's load commands four bytes off,
+/// followed garbage cmdsize values out of the
+/// mapping, and crashed LC mid-verification on
+/// large guests carrying armv7 slices. No
+/// Security-framework calls: this is the same
+/// team string dyld compares when it refuses a
+/// foreign-team library.
+static NSString *sliceTeamIdentifier(FILE *file, uint64_t sliceOffset, uint64_t sliceSize) {
+    NSData *head = readFileRange(file, sliceOffset, MIN(sliceSize, (uint64_t)32));
+    if (head.length < sizeof(struct mach_header)) return nil;
+    const uint8_t *h = head.bytes;
+    uint32_t magic = *(const uint32_t *)h;
+    uint64_t headerSize;
+    if (magic == MH_MAGIC_64) {
+        if (head.length < sizeof(struct mach_header_64)) return nil;
+        headerSize = sizeof(struct mach_header_64);
+    } else if (magic == MH_MAGIC) {
+        headerSize = sizeof(struct mach_header);
+    } else {
+        return nil;
+    }
+    // ncmds / sizeofcmds sit at the same offsets
+    // in both header layouts.
+    uint32_t ncmds = *(const uint32_t *)(h + 16);
+    uint32_t sizeofcmds = *(const uint32_t *)(h + 20);
+    if (headerSize + sizeofcmds > sliceSize || ncmds > 4096) return nil;
+    NSData *commands = readFileRange(file, sliceOffset + headerSize, sizeofcmds);
+    if (!commands) return nil;
+    const uint8_t *cmds = commands.bytes;
+    uint64_t pos = 0;
+    for (uint32_t i = 0; i < ncmds; i++) {
+        if (pos + 8 > sizeofcmds) return nil;
+        uint32_t cmd = *(const uint32_t *)(cmds + pos);
+        uint32_t cmdsize = *(const uint32_t *)(cmds + pos + 4);
+        if (cmdsize < 8 || pos + cmdsize > sizeofcmds) return nil;
+        if (cmd == LC_CODE_SIGNATURE) {
+            if (cmdsize < sizeof(struct linkedit_data_command)) return nil;
+            uint32_t dataoff = *(const uint32_t *)(cmds + pos + 8);
+            uint32_t datasize = *(const uint32_t *)(cmds + pos + 12);
+            if ((uint64_t)dataoff + datasize > sliceSize || datasize < 12) return nil;
+            NSData *blobData = readFileRange(file, sliceOffset + dataoff, datasize);
+            if (!blobData) return nil;
+            const uint8_t *blob = blobData.bytes;
+            if (be32At(blob, 0) != 0xFADE0CC0) return nil; // CSMAGIC_EMBEDDED_SIGNATURE
+            uint32_t count = be32At(blob, 8);
+            if (count > 64) return nil;
+            for (uint32_t j = 0; j < count; j++) {
+                uint64_t indexOff = 12 + (uint64_t)j * 8;
+                if (indexOff + 8 > datasize) break;
+                uint32_t type = be32At(blob, indexOff);
+                uint32_t offset = be32At(blob, indexOff + 4);
+                // CSSLOT_CODEDIRECTORY (0) or alternate (0x1000+)
+                if ((type == 0 || (type >= 0x1000 && type < 0x1010)) && (uint64_t)offset + 52 <= datasize) {
+                    const uint8_t *cd = blob + offset;
+                    uint32_t cdLength = be32At(cd, 4);
+                    uint32_t teamOffset = be32At(cd, 48);
+                    if (teamOffset && teamOffset < cdLength && (uint64_t)offset + teamOffset < datasize) {
+                        NSString *team = [NSString stringWithUTF8String:(const char *)(cd + teamOffset)];
+                        return team.length ? team : nil;
                     }
+                    return nil;
                 }
             }
-            break;
+            return nil;
         }
-        command = (struct load_command *)((uint8_t *)command + command->cmdsize);
+        pos += cmdsize;
     }
     return nil;
 }
 
+/// The first loadable slice's team (the reference
+/// team read from LC's own executable).
 static NSString *fileTeamIdentifier(NSURL *url) {
-    __block NSString *team = nil;
-    LCParseMachO(url.fileSystemRepresentation, NO, ^(const char *path, struct mach_header_64 *header, int fd, void *filePtr, uint64_t sliceSize) {
-        if (team) return;
-        team = sliceTeamIdentifier(header, sliceSize);
-    });
+    FILE *file = fopen(url.fileSystemRepresentation, "rb");
+    if (!file) return nil;
+    NSString *team = nil;
+    NSData *magicData = readFileRange(file, 0, 8);
+    if (magicData.length >= 4) {
+        uint32_t magic = *(const uint32_t *)magicData.bytes;
+        if (magic == FAT_CIGAM || magic == FAT_CIGAM_64) {
+            uint32_t narch = magicData.length >= 8 ? be32At(magicData.bytes, 4) : 0;
+            BOOL fat64 = magic == FAT_CIGAM_64;
+            uint64_t archSize = fat64 ? 32 : 20;
+            for (uint32_t i = 0; i < narch && i < 64 && !team; i++) {
+                NSData *arch = readFileRange(file, 8 + i * archSize, archSize);
+                if (!arch) break;
+                const uint8_t *a = arch.bytes;
+                uint32_t cputype = be32At(a, 0);
+                if (cputype != CPU_TYPE_ARM64 && cputype != CPU_TYPE_ARM64_32 && cputype != CPU_TYPE_ARM) continue;
+                uint64_t offset = fat64 ? ((uint64_t)be32At(a, 8) << 32) | be32At(a, 12) : be32At(a, 8);
+                uint64_t size = fat64 ? ((uint64_t)be32At(a, 16) << 32) | be32At(a, 20) : be32At(a, 12);
+                team = sliceTeamIdentifier(file, offset, size);
+            }
+        } else {
+            fseeko(file, 0, SEEK_END);
+            uint64_t size = (uint64_t)ftello(file);
+            team = sliceTeamIdentifier(file, 0, size);
+        }
+    }
+    fclose(file);
     return team;
 }
 
-/// Whether EVERY slice of the file carries `team`.
-/// A fat binary whose first slice is ours but
-/// whose arm64 slice is foreign passes a
-/// first-slice check and still dies in dyld, so
-/// validity is per-slice: any slice without the
-/// reference team (unsigned, adhoc, or foreign)
-/// makes the file invalid.
+/// Whether EVERY device-loadable slice of the
+/// file carries `team`. A fat binary whose first
+/// slice is ours but whose arm64 slice is
+/// foreign passes a first-slice check and still
+/// dies in dyld, so validity is per-slice: any
+/// loadable slice without the reference team
+/// (unsigned, adhoc, or foreign) makes the file
+/// invalid. Non-loadable slices (x86_64
+/// simulator code in a fat dylib) are ignored —
+/// dyld never maps them on device, and the
+/// signer is not required to stamp them.
 static BOOL fileAllSlicesTeamValid(NSURL *url, NSString *team) {
-    __block BOOL valid = YES;
-    __block BOOL sawSlice = NO;
-    LCParseMachO(url.fileSystemRepresentation, NO, ^(const char *path, struct mach_header_64 *header, int fd, void *filePtr, uint64_t sliceSize) {
-        sawSlice = YES;
-        NSString *sliceTeam = sliceTeamIdentifier(header, sliceSize);
-        if (!sliceTeam || ![sliceTeam isEqualToString:team]) {
-            valid = NO;
+    FILE *file = fopen(url.fileSystemRepresentation, "rb");
+    if (!file) return NO;
+    BOOL valid = YES;
+    BOOL sawSlice = NO;
+    NSData *magicData = readFileRange(file, 0, 8);
+    if (magicData.length >= 4) {
+        uint32_t magic = *(const uint32_t *)magicData.bytes;
+        if (magic == FAT_CIGAM || magic == FAT_CIGAM_64) {
+            uint32_t narch = magicData.length >= 8 ? be32At(magicData.bytes, 4) : 0;
+            BOOL fat64 = magic == FAT_CIGAM_64;
+            uint64_t archSize = fat64 ? 32 : 20;
+            if (narch == 0 || narch > 64) {
+                fclose(file);
+                return NO;
+            }
+            for (uint32_t i = 0; i < narch; i++) {
+                NSData *arch = readFileRange(file, 8 + i * archSize, archSize);
+                if (!arch) { valid = NO; break; }
+                const uint8_t *a = arch.bytes;
+                uint32_t cputype = be32At(a, 0);
+                if (cputype != CPU_TYPE_ARM64 && cputype != CPU_TYPE_ARM64_32 && cputype != CPU_TYPE_ARM) continue;
+                sawSlice = YES;
+                uint64_t offset = fat64 ? ((uint64_t)be32At(a, 8) << 32) | be32At(a, 12) : be32At(a, 8);
+                uint64_t size = fat64 ? ((uint64_t)be32At(a, 16) << 32) | be32At(a, 20) : be32At(a, 12);
+                NSString *sliceTeam = sliceTeamIdentifier(file, offset, size);
+                if (!sliceTeam || ![sliceTeam isEqualToString:team]) {
+                    valid = NO;
+                }
+            }
+        } else if (magic == MH_MAGIC_64 || magic == MH_MAGIC) {
+            fseeko(file, 0, SEEK_END);
+            uint64_t size = (uint64_t)ftello(file);
+            sawSlice = YES;
+            NSString *sliceTeam = sliceTeamIdentifier(file, 0, size);
+            if (!sliceTeam || ![sliceTeam isEqualToString:team]) {
+                valid = NO;
+            }
         }
-    });
+    }
+    fclose(file);
     return sawSlice && valid;
 }
 
@@ -362,6 +532,7 @@ static void signFiles(NSArray<NSURL *> *files, NSData *data, NSString *password,
     NSMutableArray<NSString *> *failures = [NSMutableArray array];
     for (NSURL *url in files) {
         @autoreleasepool {
+            LCCodeSignLog([NSString stringWithFormat:@"sign-file file=%@", url.lastPathComponent]);
             fixMachO(url);
             NSError *fileError = signFile(url, parameters);
             if (fileError) {
@@ -477,8 +648,18 @@ static void signFiles(NSArray<NSURL *> *files, NSData *data, NSString *password,
         }
     }
     NSMutableArray<NSURL *> *invalid = [NSMutableArray array];
+    // Large guests: name each file before checking
+    // it, so a death mid-verification leaves the
+    // exact Mach-O as the log's last line.
+    BOOL logFiles = files.count > 60;
+    NSString *bundlePrefix = [bundleURL.path stringByAppendingString:@"/"];
     for (NSURL *url in files) {
         @autoreleasepool {
+            if (logFiles) {
+                LCCodeSignLog([NSString stringWithFormat:@"verify-file guest=%@ file=%@",
+                               bundleURL.lastPathComponent,
+                               [url.path hasPrefix:bundlePrefix] ? [url.path substringFromIndex:bundlePrefix.length] : url.lastPathComponent]);
+            }
             if (!fileSignatureValid(url, referenceTeam)) {
                 [invalid addObject:url];
             }
