@@ -865,6 +865,46 @@ extension LCSourceAppVariant {
     static func installTarget(in variants: [LCSourceAppVariant]) -> LCSourceAppVariant? {
         mergedOrder(variants).first
     }
+
+    /// The download chain behind one install tap:
+    /// the primary link first, then same-version
+    /// listings from other sources, then other
+    /// sources' latest versions, then every
+    /// remaining version — deduplicated by URL,
+    /// capped so a failure cycle stays short.
+    /// Built at entry/detail build time; a tap only
+    /// reads the result.
+    static func downloadChain(
+        primary: LCSourceAppVariant,
+        primaryVersion: AltStoreSourceAppVersion,
+        variants: [LCSourceAppVariant]
+    ) -> [PendingInstall.DownloadLink] {
+        var chain: [PendingInstall.DownloadLink] = []
+        var seen = Set<URL>()
+        func append(_ url: URL, _ sourceName: String, _ versionText: String) {
+            guard chain.count < 6, !seen.contains(url) else { return }
+            seen.insert(url)
+            chain.append(PendingInstall.DownloadLink(url: url, sourceName: sourceName, versionText: versionText))
+        }
+        append(primaryVersion.downloadURL, primary.sourceDisplayName, primaryVersion.version)
+        let others = mergedOrder(variants).filter { $0.app.id != primary.app.id }
+        for variant in others {
+            if let version = variant.app.latestVersion, version.version == primaryVersion.version {
+                append(version.downloadURL, variant.sourceDisplayName, version.version)
+            }
+        }
+        for variant in others {
+            if let version = variant.app.latestVersion {
+                append(version.downloadURL, variant.sourceDisplayName, version.version)
+            }
+        }
+        for variant in mergedOrder(variants) {
+            for version in variant.app.versions {
+                append(version.downloadURL, variant.sourceDisplayName, version.version)
+            }
+        }
+        return chain
+    }
 }
 
 /// One installed app, reduced to the fields merged
@@ -2905,7 +2945,13 @@ struct LCSourcesView: View {
     /// refreshed when the page shows, when the
     /// install queue changes shape, and after a
     /// delete/install action here.
-    @State private var downloadRecords: [LCDownloadRecordInfo] = []
+    /// Download records live on the model, republished
+    /// by the engine after every persist (and seeded
+    /// optimistically at enqueue), so this page never
+    /// polls the engine on the main thread.
+    private var downloadRecords: [LCDownloadRecordInfo] {
+        sharedModel.downloadRecords
+    }
     @State private var downloadsRefreshToken = 0
     /// Rows materialized so far per list page (the
     /// old line's batching): a 5K-entry ForEach diffs
@@ -3448,16 +3494,18 @@ struct LCSourcesView: View {
             // unlock page instead.
             guard entry.app.isInstallable,
                   queuedInstall(for: entry) == nil,
-                  let downloadURL = entry.app.latestVersion?.downloadURL else {
+                  let downloadURL = entry.downloadChain.first?.url else {
                 continue
             }
-            enqueue(pending: PendingInstall(
+            var pending = PendingInstall(
                 name: entry.app.name,
                 iconURL: entry.app.iconURL,
                 bundleId: entry.app.hasSynthesizedBundleIdentifier ? nil : entry.app.bundleIdentifier,
                 phase: .downloading,
                 downloadURL: downloadURL
-            ))
+            )
+            pending.downloadChain = entry.downloadChain
+            enqueue(pending: pending)
             enqueued += 1
         }
         if enqueued > 0 {
@@ -3563,28 +3611,27 @@ struct LCSourcesView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-                if let pending, pending.phase == .downloading, pending.downloadProgress >= 0 {
-                    ProgressView(value: Double(pending.downloadProgress))
-                        .progressViewStyle(.linear)
-                }
                 Text(downloadStatusText(record, pending: pending))
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(pending?.isFailed == true ? Color.red : Color.secondary)
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            Button {
-                installDownload(record)
-            } label: {
-                Text(downloadActionTitle(record, pending: pending))
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Color.accentColor)
-                    .lineLimit(1)
-                    .padding(.horizontal, 12)
-                    .frame(height: 32)
-            }
-            .buttonStyle(BasicButtonStyle())
-            .background(Capsule().fill(Color(uiColor: .tertiarySystemFill)))
+            LCInstallCapsule(
+                queued: pending,
+                title: downloadActionTitle(record, pending: pending),
+                fillColor: Color(uiColor: .tertiarySystemFill),
+                textColor: .accentColor,
+                height: 32,
+                font: .system(size: 13, weight: .semibold),
+                onTap: { installDownload(record) },
+                onRetry: {
+                    if let pending {
+                        sharedModel.retryInstall(id: pending.id)
+                    }
+                }
+            )
+            .frame(width: 104)
             Button {
                 downloadPendingDeletion = record
             } label: {
@@ -3626,28 +3673,26 @@ struct LCSourcesView: View {
                 }
                 Spacer(minLength: 0)
             }
-            if let pending, pending.phase == .downloading, pending.downloadProgress >= 0 {
-                ProgressView(value: Double(pending.downloadProgress))
-                    .progressViewStyle(.linear)
-            }
             Text(downloadStatusText(record, pending: pending))
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(pending?.isFailed == true ? Color.red : Color.secondary)
                 .lineLimit(1)
             Spacer(minLength: 0)
             HStack(spacing: 8) {
-                Button {
-                    installDownload(record)
-                } label: {
-                    Text(downloadActionTitle(record, pending: pending))
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Color.accentColor)
-                        .lineLimit(1)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 32)
-                }
-                .buttonStyle(BasicButtonStyle())
-                .background(Capsule().fill(Color(uiColor: .tertiarySystemFill)))
+                LCInstallCapsule(
+                    queued: pending,
+                    title: downloadActionTitle(record, pending: pending),
+                    fillColor: Color(uiColor: .tertiarySystemFill),
+                    textColor: .accentColor,
+                    height: 32,
+                    font: .system(size: 13, weight: .semibold),
+                    onTap: { installDownload(record) },
+                    onRetry: {
+                        if let pending {
+                            sharedModel.retryInstall(id: pending.id)
+                        }
+                    }
+                )
                 Button {
                     downloadPendingDeletion = record
                 } label: {
@@ -3680,11 +3725,26 @@ struct LCSourcesView: View {
 
     private func downloadStatusText(_ record: LCDownloadRecordInfo, pending: PendingInstall?) -> String {
         if let pending {
+            if let failureReason = pending.failureReason {
+                return failureReason
+            }
             switch pending.phase {
             case .downloading:
+                if pending.chainIndex > 0, let sourceName = pending.currentSourceName {
+                    var text = "lc.download.switchedSource %@".localizeWithFormat(sourceName)
+                    if let versionText = pending.switchedVersionText {
+                        text += " · \(versionText)"
+                    }
+                    return text
+                }
+                if let sourceName = pending.currentSourceName, !sourceName.isEmpty {
+                    return sourceName
+                }
                 return "lc.download.downloading".loc
             case .installing:
-                return "lc.appList.installing".loc
+                return pending.installStage == .signing
+                    ? "lc.progress.signing %lld".localizeWithFormat(Int(pending.installProgress * 100))
+                    : "lc.progress.installing %lld".localizeWithFormat(Int(pending.installProgress * 100))
             case .awaitingChoice:
                 return "lc.appList.waitingChoice".loc
             }
@@ -3736,7 +3796,9 @@ struct LCSourcesView: View {
     /// one is already downloading/installing it.
     private func pendingInstall(for record: LCDownloadRecordInfo) -> PendingInstall? {
         sharedModel.installQueue.first { pending in
-            pending.downloadJobId == record.id || pending.downloadURL == record.downloadURL
+            pending.downloadJobId == record.id
+                || pending.downloadURL == record.downloadURL
+                || pending.downloadChain.contains { $0.url == record.downloadURL }
         }
     }
 
@@ -3790,7 +3852,7 @@ struct LCSourcesView: View {
     }
 
     private func reloadDownloadRecords() {
-        downloadRecords = LCDownloadEngine.shared.records()
+        sharedModel.refreshDownloadRecords()
     }
 
     /// Reload trigger for the download records: page,
@@ -3849,7 +3911,7 @@ struct LCSourcesView: View {
                             declaredColors: entry.declaredColors,
                             installState: installState(for: entry, installedByBID: installedByBID),
                             queuedInstall: queuedInstall(for: entry),
-                            installAction: { install(app: $0, source: entry.source) },
+                            installAction: { _ in install(entry: entry) },
                             openAction: openInstalled,
                             onShowQueued: showQueuedInstall,
                             onSelect: {
@@ -3893,7 +3955,7 @@ struct LCSourcesView: View {
                                 sourceURL: entry.sourceURL,
                                 installState: installState(for: entry, installedByBID: installedByBID),
                                 queuedInstall: queuedInstall(for: entry),
-                                installAction: { install(app: $0, source: entry.source) },
+                                installAction: { _ in install(entry: entry) },
                                 openAction: openInstalled,
                                 onShowQueued: showQueuedInstall,
                                 onSelect: {
@@ -4008,6 +4070,15 @@ struct LCSourcesView: View {
         let installVerdict: EntryInstallVerdict
         let downloadURLs: Set<URL>
         let downloadJobIDs: Set<String>
+        /// The install tap's whole decision, resolved
+        /// at entry build: the chosen download URL and
+        /// the source chain behind it (same version
+        /// from other sources first, then their latest
+        /// versions, then remaining versions). A tap
+        /// reads these stored values and does zero
+        /// resolution work; the chain is consulted
+        /// only when a download fails.
+        let downloadChain: [PendingInstall.DownloadLink]
         /// Representative source name (aliases applied,
         /// merged count noted) and the card's
         /// "来源 · MM-dd" line, resolved at build: the
@@ -4058,6 +4129,15 @@ struct LCSourcesView: View {
             }
             self.downloadURLs = urls
             self.downloadJobIDs = jobIDs
+            if let primaryVersion = primary.app.latestVersion {
+                self.downloadChain = LCSourceAppVariant.downloadChain(
+                    primary: primary,
+                    primaryVersion: primaryVersion,
+                    variants: sorted
+                )
+            } else {
+                self.downloadChain = []
+            }
         }
     }
 
@@ -4152,11 +4232,14 @@ struct LCSourcesView: View {
         // per-icon dots, and LCUpdateBadges.json for
         // LCDesktop. One entry per guest, carrying
         // the guest's bundle identifier.
-        sharedModel.updateUpdatableBundleIDs(Set(result.allUpdates.compactMap { entry in
-            if case .update(let bundleIdentifier) = entry.installVerdict {
-                return bundleIdentifier
-            }
-            return nil
+        sharedModel.updateUpdatableInstalls(Dictionary(uniqueKeysWithValues: result.allUpdates.compactMap { entry -> (String, SharedModel.SourceUpdateInfo)? in
+            guard case .update(let bundleIdentifier) = entry.installVerdict else { return nil }
+            return (bundleIdentifier, SharedModel.SourceUpdateInfo(
+                name: entry.app.name,
+                iconURL: entry.app.iconURL,
+                bundleId: bundleIdentifier,
+                chain: entry.downloadChain
+            ))
         }))
         if !firstFrameLogged, !result.appsByChip.isEmpty {
             firstFrameLogged = true
@@ -4763,26 +4846,31 @@ struct LCSourcesView: View {
         }
     }
 
+    /// Row/card install tap: reads the entry's
+    /// precomputed chain and nothing else — no
+    /// source/version resolution on the tap path.
     @MainActor
-    private func install(app: AltStoreSourceApp, source: AltStoreSource) {
-        guard let downloadURL = app.latestVersion?.downloadURL else {
+    private func install(entry: FlatSourceApp) {
+        guard let downloadURL = entry.downloadChain.first?.url else {
             // Locked entries carry no download URL until
             // the device's UDID has an unlock code bound;
             // route to the source's unlock page.
-            if let unlockURL = source.unlockURL {
+            if let unlockURL = entry.source.unlockURL {
                 UIApplication.shared.open(unlockURL)
             } else {
                 errorMessage = "lc.sources.error.missingDownload".loc
             }
             return
         }
-        install(pending: PendingInstall(
-            name: app.name,
-            iconURL: app.iconURL,
-            bundleId: app.hasSynthesizedBundleIdentifier ? nil : app.bundleIdentifier,
+        var pending = PendingInstall(
+            name: entry.app.name,
+            iconURL: entry.app.iconURL,
+            bundleId: entry.app.hasSynthesizedBundleIdentifier ? nil : entry.app.bundleIdentifier,
             phase: .downloading,
             downloadURL: downloadURL
-        ))
+        )
+        pending.downloadChain = entry.downloadChain
+        install(pending: pending)
     }
 
     /// Shared install entry point: the row button installs
@@ -4818,6 +4906,7 @@ struct LCSourcesView: View {
     private func enqueue(pending: PendingInstall) {
         var pending = pending
         pending.silentInstall = silentInstall
+        pending.fromSource = true
         sharedModel.enqueueInstall(pending)
     }
 
@@ -5536,20 +5625,6 @@ private struct LCSourceAppGridCard: View {
         }
     }
 
-    private var queuedTitle: String? {
-        guard let queuedInstall else { return nil }
-        switch queuedInstall.phase {
-        case .downloading:
-            return queuedInstall.downloadProgress >= 0
-                ? "\(Int(queuedInstall.downloadProgress * 100))%"
-                : "lc.download.downloading".loc
-        case .installing:
-            return "lc.appList.installing".loc
-        case .awaitingChoice:
-            return "lc.appList.waitingChoice".loc
-        }
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Button(action: onSelect) {
@@ -5605,24 +5680,26 @@ private struct LCSourceAppGridCard: View {
             }
             .buttonStyle(.plain)
             Spacer(minLength: 0)
-            Button {
-                if queuedInstall != nil {
-                    onShowQueued()
-                } else if case .open(let model) = installState {
-                    openAction(model)
-                } else {
-                    installAction(app)
+            LCInstallCapsule(
+                queued: queuedInstall,
+                title: app.isInstallable ? actionTitle : "lc.sources.action.locked".loc,
+                fillColor: buttonColor,
+                textColor: buttonTextColor,
+                onTap: {
+                    if queuedInstall != nil {
+                        onShowQueued()
+                    } else if case .open(let model) = installState {
+                        openAction(model)
+                    } else {
+                        installAction(app)
+                    }
+                },
+                onRetry: {
+                    if let queuedInstall {
+                        DataManager.shared.model.retryInstall(id: queuedInstall.id)
+                    }
                 }
-            } label: {
-                Text(queuedTitle ?? (app.isInstallable ? actionTitle : "lc.sources.action.locked".loc))
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(buttonTextColor)
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 34)
-            }
-            .buttonStyle(BasicButtonStyle())
-            .background(buttonColor, in: Capsule())
+            )
         }
         .padding(12)
         .frame(maxWidth: .infinity)
@@ -5673,11 +5750,12 @@ private func lcInstallStateSignature(_ state: LCSourceInstallState) -> String {
 
 private func lcQueuedSignature(_ queued: PendingInstall?) -> String {
     guard let queued else { return "-" }
+    if queued.isFailed { return "f" }
     switch queued.phase {
     case .downloading:
-        return "d:\(Int(queued.downloadProgress * 100))"
+        return "d:\(Int(queued.downloadProgress * 100)):\(queued.currentSourceName ?? "")"
     case .installing:
-        return "s"
+        return "s:\(Int(queued.installProgress * 100)):\(queued.installStage == .signing ? 1 : 0)"
     case .awaitingChoice:
         return "w"
     }
@@ -5770,22 +5848,6 @@ private struct LCSourceAppBanner: View {
         return primaryColor.opacity(0.5)
     }
 
-    /// Button label while this app's install is queued:
-    /// download percentage (or phase) instead of install.
-    private var queuedTitle: String? {
-        guard let queuedInstall else { return nil }
-        switch queuedInstall.phase {
-        case .downloading:
-            return queuedInstall.downloadProgress >= 0
-                ? "\(Int(queuedInstall.downloadProgress * 100))%"
-                : "lc.download.downloading".loc
-        case .installing:
-            return "lc.appList.installing".loc
-        case .awaitingChoice:
-            return "lc.appList.waitingChoice".loc
-        }
-    }
-
     /// Version · size · date • BID and the subtitle
     /// line, precomputed at decode time on the app
     /// (see AltStoreSourceApp.makeBannerMetadataText).
@@ -5842,34 +5904,32 @@ private struct LCSourceAppBanner: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            Button {
-                if queuedInstall != nil {
-                    onShowQueued()
-                } else if case .open(let model) = installState {
-                    openAction(model)
-                } else {
-                    installAction(app)
+            // No tint (dynamic colors off, or the source
+            // declares none): native App Store style capsule,
+            // gray fill with accent text, instead of blue.
+            LCInstallCapsule(
+                queued: queuedInstall,
+                title: app.isInstallable ? actionTitle : "lc.sources.action.locked".loc,
+                fillColor: app.isInstallable ? (primaryColor ?? Color(uiColor: .tertiarySystemFill)) : Color.gray,
+                textColor: primaryColor == nil ? .accentColor : .white,
+                height: 32,
+                font: .system(size: 13, weight: .semibold),
+                onTap: {
+                    if queuedInstall != nil {
+                        onShowQueued()
+                    } else if case .open(let model) = installState {
+                        openAction(model)
+                    } else {
+                        installAction(app)
+                    }
+                },
+                onRetry: {
+                    if let queuedInstall {
+                        DataManager.shared.model.retryInstall(id: queuedInstall.id)
+                    }
                 }
-            } label: {
-                Text(queuedTitle ?? (app.isInstallable ? actionTitle : "lc.sources.action.locked".loc))
-                    .bold()
-                    // No tint (dynamic colors off, or the source
-                    // declares none): native App Store style capsule,
-                    // gray fill with accent text, instead of blue.
-                    .foregroundColor(primaryColor == nil ? .accentColor : .white)
-                    .lineLimit(1)
-                    .frame(height: 32)
-                    .minimumScaleFactor(0.1)
-            }
-            .buttonStyle(BasicButtonStyle())
-            .padding()
-            .frame(idealWidth: 70)
-            .frame(height: 32)
-            .fixedSize()
-            .background(
-                Capsule().fill(app.isInstallable ? (primaryColor ?? Color(uiColor: .tertiarySystemFill)) : Color.gray)
             )
-            .clipShape(Capsule())
+            .frame(width: 96)
         }
         .padding()
         .frame(height: 88)

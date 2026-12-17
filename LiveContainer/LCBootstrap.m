@@ -12,7 +12,9 @@
 
 #include <dlfcn.h>
 #include <execinfo.h>
+#include <fcntl.h>
 #include <signal.h>
+#include <unistd.h>
 #include <sys/mman.h>
 #include <stdlib.h>
 #include "../litehook/src/litehook.h"
@@ -21,6 +23,102 @@
 
 extern char **environ;
 static int (*appMain)(int, char**, char**);
+
+// MARK: - Launch failure surfacing
+//
+// A guest can die without any error reaching the
+// user: dyld kills the process outright when a
+// nested library fails validation (foreign team,
+// bad signature), and lazy binding can do it long
+// after dlopen returned. The launch marker makes
+// those deaths visible: written before dlopen
+// (stage=dlopen), advanced once the guest's main
+// is about to run (stage=running), and appended
+// with the signal number by the signal handler.
+// On the next LC launch, LCTabView consumes the
+// marker: a dlopen-stage death (or any signaled
+// death) becomes an error sheet naming the guest
+// and the signal, with the launch log attached.
+// A running-stage marker with no signal means the
+// guest ran and the process ended some other way
+// (force-quit sends SIGKILL, which cannot be
+// caught) — no alert. LCLaunch.log is bounded
+// and unconditional: launch failures must be
+// diagnosable without the diagnostic switch.
+
+static char lcLaunchMarkerPath[1024];
+
+static NSString *LCLaunchLogsDirectory(void) {
+    NSURL *documents = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
+    if (!documents) return nil;
+    NSString *logs = [documents.path stringByAppendingPathComponent:@"Logs"];
+    [NSFileManager.defaultManager createDirectoryAtPath:logs withIntermediateDirectories:YES attributes:nil error:nil];
+    return logs;
+}
+
+static void LCLaunchLog(NSString *message) {
+    NSString *logs = LCLaunchLogsDirectory();
+    if (!logs) return;
+    NSString *path = [logs stringByAppendingPathComponent:@"LCLaunch.log"];
+    NSNumber *size = nil;
+    [[NSURL fileURLWithPath:path] getResourceValue:&size forKey:NSURLFileSizeKey error:nil];
+    if (size.longLongValue > 256 * 1024) {
+        [NSFileManager.defaultManager removeItemAtPath:path error:nil];
+    }
+    NSString *line = [NSString stringWithFormat:@"%@ %@\n", [[NSISO8601DateFormatter new] stringFromDate:[NSDate date]], message];
+    NSFileHandle *handle = [NSFileHandle fileHandleForWritingAtPath:path];
+    if (handle) {
+        [handle seekToEndOfFile];
+        [handle writeData:[line dataUsingEncoding:NSUTF8StringEncoding]];
+        [handle closeFile];
+    } else {
+        [line writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    }
+}
+
+static void LCLaunchMarkerWrite(NSString *guest, NSString *stage) {
+    NSString *logs = LCLaunchLogsDirectory();
+    if (!logs) return;
+    NSString *path = [logs stringByAppendingPathComponent:@".lc-launch-marker"];
+    strlcpy(lcLaunchMarkerPath, path.fileSystemRepresentation, sizeof(lcLaunchMarkerPath));
+    NSString *content = [NSString stringWithFormat:@"guest=%@\nstage=%@\n", guest ?: @"", stage];
+    [content writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
+}
+
+static void LCLaunchMarkerClear(void) {
+    if (lcLaunchMarkerPath[0]) {
+        unlink(lcLaunchMarkerPath);
+        lcLaunchMarkerPath[0] = 0;
+    }
+}
+
+static void LCLaunchSignalHandler(int sig) {
+    if (lcLaunchMarkerPath[0]) {
+        int fd = open(lcLaunchMarkerPath, O_WRONLY | O_APPEND);
+        if (fd >= 0) {
+            char buffer[32];
+            int length = snprintf(buffer, sizeof(buffer), "signal=%d\n", sig);
+            if (length > 0) {
+                (void)write(fd, buffer, (size_t)length);
+            }
+            close(fd);
+        }
+    }
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+
+static void LCLaunchInstallSignalHandlers(void) {
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        signal(SIGABRT, LCLaunchSignalHandler);
+        signal(SIGBUS, LCLaunchSignalHandler);
+        signal(SIGSEGV, LCLaunchSignalHandler);
+        signal(SIGILL, LCLaunchSignalHandler);
+        signal(SIGTRAP, LCLaunchSignalHandler);
+        signal(SIGFPE, LCLaunchSignalHandler);
+    });
+}
 NSUserDefaults *lcUserDefaults;
 NSUserDefaults *lcSharedDefaults;
 NSString *lcAppGroupPath;
@@ -788,6 +886,14 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
         tweakLoaderLoaded = true;
     }
     
+    // Launch-failure surfacing: marker + signal
+    // handlers go in before dlopen, so a dyld kill
+    // during load leaves evidence instead of a
+    // silent black screen.
+    LCLaunchInstallSignalHandlers();
+    LCLaunchMarkerWrite(selectedApp ?: appBundle.infoDictionary[@"CFBundleDisplayName"] ?: appBundle.infoDictionary[@"CFBundleName"], @"dlopen");
+    LCLaunchLog([NSString stringWithFormat:@"launch guest=%@ exec=%s", selectedApp ?: @"", appExecPath]);
+
     // Preload executable to bypass RT_NOLOAD
     appMainImageIndex = _dyld_image_count();
     __block void *appHandle = 0;
@@ -813,9 +919,14 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
             appError = @"dlopen: an unknown error occurred";
         }
         NSLog(@"[LCBootstrap] %@", appError);
+        LCLaunchLog([NSString stringWithFormat:@"dlopen failed guest=%@ err=%@", selectedApp ?: @"", appError]);
+        LCLaunchMarkerClear();
         *path = oldPath;
         return appError;
     }
+
+    LCLaunchMarkerWrite(selectedApp ?: appBundle.infoDictionary[@"CFBundleDisplayName"] ?: appBundle.infoDictionary[@"CFBundleName"], @"running");
+    LCLaunchLog([NSString stringWithFormat:@"dlopen ok guest=%@", selectedApp ?: @""]);
     
     if([guestAppInfo[@"dontInjectTweakLoader"] boolValue] && ![guestAppInfo[@"dontLoadTweakLoader"] boolValue]) {
         tweakLoaderLoaded = true;
@@ -898,10 +1009,14 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
         char *argv32[] = {(char*)appExecPath, (char*)*path, NULL};
         ret = appMain(sizeof(argv32)/sizeof(*argv32) - 1, argv32, environ);
     }
+    LCLaunchLog([NSString stringWithFormat:@"guest main returned guest=%@ code=%d", selectedApp ?: @"", ret]);
+    LCLaunchMarkerClear();
     return [NSString stringWithFormat:@"App returned from its main function with code %d.", ret];
 }
 
 static void exceptionHandler(NSException *exception) {
+    LCLaunchLog([NSString stringWithFormat:@"exception %@ %@", exception.name, exception.reason]);
+    LCLaunchMarkerClear();
     NSString *error = [NSString stringWithFormat:@"%@\nCall stack: %@", exception.reason, exception.callStackSymbols];
     if(isLiveProcess) {
         NSExtensionContext *context = [NSClassFromString(@"LiveProcessHandler") extensionContext];

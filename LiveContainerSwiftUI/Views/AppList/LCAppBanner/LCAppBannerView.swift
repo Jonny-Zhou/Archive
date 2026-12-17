@@ -72,16 +72,23 @@ final class LCAppBannerRootView: UIView {
     /// percentage in the version/size line.
     private let signingProgressView = UIProgressView(progressViewStyle: .default)
 
-    /// 软件更新提醒 dot: the system update-badge
-    /// look (systemRed circle) straddling the
-    /// icon's top-right corner, count-less like an
-    /// app-icon update badge. Anchored to the icon
-    /// image view, so both layouts carry it with
-    /// no per-layout placement.
-    private let updateBadgeView = UIView()
+    /// 软件更新提醒 badge: the iOS home-screen
+    /// badge (systemRed capsule, white semibold
+    /// 「1」) straddling the icon's top-right
+    /// corner — center 4.5pt inside the corner at
+    /// the 24pt size, ~7.5pt of overhang. Anchored
+    /// to the icon image view, so both layouts
+    /// carry it with no per-layout placement; its
+    /// size scales with the icon.
+    private let updateBadgeView = UILabel()
 
     private var cardConstraints: [NSLayoutConstraint] = []
     private var gridConstraints: [NSLayoutConstraint] = []
+    private var badgeConstraints: [NSLayoutConstraint] = []
+    /// Icon size the current constraints were built
+    /// for, so an 图标大小 change re-lays the cell
+    /// even though the layout case is unchanged.
+    private var appliedIconSize: CGFloat = 0
 
     override var intrinsicContentSize: CGSize {
         CGSize(width: UIView.noIntrinsicMetric, height: layout.height)
@@ -155,7 +162,7 @@ final class LCAppBannerRootView: UIView {
         detailStack.isAccessibilityElement = true
 
         gridNameLabel.translatesAutoresizingMaskIntoConstraints = false
-        gridNameLabel.font = .systemFont(ofSize: 11)
+        gridNameLabel.font = .systemFont(ofSize: 12)
         gridNameLabel.textColor = .label
         gridNameLabel.textAlignment = .center
         gridNameLabel.numberOfLines = 2
@@ -195,8 +202,11 @@ final class LCAppBannerRootView: UIView {
         signingProgressView.isAccessibilityElement = false
 
         updateBadgeView.translatesAutoresizingMaskIntoConstraints = false
+        updateBadgeView.text = "1"
+        updateBadgeView.textAlignment = .center
+        updateBadgeView.textColor = .white
         updateBadgeView.backgroundColor = .systemRed
-        updateBadgeView.layer.cornerRadius = 7.5
+        updateBadgeView.layer.cornerCurve = .continuous
         updateBadgeView.clipsToBounds = true
         updateBadgeView.isUserInteractionEnabled = false
         updateBadgeView.isHidden = true
@@ -234,15 +244,7 @@ final class LCAppBannerRootView: UIView {
             signingProgressView.leadingAnchor.constraint(equalTo: leadingAnchor),
             signingProgressView.trailingAnchor.constraint(equalTo: trailingAnchor),
             signingProgressView.bottomAnchor.constraint(equalTo: bottomAnchor),
-            signingProgressView.heightAnchor.constraint(equalToConstant: 3),
-
-            // Update dot straddles the icon's
-            // top-right corner (center 3pt inside
-            // each edge), 15pt system-red circle.
-            updateBadgeView.widthAnchor.constraint(equalToConstant: 15),
-            updateBadgeView.heightAnchor.constraint(equalToConstant: 15),
-            updateBadgeView.centerXAnchor.constraint(equalTo: iconImageView.trailingAnchor, constant: -3),
-            updateBadgeView.centerYAnchor.constraint(equalTo: iconImageView.topAnchor, constant: 3)
+            signingProgressView.heightAnchor.constraint(equalToConstant: 3)
         ])
 
         cardConstraints = [
@@ -260,14 +262,43 @@ final class LCAppBannerRootView: UIView {
     }
 
     /// Switches the cell's arrangement. Constraint
-    /// sets are swapped whole.
+    /// sets are swapped whole. An icon-size change
+    /// re-applies the same layout with new metrics.
     func setLayout(_ newLayout: LCAppBannerLayout) {
-        guard newLayout != layout else { return }
+        guard newLayout != layout || newLayout.iconSize != appliedIconSize else { return }
         applyLayout(newLayout)
+    }
+
+    /// Badge metrics for the current layout, from
+    /// the shared iOS spec: 23.5pt tall at the 63pt
+    /// icon, scaled with the icon; the badge
+    /// overhangs the icon's top-right corner by
+    /// 9pt (scaled), right-anchored — center inset
+    /// = height/2 − overhang.
+    private var badgeHeight: CGFloat {
+        LCAppIconSizeSetting.badgeHeight(forIconSize: layout.iconSize)
+    }
+
+    private func applyBadgeMetrics() {
+        let height = badgeHeight
+        let scale = height / LCAppIconSizeSetting.largeBadgeHeight
+        let overhang = LCAppIconSizeSetting.largeBadgeOverhang * scale
+        let inset = height / 2 - overhang
+        updateBadgeView.font = .systemFont(ofSize: 14 * scale, weight: .semibold)
+        updateBadgeView.layer.cornerRadius = height / 2
+        NSLayoutConstraint.deactivate(badgeConstraints)
+        badgeConstraints = [
+            updateBadgeView.heightAnchor.constraint(equalToConstant: height),
+            updateBadgeView.widthAnchor.constraint(greaterThanOrEqualToConstant: height),
+            updateBadgeView.centerXAnchor.constraint(equalTo: iconImageView.trailingAnchor, constant: -inset),
+            updateBadgeView.centerYAnchor.constraint(equalTo: iconImageView.topAnchor, constant: inset)
+        ]
+        NSLayoutConstraint.activate(badgeConstraints)
     }
 
     private func applyLayout(_ newLayout: LCAppBannerLayout) {
         layout = newLayout
+        appliedIconSize = newLayout.iconSize
         NSLayoutConstraint.deactivate(cardConstraints + gridConstraints)
         gridConstraints = []
 
@@ -285,7 +316,11 @@ final class LCAppBannerRootView: UIView {
         case .grid:
             let iconSize = newLayout.iconSize
             gridConstraints = [
-                iconImageView.topAnchor.constraint(equalTo: topAnchor),
+                // 8pt of headroom: the update badge
+                // overhangs the icon's top edge and
+                // must never be clipped by the cell
+                // (or the row above).
+                iconImageView.topAnchor.constraint(equalTo: topAnchor, constant: 8),
                 iconImageView.centerXAnchor.constraint(equalTo: centerXAnchor),
                 iconImageView.widthAnchor.constraint(equalToConstant: iconSize),
                 iconImageView.heightAnchor.constraint(equalToConstant: iconSize),
@@ -309,6 +344,7 @@ final class LCAppBannerRootView: UIView {
         }
         signingOverlayView.layer.cornerRadius = iconCornerRadius
         signingOverlayView.clipsToBounds = true
+        applyBadgeMetrics()
         // The baked icon corners are layout-sized;
         // re-prepare for the new layout.
         preparedIconKey = nil
@@ -319,7 +355,10 @@ final class LCAppBannerRootView: UIView {
 
     /// The icon's corner radius in points for the
     /// current layout: baked into the prepared icon,
-    /// and matched by the signing overlay.
+    /// and matched by the signing overlay. 0.2237
+    /// of the side, continuous — the shared spec's
+    /// squircle mask, identical on LCDesktop's
+    /// desktop, so the two surfaces never diverge.
     private var iconCornerRadius: CGFloat {
         switch layout {
         case .card: return 12

@@ -68,6 +68,7 @@ struct LCSettingsView: View {
     @AppStorage("dynamicColors", store: LCUtils.appGroupUserDefault) var dynamicColors = true
     @AppStorage("iconFollowSystem", store: LCUtils.appGroupUserDefault) var iconFollowSystem = true
     @AppStorage("darkModeIcon", store: LCUtils.appGroupUserDefault) var darkModeIcon = false
+    @AppStorage(LCAppIconSizeSetting.storageKey, store: LCUtils.appGroupUserDefault) var iconSizeSetting: LCAppIconSizeSetting = .large
     @AppStorage(SharedModel.updateBadgesEnabledKey) var updateBadgesEnabled = true
     @AppStorage(LCFloatingHomeButtonManager.enabledKey) var showFloatingHomeButton = false
     @AppStorage(LCFloatingHomeButtonManager.opacityKey, store: LCUtils.appGroupUserDefault) var floatingHomeButtonOpacity: Double = 1.0
@@ -118,6 +119,13 @@ struct LCSettingsView: View {
                         Toggle(isOn: $tabBarMinimizeOnScroll) {
                             Text("lc.settings.tabBarMinimize".loc)
                         }
+                    }
+                    Picker(selection: $iconSizeSetting) {
+                        Text("lc.settings.iconSize.large".loc).tag(LCAppIconSizeSetting.large)
+                        Text("lc.settings.iconSize.medium".loc).tag(LCAppIconSizeSetting.medium)
+                        Text("lc.settings.iconSize.small".loc).tag(LCAppIconSizeSetting.small)
+                    } label: {
+                        Text("lc.settings.iconSize".loc)
                     }
                     Toggle(isOn: $updateBadgesEnabled) {
                         Text("lc.settings.updateBadges".loc)

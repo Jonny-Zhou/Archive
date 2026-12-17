@@ -21,6 +21,34 @@
 }
 @end
 
+/// Appends one line to Documents/Logs/LCSign.log
+/// while the diagnostic-log switch is on (bounded:
+/// past 256 KB the log restarts). The re-sign
+/// manifest written here is what identifies the
+/// exact nested Mach-O when a guest still dies.
+static void LCSignLog(NSString *message) {
+    if (![NSUserDefaults.standardUserDefaults boolForKey:@"LCDebugLogging"]) return;
+    NSURL *documents = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
+    if (!documents) return;
+    NSURL *logs = [documents URLByAppendingPathComponent:@"Logs" isDirectory:YES];
+    [NSFileManager.defaultManager createDirectoryAtURL:logs withIntermediateDirectories:YES attributes:nil error:nil];
+    NSURL *url = [logs URLByAppendingPathComponent:@"LCSign.log"];
+    NSNumber *size = nil;
+    [url getResourceValue:&size forKey:NSURLFileSizeKey error:nil];
+    if (size.longLongValue > 256 * 1024) {
+        [NSFileManager.defaultManager removeItemAtURL:url error:nil];
+    }
+    NSString *line = [NSString stringWithFormat:@"%@ %@\n", [[NSISO8601DateFormatter new] stringFromDate:[NSDate date]], message];
+    NSFileHandle *handle = [NSFileHandle fileHandleForWritingToURL:url error:nil];
+    if (handle) {
+        [handle seekToEndOfFile];
+        [handle writeData:[line dataUsingEncoding:NSUTF8StringEncoding]];
+        [handle closeFile];
+    } else {
+        [line writeToURL:url atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    }
+}
+
 @implementation LCUtils
 #pragma mark Certificate & password
 
@@ -105,6 +133,20 @@
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSString *team = [self getCertTeamIdWithKeyData:self.certificateData password:LCSharedUtils.certificatePassword];
         NSArray<NSURL *> *invalid = [SecuritySigner invalidlySignedFilesInBundleAtURL:url team:team];
+        // Re-sign manifest: every nested Mach-O in
+        // the bundle, how many needed signing, and
+        // exactly which ones — the record that
+        // identifies a failing library when a guest
+        // still dies after repair.
+        NSArray<NSURL *> *allMachO = [SecuritySigner machOFilesInBundleAtURL:url error:nil] ?: @[];
+        NSString *bundlePrefix = [url.path stringByAppendingString:@"/"];
+        NSMutableArray<NSString *> *invalidNames = [NSMutableArray array];
+        for (NSURL *file in invalid) {
+            [invalidNames addObject:[file.path hasPrefix:bundlePrefix] ? [file.path substringFromIndex:bundlePrefix.length] : file.lastPathComponent];
+        }
+        LCSignLog([NSString stringWithFormat:@"verify guest=%@ macho=%lu invalid=%lu signed=0 skipped=%lu invalidFiles=[%@]",
+                   url.lastPathComponent, (unsigned long)allMachO.count, (unsigned long)invalid.count,
+                   (unsigned long)(allMachO.count - invalid.count), [invalidNames componentsJoinedByString:@", "]]);
         if (!invalid.count) {
             completionHandler(YES, nil);
             return;
@@ -115,10 +157,15 @@
         }
         NSProgress *progress = [self signFilesWithURLs:invalid completionHandler:^(BOOL success, NSError *error) {
             if (!success) {
+                LCSignLog([NSString stringWithFormat:@"sign guest=%@ failed err=%@", url.lastPathComponent, error.localizedDescription]);
                 completionHandler(NO, error);
                 return;
             }
             NSArray<NSURL *> *stillInvalid = [SecuritySigner invalidlySignedFilesInBundleAtURL:url team:team];
+            LCSignLog([NSString stringWithFormat:@"verify guest=%@ macho=%lu invalid=%lu signed=%lu skipped=%lu stillInvalid=%lu",
+                       url.lastPathComponent, (unsigned long)allMachO.count, (unsigned long)invalid.count,
+                       (unsigned long)invalid.count, (unsigned long)(allMachO.count - invalid.count),
+                       (unsigned long)stillInvalid.count]);
             if (stillInvalid.count) {
                 NSLog(@"[LC] verifyAndRepair: still invalid after signing: %@", [[stillInvalid valueForKey:@"path"] componentsJoinedByString:@", "]);
                 completionHandler(NO, [NSError errorWithDomain:@"LCUtils" code:-2 userInfo:@{NSLocalizedDescriptionKey: @"lc.signer.latestCertificateInvalidErr"}]);

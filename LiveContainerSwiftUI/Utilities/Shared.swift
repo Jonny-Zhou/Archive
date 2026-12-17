@@ -10,6 +10,7 @@ import UniformTypeIdentifiers
 import SafariServices
 import Security
 import Combine
+import UserNotifications
 
 struct LCPath {
     public static let docPath = {
@@ -68,15 +69,32 @@ struct PendingInstall: Identifiable, Equatable {
         case awaitingChoice
     }
 
+    /// Which half of the install step is running, for
+    /// the progress capsule's label （安装中 vs 签名中）.
+    enum InstallStage: Equatable {
+        case installing
+        case signing
+    }
+
+    /// One link of a source install's download chain:
+    /// the chosen source's URL first, then the other
+    /// sources carrying the app (same version first).
+    /// Precomputed when the source entry is built, so
+    /// a tap never resolves anything.
+    struct DownloadLink: Equatable {
+        var url: URL
+        var sourceName: String
+        var versionText: String
+    }
+
     let id = UUID()
     var name: String
     var iconURL: URL?
     var bundleId: String?
     var phase: Phase = .downloading
-    /// Download request not yet picked up by the app list.
-    /// Cleared once the download has started, so a request is
-    /// never lost just because the apps tab was not mounted
-    /// yet, and never runs twice.
+    /// The URL currently downloading (the chain link
+    /// at `chainIndex` for source installs; the file
+    /// or remote URL for direct installs).
     var downloadURL: URL?
     /// Download fraction 0...1; negative means the total
     /// size is unknown.
@@ -95,6 +113,125 @@ struct PendingInstall: Identifiable, Equatable {
     /// Hidden-app authentication is not a confirmation
     /// and still runs.
     var silentInstall: Bool = false
+    /// Source-initiated install: its progress lives on
+    /// 软件源 → 下载， never as an App-tab banner row.
+    var fromSource: Bool = false
+    /// Install-step fraction 0...1 (decompress +
+    /// signing combined), for the progress capsule.
+    var installProgress: Float = 0
+    var installStage: InstallStage = .installing
+    /// Download chain for source installs; empty for
+    /// direct installs. On failure the next link
+    /// takes over before the install is declared
+    /// failed.
+    var downloadChain: [DownloadLink] = []
+    var chainIndex: Int = 0
+    /// Name of the source currently downloading.
+    var currentSourceName: String?
+    /// Set when a fallback link differs in version
+    /// from the primary, so the card can say so.
+    var switchedVersionText: String?
+    /// Final download failure (every chain link
+    /// exhausted). The entry stays queued showing
+    /// this reason with a tap-to-retry; download
+    /// failures never surface as a modal.
+    var failureReason: String?
+
+    var isFailed: Bool { failureReason != nil }
+}
+
+/// The install/update capsule with a left-to-right
+/// progress fill: while a download runs it fills
+/// with the download percentage （下载中 x%), then
+/// with the install/signing percentage （安装中 x% /
+/// 签名中 x%). A failed download turns it into a
+/// tap-to-retry. Used by source cards, the 下载
+/// page and the detail page so every surface reads
+/// the same state the same way.
+struct LCInstallCapsule: View {
+    var queued: PendingInstall?
+    var title: String
+    var fillColor: Color
+    var textColor: Color
+    var height: CGFloat = 34
+    var font: Font = .system(size: 15, weight: .semibold)
+    var onTap: () -> Void
+    var onRetry: (() -> Void)? = nil
+
+    @State private var indeterminateOffset: CGFloat = -0.3
+
+    private var fraction: Double? {
+        guard let queued, !queued.isFailed else { return nil }
+        switch queued.phase {
+        case .downloading:
+            return queued.downloadProgress >= 0 ? Double(queued.downloadProgress) : nil
+        case .installing:
+            return Double(queued.installProgress)
+        case .awaitingChoice:
+            return nil
+        }
+    }
+
+    private var label: String {
+        guard let queued else { return title }
+        if queued.isFailed {
+            return "lc.download.failedRetry".loc
+        }
+        switch queued.phase {
+        case .downloading:
+            return queued.downloadProgress >= 0
+                ? "lc.progress.downloading %lld".localizeWithFormat(Int(queued.downloadProgress * 100))
+                : "lc.download.downloading".loc
+        case .installing:
+            return queued.installStage == .signing
+                ? "lc.progress.signing %lld".localizeWithFormat(Int(queued.installProgress * 100))
+                : "lc.progress.installing %lld".localizeWithFormat(Int(queued.installProgress * 100))
+        case .awaitingChoice:
+            return "lc.appList.waitingChoice".loc
+        }
+    }
+
+    var body: some View {
+        Button {
+            if queued?.isFailed == true, let onRetry {
+                onRetry()
+            } else {
+                onTap()
+            }
+        } label: {
+            Text(label)
+                .font(font)
+                .foregroundStyle(queued?.isFailed == true ? Color.white : textColor)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity)
+                .frame(height: height)
+                .background {
+                    GeometryReader { geometry in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(queued?.isFailed == true ? Color.red : fillColor.opacity(0.35))
+                            if let fraction {
+                                Capsule().fill(fillColor)
+                                    .frame(width: geometry.size.width * min(max(fraction, 0), 1))
+                            } else if queued != nil {
+                                Capsule().fill(fillColor)
+                                    .frame(width: geometry.size.width * 0.3)
+                                    .offset(x: geometry.size.width * indeterminateOffset)
+                            } else {
+                                Capsule().fill(fillColor)
+                            }
+                        }
+                    }
+                }
+                .clipShape(Capsule())
+        }
+        .buttonStyle(BasicButtonStyle())
+        .onAppear {
+            indeterminateOffset = -0.3
+            withAnimation(.linear(duration: 1.2).repeatForever(autoreverses: false)) {
+                indeterminateOffset = 1.0
+            }
+        }
+    }
 }
 
 class SharedModel: ObservableObject {
@@ -124,6 +261,27 @@ class SharedModel: ObservableObject {
     /// the App-tab icon badges and the
     /// LCUpdateBadges.json file LCDesktop reads.
     @Published var updatableBundleIDs: Set<String> = []
+
+    /// What the App-tab long-press 「更新软件」 action
+    /// needs per updatable guest: the same
+    /// precomputed download chain a tap on the
+    /// sources 更新 page would use.
+    struct SourceUpdateInfo: Equatable {
+        var name: String
+        var iconURL: URL?
+        var bundleId: String?
+        var chain: [PendingInstall.DownloadLink]
+    }
+
+    @Published var updatableInstalls: [String: SourceUpdateInfo] = [:]
+
+    /// Records the sources view's update判定 with
+    /// each guest's install target, for badges and
+    /// the App-tab update action.
+    func updateUpdatableInstalls(_ installs: [String: SourceUpdateInfo]) {
+        updatableInstalls = Dictionary(uniqueKeysWithValues: installs.map { ($0.key.lowercased(), $0.value) })
+        updateUpdatableBundleIDs(Set(installs.keys))
+    }
 
     /// 「软件更新提醒」 toggle (Settings, default on):
     /// gates the App-tab per-icon badges and the
@@ -220,25 +378,254 @@ class SharedModel: ObservableObject {
     /// may already be downloading in parallel.
     @Published var installQueue: [PendingInstall] = []
 
+    /// Downloaded IPA files waiting for the install
+    /// step, by queue entry id. The app list's install
+    /// processor consumes these; downloads themselves
+    /// are started here, on the model, the moment an
+    /// install is queued — never by a view's
+    /// lifecycle, so a tap starts transferring (and
+    /// shows its record) whether or not any tab has
+    /// materialized, and tab switches cannot cancel
+    /// or error a download.
+    @Published var downloadedFiles: [UUID: URL] = [:]
+
+    /// Download records for 软件源 → 下载， republished
+    /// whenever the engine's persisted state changes.
+    /// An optimistic record is inserted synchronously
+    /// at enqueue so the page shows the download the
+    /// same frame the user lands on it.
+    @Published var downloadRecords: [LCDownloadRecordInfo] = []
+
+    private var startedDownloadIds: Set<UUID> = []
+    private var downloadNotificationAuthRequested = false
+
     /// Adds an install to the queue unless the same download
-    /// is already queued. Returns the queued entry's id.
+    /// is already queued, and starts its download at
+    /// once. Returns the queued entry's id.
     @discardableResult
     func enqueueInstall(_ pending: PendingInstall) -> UUID {
         if let downloadURL = pending.downloadURL,
            let existing = installQueue.first(where: { $0.downloadURL == downloadURL || $0.downloadJobId == LCDownloadEngine.jobId(for: downloadURL) }) {
             return existing.id
         }
+        var pending = pending
+        if !pending.downloadChain.isEmpty {
+            pending.chainIndex = 0
+            pending.downloadURL = pending.downloadChain[0].url
+            pending.currentSourceName = pending.downloadChain[0].sourceName
+        }
+        if let downloadURL = pending.downloadURL, !downloadURL.isFileURL {
+            pending.downloadJobId = LCDownloadEngine.jobId(for: downloadURL)
+            LCDownloadEngine.shared.registerJob(
+                url: downloadURL,
+                name: pending.name,
+                iconURL: pending.iconURL,
+                bundleId: pending.bundleId
+            )
+            insertOptimisticRecord(for: pending, url: downloadURL)
+        }
         installQueue.append(pending)
+        if let downloadURL = pending.downloadURL, !downloadURL.isFileURL {
+            requestDownloadNotificationAuthIfNeeded()
+            startDownload(for: pending, url: downloadURL)
+        }
         return pending.id
     }
 
     func removeInstall(id: UUID) {
         installQueue.removeAll { $0.id == id }
+        downloadedFiles[id] = nil
+        startedDownloadIds.remove(id)
     }
 
     func updateInstall(id: UUID, _ mutate: (inout PendingInstall) -> Void) {
         guard let index = installQueue.firstIndex(where: { $0.id == id }) else { return }
         mutate(&installQueue[index])
+    }
+
+    /// Cancels a queued install's download (partial
+    /// data is kept for resume) and removes the entry.
+    func cancelInstall(id: UUID) {
+        if let pending = installQueue.first(where: { $0.id == id }),
+           let jobId = pending.downloadJobId {
+            LCDownloadEngine.shared.cancel(jobId: jobId)
+        }
+        removeInstall(id: id)
+    }
+
+    /// Retries a failed download from the first chain
+    /// link (the chosen source), resuming partial
+    /// bytes wherever the engine holds them.
+    func retryInstall(id: UUID) {
+        guard let index = installQueue.firstIndex(where: { $0.id == id }) else { return }
+        var pending = installQueue[index]
+        guard pending.failureReason != nil else { return }
+        pending.failureReason = nil
+        pending.switchedVersionText = nil
+        if !pending.downloadChain.isEmpty {
+            pending.chainIndex = 0
+            pending.downloadURL = pending.downloadChain[0].url
+            pending.currentSourceName = pending.downloadChain[0].sourceName
+        }
+        guard let downloadURL = pending.downloadURL, !downloadURL.isFileURL else { return }
+        pending.downloadJobId = LCDownloadEngine.jobId(for: downloadURL)
+        pending.downloadProgress = -1
+        pending.downloadedBytes = 0
+        installQueue[index] = pending
+        LCDownloadEngine.shared.registerJob(
+            url: downloadURL,
+            name: pending.name,
+            iconURL: pending.iconURL,
+            bundleId: pending.bundleId
+        )
+        insertOptimisticRecord(for: pending, url: downloadURL)
+        startDownload(for: pending, url: downloadURL)
+    }
+
+    /// Starts (or resumes) the engine download for a
+    /// queued entry. Progress lands on the queue
+    /// entry; completion publishes the file for the
+    /// install processor; failure walks the source
+    /// chain before giving up — and giving up only
+    /// marks the entry failed (card + retry), never
+    /// a modal.
+    private func startDownload(for pending: PendingInstall, url: URL) {
+        guard !startedDownloadIds.contains(pending.id) else { return }
+        startedDownloadIds.insert(pending.id)
+        let pendingId = pending.id
+        Task { [weak self] in
+            do {
+                let file = try await LCDownloadEngine.shared.download(
+                    url: url,
+                    name: pending.name,
+                    iconURL: pending.iconURL,
+                    bundleId: pending.bundleId
+                ) { [weak self] received, total in
+                    Task { @MainActor [weak self] in
+                        self?.updateInstall(id: pendingId) {
+                            $0.downloadedBytes = received
+                            $0.totalBytes = total
+                            $0.downloadProgress = total > 0 ? Float(received) / Float(total) : -1
+                        }
+                    }
+                }
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    self.startedDownloadIds.remove(pendingId)
+                    guard self.installQueue.contains(where: { $0.id == pendingId }) else { return }
+                    self.downloadedFiles[pendingId] = file
+                    self.updateInstall(id: pendingId) {
+                        $0.downloadProgress = 1
+                    }
+                    self.notifyDownloadCompletedIfBackgrounded(name: pending.name)
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    self.startedDownloadIds.remove(pendingId)
+                    // A user-cancelled download already
+                    // removed its queue entry.
+                    guard let current = self.installQueue.first(where: { $0.id == pendingId }) else { return }
+                    if current.chainIndex + 1 < current.downloadChain.count {
+                        self.advanceDownloadChain(id: pendingId)
+                    } else {
+                        self.updateInstall(id: pendingId) {
+                            $0.failureReason = error.localizedDescription
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Moves a failed download to the next source in
+    /// its chain and starts it. The card names the
+    /// source now downloading; a version change is
+    /// noted on the entry.
+    private func advanceDownloadChain(id: UUID) {
+        guard let index = installQueue.firstIndex(where: { $0.id == id }) else { return }
+        var pending = installQueue[index]
+        let primaryVersion = pending.downloadChain.first?.versionText
+        pending.chainIndex += 1
+        let link = pending.downloadChain[pending.chainIndex]
+        pending.downloadURL = link.url
+        pending.currentSourceName = link.sourceName
+        pending.switchedVersionText = link.versionText != primaryVersion ? link.versionText : nil
+        pending.downloadJobId = LCDownloadEngine.jobId(for: link.url)
+        pending.downloadProgress = -1
+        pending.downloadedBytes = 0
+        pending.totalBytes = 0
+        installQueue[index] = pending
+        LCDownloadEngine.shared.registerJob(
+            url: link.url,
+            name: pending.name,
+            iconURL: pending.iconURL,
+            bundleId: pending.bundleId
+        )
+        insertOptimisticRecord(for: pending, url: link.url)
+        startDownload(for: pending, url: link.url)
+    }
+
+    /// Puts a downloading record for the entry into
+    /// `downloadRecords` right away; the engine's
+    /// change callback reconciles it with persisted
+    /// state a beat later.
+    private func insertOptimisticRecord(for pending: PendingInstall, url: URL) {
+        let jobId = LCDownloadEngine.jobId(for: url)
+        guard !downloadRecords.contains(where: { $0.id == jobId }) else { return }
+        let record = LCDownloadRecordInfo(
+            id: jobId,
+            name: pending.name,
+            iconURL: pending.iconURL,
+            bundleId: pending.bundleId,
+            downloadURL: url,
+            totalBytes: pending.totalBytes > 0 ? pending.totalBytes : -1,
+            receivedBytes: pending.downloadedBytes,
+            storedBytes: pending.downloadedBytes,
+            updatedAt: Date(),
+            status: .downloading,
+            isActive: true,
+            hasCompletedFile: false
+        )
+        downloadRecords.insert(record, at: 0)
+    }
+
+    /// Republishes the engine's records. The engine
+    /// callback fires on its queue after every
+    /// persist (throttled to 1s during transfers);
+    /// the snapshot itself is computed off the main
+    /// thread and published on it.
+    func refreshDownloadRecords() {
+        Task.detached(priority: .utility) { [weak self] in
+            let records = LCDownloadEngine.shared.records()
+            await MainActor.run { [weak self] in
+                self?.downloadRecords = records
+            }
+        }
+    }
+
+    private func requestDownloadNotificationAuthIfNeeded() {
+        guard !downloadNotificationAuthRequested else { return }
+        downloadNotificationAuthRequested = true
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+    }
+
+    /// A download that finishes while LC is in the
+    /// background cannot install yet (signing needs
+    /// the foreground); tell the user it is ready.
+    /// Foreground completions install silently.
+    private func notifyDownloadCompletedIfBackgrounded(name: String) {
+        guard UIApplication.shared.applicationState != .active else { return }
+        let content = UNMutableNotificationContent()
+        content.title = "lc.download.completedTitle".loc
+        content.body = "lc.download.completedBody %@".localizeWithFormat(name)
+        content.sound = .default
+        let request = UNNotificationRequest(
+            identifier: "lc.download.completed.\(UUID().uuidString)",
+            content: content,
+            trigger: nil
+        )
+        UNUserNotificationCenter.current().add(request)
     }
     
     @Published var isHiddenAppUnlocked = false
@@ -310,9 +697,16 @@ class SharedModel: ObservableObject {
             ))
             self.selectedTab = .apps
         }
+        // The 下载 page reads the model's records; the
+        // engine republishes them after every persist.
+        LCDownloadEngine.shared.onRecordsChanged = { [weak self] in
+            self?.refreshDownloadRecords()
+        }
+        refreshDownloadRecords()
         // Downloads interrupted by an app restart resume
         // from their persisted state; re-queue them so the
         // user sees progress and the install continues.
+        // Enqueueing starts each download immediately.
         for restored in LCDownloadEngine.shared.restorableInstalls() {
             enqueueInstall(restored)
         }

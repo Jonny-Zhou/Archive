@@ -31,6 +31,8 @@ enum LCDebugLog {
         "LCFloatWake.log",
         "LCSourcePerf.log",
         "LCWallpaperReload.log",
+        "LCDownload.log",
+        "LCSign.log",
     ]
 
     /// The one log written regardless of the switch

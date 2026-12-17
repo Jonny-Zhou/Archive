@@ -79,17 +79,14 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     @State var errorShow = false
     @State var errorInfo = ""
     
-    // ipa installing stuff. Queued installs (with their
-    // download progress) live in sharedModel.installQueue;
-    // only the install-phase fraction and the queue
-    // processor's bookkeeping are local to this view.
-    @State var installProgressPercentage : Float = 0.0
+    // ipa installing stuff. Queued installs, their
+    // download orchestration and their progress (both
+    // phases) live on SharedModel; this view only runs
+    // the serial install step over files the model
+    // reports downloaded.
     @State var installObserver : NSKeyValueObservation?
     @State private var isProcessingInstallQueue = false
-    /// Completed download files waiting for their install turn.
-    @State private var downloadedFiles: [UUID: URL] = [:]
-    /// Queue entries whose download task is already running.
-    @State private var startedDownloadIds: Set<UUID> = []
+    @Environment(\.scenePhase) private var scenePhase
     
     private var installReplaceAlert: AlertHelper<AppReplaceOption> { sharedModel.installReplaceAlert }
     
@@ -493,13 +490,23 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 isViewAppeared = true
             }
             consumeDeepLinkIfMine()
-            consumeInstallQueue()
+            processInstallQueueSoon()
         }
         .onChange(of: sharedModel.deepLink) { _ in
             consumeDeepLinkIfMine()
         }
         .onChange(of: sharedModel.installQueue.map(\.id)) { _ in
-            consumeInstallQueue()
+            processInstallQueueSoon()
+        }
+        .onChange(of: sharedModel.downloadedFiles) { _ in
+            processInstallQueueSoon()
+        }
+        .onChange(of: scenePhase) { phase in
+            // Downloads that finished in the background
+            // install on return to the foreground.
+            if phase == .active {
+                processInstallQueueSoon()
+            }
         }
         .onDrop(of: [.url], isTargeted: nil) { providers in
             guard let provider = providers.first else { return false }
@@ -666,20 +673,24 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
             phase: .installing,
             downloadURL: fileUrl
         ))
-        consumeInstallQueue()
+        processInstallQueueSoon()
     }
 
     // MARK: - Install queue
 
-    /// Queued installs to show: hidden while searching
-    /// unless the name (or bundle id) matches the query,
+    /// Queued installs to show on the App tab:
+    /// source-initiated installs never appear here
+    /// (their progress lives on 软件源 → 下载）; the
+    /// rest are hidden while searching unless the
+    /// name (or bundle id) matches the query,
     /// mirroring filteredApps.
     private var visiblePendingInstalls: [PendingInstall] {
         let query = searchContext.debouncedQuery
         return sharedModel.installQueue.filter { pending in
-            query.isEmpty
-                || pending.name.localizedCaseInsensitiveContains(query)
-                || (pending.bundleId?.localizedCaseInsensitiveContains(query) ?? false)
+            !pending.fromSource
+                && (query.isEmpty
+                    || pending.name.localizedCaseInsensitiveContains(query)
+                    || (pending.bundleId?.localizedCaseInsensitiveContains(query) ?? false))
         }
     }
 
@@ -694,7 +705,12 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                     .lineLimit(1)
                 switch pending.phase {
                 case .downloading:
-                    if pending.downloadProgress >= 0 {
+                    if let failureReason = pending.failureReason {
+                        Text(failureReason)
+                            .font(.system(size: 12))
+                            .foregroundColor(.red)
+                            .lineLimit(2)
+                    } else if pending.downloadProgress >= 0 {
                         ProgressView(value: pending.downloadProgress, total: 1)
                         Text("\(Self.byteCountText(pending.downloadedBytes)) / \(Self.byteCountText(pending.totalBytes))")
                             .font(.system(size: 12))
@@ -706,8 +722,8 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                             .foregroundColor(.secondary)
                     }
                 case .installing:
-                    ProgressView(value: installProgressPercentage, total: 1)
-                    Text("lc.appList.installing".loc)
+                    ProgressView(value: pending.installProgress, total: 1)
+                    Text(pending.installStage == .signing ? "lc.progress.signing %lld".localizeWithFormat(Int(pending.installProgress * 100)) : "lc.progress.installing %lld".localizeWithFormat(Int(pending.installProgress * 100)))
                         .font(.system(size: 12))
                         .foregroundColor(.secondary)
                 case .awaitingChoice:
@@ -718,7 +734,20 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            if pending.phase == .downloading {
+            if pending.isFailed {
+                Button {
+                    sharedModel.retryInstall(id: pending.id)
+                } label: {
+                    Text("lc.download.retry".loc)
+                }
+                .buttonStyle(.bordered)
+                Button(role: .destructive) {
+                    cancelPendingInstall(pending)
+                } label: {
+                    Text("lc.common.cancel".loc)
+                }
+                .buttonStyle(.bordered)
+            } else if pending.phase == .downloading {
                 Button(role: .destructive) {
                     cancelPendingInstall(pending)
                 } label: {
@@ -744,12 +773,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     /// data, so installing the same app again resumes where
     /// it left off.
     private func cancelPendingInstall(_ pending: PendingInstall) {
-        if let jobId = pending.downloadJobId {
-            LCDownloadEngine.shared.cancel(jobId: jobId)
-        }
-        downloadedFiles[pending.id] = nil
-        startedDownloadIds.remove(pending.id)
-        sharedModel.removeInstall(id: pending.id)
+        sharedModel.cancelInstall(id: pending.id)
     }
 
     /// Consumes the model's pending deep link when it
@@ -771,87 +795,52 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         handleURL(url: link)
     }
 
-    /// Starts downloads for queued entries that have not
-    /// started yet (they run in parallel through the
-    /// engine) and kicks the install processor. Called on
-    /// appear and whenever the queue changes, so requests
-    /// are picked up whether this view was already mounted
-    /// or mounts only when the user lands on the apps tab.
-    private func consumeInstallQueue() {
-        for pending in sharedModel.installQueue {
-            guard let downloadURL = pending.downloadURL, !downloadURL.isFileURL else { continue }
-            if downloadedFiles[pending.id] != nil { continue }
-            if let jobId = pending.downloadJobId,
-               let completed = LCDownloadEngine.shared.completedFile(jobId: jobId) {
-                downloadedFiles[pending.id] = completed
-                continue
-            }
-            guard !startedDownloadIds.contains(pending.id) else { continue }
-            startedDownloadIds.insert(pending.id)
-            startDownload(for: pending, url: downloadURL)
-        }
+    /// Kicks the install processor. Downloads are
+    /// orchestrated by SharedModel (started at
+    /// enqueue, owned by the engine), so this only
+    /// runs the serial install step over entries
+    /// whose files are ready.
+    private func processInstallQueueSoon() {
         Task { await processInstallQueue() }
     }
 
-    private func startDownload(for pending: PendingInstall, url: URL) {
-        let jobId = LCDownloadEngine.jobId(for: url)
-        sharedModel.updateInstall(id: pending.id) { $0.downloadJobId = jobId }
-        Task {
-            do {
-                let file = try await LCDownloadEngine.shared.download(
-                    url: url,
-                    name: pending.name,
-                    iconURL: pending.iconURL,
-                    bundleId: pending.bundleId
-                ) { received, total in
-                    Task { @MainActor in
-                        sharedModel.updateInstall(id: pending.id) {
-                            $0.downloadedBytes = received
-                            $0.totalBytes = total
-                            $0.downloadProgress = total > 0 ? Float(received) / Float(total) : -1
-                        }
-                    }
-                }
-                await MainActor.run {
-                    downloadedFiles[pending.id] = file
-                }
-                await processInstallQueue()
-            } catch {
-                await MainActor.run {
-                    startedDownloadIds.remove(pending.id)
-                    // A user-cancelled download already removed
-                    // its queue entry; anything still queued
-                    // here is a real failure to report.
-                    if sharedModel.installQueue.contains(where: { $0.id == pending.id }) {
-                        sharedModel.removeInstall(id: pending.id)
-                        errorInfo = error.localizedDescription
-                        errorShow = true
-                    }
-                }
-            }
-        }
-    }
-
-    /// Installs queued entries one at a time, in queue
-    /// order. Downloads proceed in parallel behind it; the
-    /// head entry installs as soon as its file is ready.
+    /// Installs queued entries one at a time.
+    /// Downloads proceed in parallel behind it; the
+    /// first entry whose file is ready installs next
+    /// (a still-downloading head no longer blocks
+    /// finished downloads behind it), and failed
+    /// downloads are skipped — they wait on their
+    /// card for a retry. Only install-step failures
+    /// reach the error alert; download failures are
+    /// card state, never modal.
     @MainActor
     private func processInstallQueue() async {
         guard !isProcessingInstallQueue else { return }
         isProcessingInstallQueue = true
         defer { isProcessingInstallQueue = false }
-        while let head = sharedModel.installQueue.first {
+        while let head = sharedModel.installQueue.first(where: { pending in
+            guard !pending.isFailed else { return false }
+            if let downloadURL = pending.downloadURL, downloadURL.isFileURL {
+                return true
+            }
+            if sharedModel.downloadedFiles[pending.id] != nil {
+                return true
+            }
+            if let jobId = pending.downloadJobId,
+               LCDownloadEngine.shared.completedFile(jobId: jobId) != nil {
+                return true
+            }
+            return false
+        }) {
             let fileURL: URL
             if let downloadURL = head.downloadURL, downloadURL.isFileURL {
                 fileURL = downloadURL
-            } else if let downloaded = downloadedFiles[head.id] {
+            } else if let downloaded = sharedModel.downloadedFiles[head.id] {
                 fileURL = downloaded
             } else if let jobId = head.downloadJobId,
                       let completed = LCDownloadEngine.shared.completedFile(jobId: jobId) {
                 fileURL = completed
             } else {
-                // Head is still downloading; its completion
-                // re-enters here.
                 return
             }
             var installed = false
@@ -868,7 +857,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
             if installed {
                 // The entry must leave the queue before its
                 // file is consumed, or the next loop turn
-                // would process the same head again against
+                // would process the same entry again against
                 // a deleted file. Idempotent with the
                 // removal inside installIpaFile.
                 sharedModel.removeInstall(id: head.id)
@@ -878,8 +867,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
             } else if fileURL.isFileURL {
                 deleteConsumedLocalFile(fileURL)
             }
-            downloadedFiles[head.id] = nil
-            startedDownloadIds.remove(head.id)
+            sharedModel.downloadedFiles[head.id] = nil
             if !installed {
                 sharedModel.removeInstall(id: head.id)
             }
@@ -971,10 +959,15 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         setPendingPhase(.installing, id: pendingId)
         
         let installProgress = Progress.discreteProgress(totalUnitCount: 100)
-        self.installProgressPercentage = 0.0
-        self.installObserver = installProgress.observe(\.fractionCompleted) { p, v in
+        sharedModel.updateInstall(id: pendingId) {
+            $0.installProgress = 0
+            $0.installStage = .installing
+        }
+        self.installObserver = installProgress.observe(\.fractionCompleted) { [sharedModel] p, v in
             DispatchQueue.main.async {
-                self.installProgressPercentage = Float(p.fractionCompleted)
+                sharedModel.updateInstall(id: pendingId) {
+                    $0.installProgress = Float(p.fractionCompleted)
+                }
             }
         }
         let decompressProgress = Progress.discreteProgress(totalUnitCount: 100)
@@ -1126,6 +1119,11 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 c.resume()
             }, progressHandler: { signProgress in
                 installProgress.addChild(signProgress!, withPendingUnitCount: 20)
+                DispatchQueue.main.async {
+                    sharedModel.updateInstall(id: pendingId) {
+                        $0.installStage = .signing
+                    }
+                }
             }, forceSign: false)
         })
         
@@ -1277,7 +1275,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
             phase: installUrl.isFileURL ? .installing : .downloading,
             downloadURL: installUrl
         ))
-        consumeInstallQueue()
+        processInstallQueueSoon()
     }
 
     func removeApp(app: LCAppModel) {

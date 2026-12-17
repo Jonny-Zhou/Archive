@@ -47,6 +47,16 @@ import Intents
         return true
     }
     
+    /// Background downloads: the system relaunches
+    /// LC to deliver download events; hand the
+    /// completion handler to the engine, which calls
+    /// it once its background session is drained.
+    /// Touching the engine here also reattaches it
+    /// to transfers the system kept running.
+    func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String, completionHandler: @escaping () -> Void) {
+        LCDownloadEngine.shared.backgroundCompletionHandler = completionHandler
+    }
+
     func application(_ application: UIApplication, configurationForConnecting connectingSceneSession: UISceneSession, options: UIScene.ConnectionOptions) -> UISceneConfiguration {
         let configuration = UISceneConfiguration(name: nil, sessionRole: connectingSceneSession.role)
         configuration.delegateClass = SceneDelegate.self

@@ -30,13 +30,32 @@ struct LCSourceAppDetailView: View {
     var onShowQueued: () -> Void = {}
 
     private func install(version: AltStoreSourceAppVersion) {
-        onInstall(PendingInstall(
+        var pending = PendingInstall(
             name: app.name,
             iconURL: app.iconURL,
             bundleId: app.hasSynthesizedBundleIdentifier ? nil : app.bundleIdentifier,
             phase: .downloading,
             downloadURL: version.downloadURL
-        ))
+        )
+        pending.downloadChain = downloadChain(primaryVersion: version, primaryVariant: nil)
+        onInstall(pending)
+    }
+
+    /// The fallback chain behind a detail install:
+    /// the chosen version first, then the same
+    /// version from other listings, then their
+    /// latest versions. Built from the listings
+    /// already on screen — the tap resolves nothing
+    /// beyond this page's own data.
+    private func downloadChain(primaryVersion: AltStoreSourceAppVersion, primaryVariant: LCSourceAppVariant?) -> [PendingInstall.DownloadLink] {
+        let primary = primaryVariant ?? LCSourceAppVariant(
+            app: app,
+            source: source,
+            sourceURL: sourceURL,
+            sourceDisplayName: sourceDisplayName
+        )
+        let all = variants.isEmpty ? [primary] : variants
+        return LCSourceAppVariant.downloadChain(primary: primary, primaryVersion: primaryVersion, variants: all)
     }
 
     /// The merged entry's install target — the
@@ -73,13 +92,15 @@ struct LCSourceAppDetailView: View {
             }
             return
         }
-        onInstall(PendingInstall(
+        var pending = PendingInstall(
             name: variant.app.name,
             iconURL: variant.app.iconURL,
             bundleId: variant.app.hasSynthesizedBundleIdentifier ? nil : variant.app.bundleIdentifier,
             phase: .downloading,
             downloadURL: version.downloadURL
-        ))
+        )
+        pending.downloadChain = downloadChain(primaryVersion: version, primaryVariant: variant)
+        onInstall(pending)
     }
 
     /// The queued install when it is this variant's
@@ -147,13 +168,18 @@ struct LCSourceAppDetailView: View {
     /// Button label while this app's install is queued.
     private var queuedTitle: String? {
         guard let queuedInstall else { return nil }
+        if queuedInstall.isFailed {
+            return "lc.download.failedRetry".loc
+        }
         switch queuedInstall.phase {
         case .downloading:
             return queuedInstall.downloadProgress >= 0
-                ? "\(Int(queuedInstall.downloadProgress * 100))%"
+                ? "lc.progress.downloading %lld".localizeWithFormat(Int(queuedInstall.downloadProgress * 100))
                 : "lc.download.downloading".loc
         case .installing:
-            return "lc.appList.installing".loc
+            return queuedInstall.installStage == .signing
+                ? "lc.progress.signing %lld".localizeWithFormat(Int(queuedInstall.installProgress * 100))
+                : "lc.progress.installing %lld".localizeWithFormat(Int(queuedInstall.installProgress * 100))
         case .awaitingChoice:
             return "lc.appList.waitingChoice".loc
         }
@@ -283,31 +309,36 @@ struct LCSourceAppDetailView: View {
     @ViewBuilder
     private var installButton: some View {
         if let latestVersion {
-            Button {
-                if queuedInstall != nil {
-                    onShowQueued()
-                } else if case .open(let model) = installState {
-                    onOpen(model)
-                } else if let mergedTargetVariant, mergedTargetVariant.app.latestVersion != nil {
-                    // Merged entry: the header installs
-                    // the install target (highest
-                    // version), matching the list row
-                    // and the update judgement, which
-                    // was computed against that target.
-                    install(variant: mergedTargetVariant)
-                } else {
-                    install(version: latestVersion)
+            LCInstallCapsule(
+                queued: queuedInstall,
+                title: actionTitle,
+                fillColor: primaryColor ?? Color(uiColor: .tertiarySystemFill),
+                textColor: primaryColor == nil ? .accentColor : .white,
+                height: 34,
+                font: .headline.bold(),
+                onTap: {
+                    if queuedInstall != nil {
+                        onShowQueued()
+                    } else if case .open(let model) = installState {
+                        onOpen(model)
+                    } else if let mergedTargetVariant, mergedTargetVariant.app.latestVersion != nil {
+                        // Merged entry: the header installs
+                        // the install target (highest
+                        // version), matching the list row
+                        // and the update judgement, which
+                        // was computed against that target.
+                        install(variant: mergedTargetVariant)
+                    } else {
+                        install(version: latestVersion)
+                    }
+                },
+                onRetry: {
+                    if let queuedInstall {
+                        DataManager.shared.model.retryInstall(id: queuedInstall.id)
+                    }
                 }
-            } label: {
-                Text(queuedTitle ?? actionTitle)
-                    .font(.headline).bold()
-                    .foregroundColor(primaryColor == nil ? .accentColor : .white)
-                    .lineLimit(1)
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 7)
-                    .background(Capsule().fill(primaryColor ?? Color(uiColor: .tertiarySystemFill)))
-            }
-            .buttonStyle(BasicButtonStyle())
+            )
+            .frame(width: 150)
         } else {
             Text("lc.common.install".loc)
                 .font(.headline).bold()
@@ -496,25 +527,27 @@ struct LCSourceAppDetailView: View {
 
     private func variantInstallButton(_ variant: LCSourceAppVariant) -> some View {
         let queued = queuedInstall(for: variant)
-        return Button {
-            if queued != nil {
-                onShowQueued()
-            } else {
-                install(variant: variant)
+        return LCInstallCapsule(
+            queued: queued,
+            title: variant.app.isInstallable ? "lc.common.install".loc : "lc.sources.action.locked".loc,
+            fillColor: variant.app.isInstallable ? (primaryColor ?? Color(uiColor: .tertiarySystemFill)) : Color.gray,
+            textColor: primaryColor == nil ? .accentColor : .white,
+            height: 30,
+            font: .system(size: 13, weight: .semibold),
+            onTap: {
+                if queued != nil {
+                    onShowQueued()
+                } else {
+                    install(variant: variant)
+                }
+            },
+            onRetry: {
+                if let queued {
+                    DataManager.shared.model.retryInstall(id: queued.id)
+                }
             }
-        } label: {
-            Text(queued == nil
-                ? (variant.app.isInstallable ? "lc.common.install".loc : "lc.sources.action.locked".loc)
-                : (queuedTitle ?? "lc.common.install".loc))
-                .font(.subheadline).bold()
-                .foregroundColor(primaryColor == nil ? .accentColor : .white)
-                .lineLimit(1)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 5)
-                .background(Capsule().fill(variant.app.isInstallable ? (primaryColor ?? Color(uiColor: .tertiarySystemFill)) : Color.gray))
-        }
-        .buttonStyle(BasicButtonStyle())
-        .fixedSize()
+        )
+        .frame(width: 110)
     }
 
     // MARK: - Screenshots
@@ -715,23 +748,27 @@ struct LCSourceAppDetailView: View {
     /// button shows its progress instead.
     private func versionInstallButton(_ version: AltStoreSourceAppVersion) -> some View {
         let queued = queuedInstall(for: version)
-        return Button {
-            if queued != nil {
-                onShowQueued()
-            } else {
-                install(version: version)
+        return LCInstallCapsule(
+            queued: queued,
+            title: "lc.common.install".loc,
+            fillColor: primaryColor ?? Color(uiColor: .tertiarySystemFill),
+            textColor: primaryColor == nil ? .accentColor : .white,
+            height: 30,
+            font: .system(size: 13, weight: .semibold),
+            onTap: {
+                if queued != nil {
+                    onShowQueued()
+                } else {
+                    install(version: version)
+                }
+            },
+            onRetry: {
+                if let queued {
+                    DataManager.shared.model.retryInstall(id: queued.id)
+                }
             }
-        } label: {
-            Text(queued == nil ? "lc.common.install".loc : (queuedTitle ?? "lc.common.install".loc))
-                .font(.subheadline).bold()
-                .foregroundColor(primaryColor == nil ? .accentColor : .white)
-                .lineLimit(1)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 5)
-                .background(Capsule().fill(primaryColor ?? Color(uiColor: .tertiarySystemFill)))
-        }
-        .buttonStyle(BasicButtonStyle())
-        .fixedSize()
+        )
+        .frame(width: 110)
     }
 
     private func versionTitle(_ version: AltStoreSourceAppVersion) -> String {
@@ -827,20 +864,6 @@ struct LCSourceAppVersionDetailView: View {
         return version.version
     }
 
-    private var queuedTitle: String? {
-        guard let queuedInstall else { return nil }
-        switch queuedInstall.phase {
-        case .downloading:
-            return queuedInstall.downloadProgress >= 0
-                ? "\(Int(queuedInstall.downloadProgress * 100))%"
-                : "lc.download.downloading".loc
-        case .installing:
-            return "lc.appList.installing".loc
-        case .awaitingChoice:
-            return "lc.appList.waitingChoice".loc
-        }
-    }
-
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
@@ -884,21 +907,26 @@ struct LCSourceAppVersionDetailView: View {
                 }
                 Divider()
                 VStack(spacing: 12) {
-                    Button {
-                        if queuedInstall != nil {
-                            onShowQueued()
-                        } else {
-                            onInstall()
+                    LCInstallCapsule(
+                        queued: queuedInstall,
+                        title: "lc.sources.detail.installVersion".loc,
+                        fillColor: primaryColor ?? Color(uiColor: .tertiarySystemFill),
+                        textColor: primaryColor == nil ? .accentColor : .white,
+                        height: 44,
+                        font: .headline.bold(),
+                        onTap: {
+                            if queuedInstall != nil {
+                                onShowQueued()
+                            } else {
+                                onInstall()
+                            }
+                        },
+                        onRetry: {
+                            if let queuedInstall {
+                                DataManager.shared.model.retryInstall(id: queuedInstall.id)
+                            }
                         }
-                    } label: {
-                        Text(queuedTitle ?? "lc.sources.detail.installVersion".loc)
-                            .font(.headline).bold()
-                            .foregroundColor(primaryColor == nil ? .accentColor : .white)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 10)
-                            .background(Capsule().fill(primaryColor ?? Color(uiColor: .tertiarySystemFill)))
-                    }
-                    .buttonStyle(BasicButtonStyle())
+                    )
                     Button {
                         UIPasteboard.general.string = version.downloadURL.absoluteString
                         copied = true

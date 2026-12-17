@@ -128,7 +128,7 @@ final class LCAppBannerViewController: UIViewController, UIContextMenuInteractio
         )
         let fingerprint = [
             "\(ObjectIdentifier(model))",
-            "\(dynamicColors)", "\(darkModeIcon)", "\(layout)",
+            "\(dynamicColors)", "\(darkModeIcon)", "\(layout)", "\(layout.iconSize)",
             "\(traitCollection.userInterfaceStyle.rawValue)",
             model.displayName, model.version, model.uiRemark,
             model.uiSelectedContainer?.name ?? "",
@@ -275,6 +275,20 @@ final class LCAppBannerViewController: UIViewController, UIContextMenuInteractio
 
         // 2. Main Section
         var sectionChildren: [UIMenuElement] = []
+
+        // 更新软件： shown while the sources判定 has
+        // an update for this guest; starts the same
+        // download→install flow as the 更新 page and
+        // lands on 软件源 → 下载.
+        if let updateInfo = DataManager.shared.model.updatableInstalls[model.bundleIdentifier.lowercased()],
+           !updateInfo.chain.isEmpty {
+            sectionChildren.append(UIAction(
+                title: "lc.appBanner.updateApp".loc,
+                image: UIImage(systemName: "arrow.down.circle")
+            ) { [weak self] _ in
+                self?.updateApp(updateInfo)
+            })
+        }
         if !model.uiIsShared, model.uiSelectedContainer != nil {
             sectionChildren.append(UIAction(
                 title: "lc.appBanner.openDataFolder".loc,
@@ -350,9 +364,82 @@ final class LCAppBannerViewController: UIViewController, UIContextMenuInteractio
         configurationForMenuAtLocation location: CGPoint
     ) -> UIContextMenuConfiguration? {
         menuConfiguredAt = Date().timeIntervalSince1970
-        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: { [weak self] in
+            self?.makeBadgeSafePreview()
+        }) { [weak self] _ in
             self?.makeContextMenu()
         }
+    }
+
+    /// The lift/dismiss previews expand the visible
+    /// path past the cell bounds so the update
+    /// badge's overhang is never clipped by the
+    /// snapshot, in either layout.
+    func contextMenuInteraction(
+        _ interaction: UIContextMenuInteraction,
+        previewForHighlightingMenuWithConfiguration configuration: UIContextMenuConfiguration
+    ) -> UITargetedPreview? {
+        badgeSafeTargetedPreview()
+    }
+
+    func contextMenuInteraction(
+        _ interaction: UIContextMenuInteraction,
+        previewForDismissingMenuWithConfiguration configuration: UIContextMenuConfiguration
+    ) -> UITargetedPreview? {
+        badgeSafeTargetedPreview()
+    }
+
+    private func badgeSafeTargetedPreview() -> UITargetedPreview? {
+        guard let container = bannerView.superview else { return nil }
+        let parameters = UIPreviewParameters()
+        parameters.backgroundColor = .clear
+        parameters.visiblePath = UIBezierPath(rect: bannerView.bounds.insetBy(dx: -12, dy: -12))
+        let center = bannerView.convert(CGPoint(x: bannerView.bounds.midX, y: bannerView.bounds.midY), to: container)
+        let target = UIPreviewTarget(container: container, center: center)
+        return UITargetedPreview(view: bannerView, parameters: parameters, target: target)
+    }
+
+    /// Menu preview content: the cell rendered into
+    /// a padded canvas, so the badge (which
+    /// overhangs the icon) is fully inside the
+    /// preview image instead of being cut at the
+    /// cell's bounds.
+    private func makeBadgeSafePreview() -> UIViewController {
+        let padding: CGFloat = 12
+        let size = CGSize(
+            width: bannerView.bounds.width + padding * 2,
+            height: bannerView.bounds.height + padding * 2
+        )
+        let format = UIGraphicsImageRendererFormat()
+        format.opaque = false
+        format.scale = bannerView.traitCollection.displayScale > 0 ? bannerView.traitCollection.displayScale : UIScreen.main.scale
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { ctx in
+            ctx.cgContext.translateBy(x: padding, y: padding)
+            bannerView.layer.render(in: ctx.cgContext)
+        }
+        let imageView = UIImageView(image: image)
+        imageView.frame = CGRect(origin: .zero, size: size)
+        imageView.backgroundColor = .clear
+        let viewController = UIViewController()
+        viewController.view = imageView
+        viewController.preferredContentSize = size
+        return viewController
+    }
+
+    private func updateApp(_ info: SharedModel.SourceUpdateInfo) {
+        guard let first = info.chain.first else { return }
+        var pending = PendingInstall(
+            name: info.name,
+            iconURL: info.iconURL,
+            bundleId: info.bundleId,
+            phase: .downloading,
+            downloadURL: first.url
+        )
+        pending.downloadChain = info.chain
+        pending.fromSource = true
+        pending.silentInstall = UserDefaults.standard.bool(forKey: "lcSourcesSilentInstall")
+        DataManager.shared.model.enqueueInstall(pending)
+        DataManager.shared.model.showSourceDownloads()
     }
 
     private func openSettings() {

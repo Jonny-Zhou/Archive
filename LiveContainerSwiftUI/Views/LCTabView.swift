@@ -181,7 +181,62 @@ struct LCTabView: View {
         DataManager.shared.model.mainWindowOpened = true
     }
     
+    /// Consumes the launch marker LCBootstrap leaves
+    /// behind (see LCBootstrap.m): a guest that died
+    /// during dlopen, or by signal at any stage,
+    /// becomes an error sheet naming the guest and
+    /// the signal with the launch log attached —
+    /// never a silent black screen. A running-stage
+    /// marker without a signal is a guest that ran
+    /// (force-quit leaves exactly that) and is
+    /// dropped quietly.
+    private func consumeLaunchMarker() -> String? {
+        let markerURL = LCPath.docPath
+            .appendingPathComponent("Logs", isDirectory: true)
+            .appendingPathComponent(".lc-launch-marker")
+        guard let content = try? String(contentsOf: markerURL, encoding: .utf8) else {
+            return nil
+        }
+        try? FileManager.default.removeItem(at: markerURL)
+        var guest = ""
+        var stage = ""
+        var signalNumber: Int?
+        for line in content.split(separator: "\n") {
+            let parts = line.split(separator: "=", maxSplits: 1)
+            guard parts.count == 2 else { continue }
+            switch parts[0] {
+            case "guest": guest = String(parts[1])
+            case "stage": stage = String(parts[1])
+            case "signal": signalNumber = Int(parts[1])
+            default: break
+            }
+        }
+        guard signalNumber != nil || stage == "dlopen" else {
+            return nil
+        }
+        var text = "lc.bootstrap.launchCrashed %@".localizeWithFormat(guest.isEmpty ? "?" : guest)
+        if let signalNumber {
+            text += "\n" + "lc.bootstrap.launchSignal %lld".localizeWithFormat(signalNumber)
+        }
+        let logURL = LCPath.docPath
+            .appendingPathComponent("Logs", isDirectory: true)
+            .appendingPathComponent("LCLaunch.log")
+        if let log = try? String(contentsOf: logURL, encoding: .utf8) {
+            let tail = log.split(separator: "\n").suffix(12).joined(separator: "\n")
+            if !tail.isEmpty {
+                text += "\n\n" + tail
+            }
+        }
+        return text
+    }
+
     func checkLastLaunchError() {
+        if let markerError = consumeLaunchMarker(),
+           UserDefaults.standard.string(forKey: "error") == nil {
+            errorInfo = markerError
+            crashReportShow = true
+            return
+        }
         var errorStr = UserDefaults.standard.string(forKey: "error")
 
         if errorStr == nil && UserDefaults.standard.bool(forKey: "SigningInProgress") {
