@@ -96,6 +96,23 @@ final class LCAppBannerRootView: UIView {
         CGSize(width: UIView.noIntrinsicMetric, height: layout.height)
     }
 
+    /// Icon frame the current shadowPath was built
+    /// for, so the path is rebuilt only when the
+    /// icon's bounds or corner radius move.
+    private var shadowPathBounds: CGRect = .null
+    private var shadowPathRadius: CGFloat = -1
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let bounds = iconImageView.bounds
+        let radius = iconCornerRadius
+        if bounds.width > 0, (bounds != shadowPathBounds || radius != shadowPathRadius) {
+            shadowPathBounds = bounds
+            shadowPathRadius = radius
+            iconImageView.layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: radius).cgPath
+        }
+    }
+
     override func accessibilityActivate() -> Bool {
         guard let onActivate else { return false }
         onActivate()
@@ -129,6 +146,15 @@ final class LCAppBannerRootView: UIView {
         // are baked into the prepared icon (see
         // preparedIcon), so scrolling doesn't pay an
         // offscreen clip pass per cell per frame.
+        // iOS home-screen soft shadow (shared with
+        // LCDesktop): black 0.22, radius 2.5, offset
+        // (0, 1); the shape comes from shadowPath
+        // (the icon squircle, set in layoutSubviews),
+        // not the layer alpha.
+        iconImageView.layer.shadowColor = UIColor.black.cgColor
+        iconImageView.layer.shadowOpacity = 0.22
+        iconImageView.layer.shadowRadius = 2.5
+        iconImageView.layer.shadowOffset = CGSize(width: 0, height: 1)
         iconImageView.isAccessibilityElement = false
 
         configureLabel(nameLabel, font: .systemFont(ofSize: 16, weight: .bold))
@@ -405,15 +431,13 @@ final class LCAppBannerRootView: UIView {
 
     /// The icon's corner radius in points for the
     /// current layout: baked into the prepared icon,
-    /// and matched by the signing overlay. 0.2237
-    /// of the side, continuous — the shared spec's
-    /// squircle mask, identical on LCDesktop's
-    /// desktop, so the two surfaces never diverge.
+    /// and matched by the signing overlay and the
+    /// shadow path. 0.2237 of the side, continuous
+    /// — the shared spec's squircle mask, identical
+    /// on LCDesktop's desktop and in both layouts
+    /// here (grid and card), so no surface diverges.
     private var iconCornerRadius: CGFloat {
-        switch layout {
-        case .card: return 12
-        case .grid: return layout.iconSize * 0.2237
-        }
+        layout.iconSize * LCIconFill.cornerFraction
     }
 
     /// The icon most recently passed to update(), kept
@@ -432,13 +456,21 @@ final class LCAppBannerRootView: UIView {
     /// Preparing once per icon/layout/scale — the
     /// renderer draw decodes and scales in one pass —
     /// leaves the scroll path with a plain texture.
+    /// The art is content-cropped first (LCIconFill,
+    /// shared with LCDesktop 1.0.43): IconServices
+    /// images carry baked inset margins, and drawing
+    /// them raw leaves the art inset inside the mask
+    /// — the margin reads as a rim ring. Cropped, the
+    /// art bleeds to the mask edge like the iOS home
+    /// screen; odd bounding boxes fail closed to the
+    /// raw image.
     private func applyPreparedIcon() {
         guard let icon = currentIcon else {
             iconImageView.image = nil
             return
         }
         let scale = traitCollection.displayScale > 0 ? traitCollection.displayScale : UIScreen.main.scale
-        let key = "v2|\(ObjectIdentifier(icon))|\(layout.iconSize)|\(scale)"
+        let key = "v3|\(ObjectIdentifier(icon))|\(layout.iconSize)|\(scale)"
         guard key != preparedIconKey else {
             return
         }
@@ -447,14 +479,15 @@ final class LCAppBannerRootView: UIView {
             iconImageView.image = icon
             return
         }
+        let art = LCIconFill.croppedToContent(icon)
         let side = layout.iconSize
         let format = UIGraphicsImageRendererFormat()
         format.scale = scale
         format.opaque = false
         let renderer = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format)
         iconImageView.image = renderer.image { ctx in
-            // Draw the raw icon art clipped by a
-            // continuous-corner mask. The mask is
+            // Draw the content-cropped icon art clipped
+            // by a continuous-corner mask. The mask is
             // rendered once per size by Core Animation
             // (the system's squircle, seam-free at
             // fractional-pixel radii where a Bézier
@@ -469,7 +502,7 @@ final class LCAppBannerRootView: UIView {
             if let mask = Self.cornerMask(side: side, radius: iconCornerRadius, scale: scale) {
                 ctx.cgContext.clip(to: rect, mask: mask)
             }
-            icon.draw(in: rect)
+            art.draw(in: rect)
         }
     }
 
