@@ -79,6 +79,13 @@ final class LCWallpaperStore: ObservableObject {
     /// Whether the wallpaper is media the person chose.
     @Published private(set) var isCustom = false
 
+    /// Whether the current video wallpaper came from a
+    /// Live Photo (kept as its paired video). A Live Photo
+    /// has no resolution or frame rate choices — those
+    /// belong to plain videos — so the settings hide them
+    /// while this is true.
+    @Published private(set) var sourceIsLivePhoto = false
+
     /// Whether a new wallpaper is being made from media.
     @Published private(set) var isPreparing = false
 
@@ -191,6 +198,7 @@ final class LCWallpaperStore: ObservableObject {
     private var reloadRetries = 0
 
     private init() {
+        sourceIsLivePhoto = LCWallpaperFile.savedSourceIsLivePhoto
         dimsInDarkMode = UserDefaults.standard.object(forKey: Self.dimmedKey) as? Bool ?? true
         videoResolution = LCWallpaperFile.savedVideoResolution
         videoFPS = LCWallpaperFile.savedVideoFPS
@@ -228,9 +236,11 @@ final class LCWallpaperStore: ObservableObject {
                 LCWallpaperFile.removeVideo()
                 LCWallpaperFile.removeOriginal()
                 UserDefaults.standard.set(LCWallpaperMediaType.image.rawValue, forKey: Self.mediaTypeKey)
+                UserDefaults.standard.set(false, forKey: LCWallpaperFile.sourceIsLivePhotoKey)
                 self.image = image
                 self.videoURL = nil
                 self.mediaType = .image
+                self.sourceIsLivePhoto = false
                 self.isCustom = true
                 self.hasVideoOriginal = false
                 self.videoRetranscodeFailed = false
@@ -266,7 +276,7 @@ final class LCWallpaperStore: ObservableObject {
     /// read or stays too big, leaving the wallpaper as it
     /// was. Media or the default chosen while it's being
     /// made wins, and this one is dropped.
-    func setVideo(from source: URL, stillData: Data?) async throws {
+    func setVideo(from source: URL, stillData: Data?, isLivePhoto: Bool = false) async throws {
         let setting = await MainActor.run { () -> Int in
             self.generation += 1
             self.isPreparing = true
@@ -304,10 +314,12 @@ final class LCWallpaperStore: ObservableObject {
                 let url = try LCWallpaperFile.saveVideo(prepared.video, poster: prepared.posterJPEG)
                 LCWallpaperFile.saveOriginal(stagedOriginal)
                 UserDefaults.standard.set(LCWallpaperMediaType.video.rawValue, forKey: Self.mediaTypeKey)
+                UserDefaults.standard.set(isLivePhoto, forKey: LCWallpaperFile.sourceIsLivePhotoKey)
                 self.image = prepared.posterImage
                 self.videoURL = url
                 self.videoRevision += 1
                 self.mediaType = .video
+                self.sourceIsLivePhoto = isLivePhoto
                 self.isCustom = true
                 self.hasVideoOriginal = LCWallpaperFile.savedOriginalURL != nil
                 self.videoRetranscodeFailed = false
@@ -359,9 +371,11 @@ final class LCWallpaperStore: ObservableObject {
             pendingReload = false
             LCWallpaperFile.remove()
             UserDefaults.standard.removeObject(forKey: Self.mediaTypeKey)
+            UserDefaults.standard.removeObject(forKey: LCWallpaperFile.sourceIsLivePhotoKey)
             image = nil
             videoURL = nil
             mediaType = .image
+            sourceIsLivePhoto = false
             isCustom = false
             hasVideoOriginal = false
             videoRetranscodeFailed = false
@@ -510,6 +524,7 @@ final class LCWallpaperStore: ObservableObject {
                 dimsInDarkMode = stamp.dimmed
             }
             hasVideoOriginal = stamp.hasOriginal
+            sourceIsLivePhoto = mediaType == .video && stamp.sourceIsLivePhoto
             self.lastStamp = stamp
             return
         }
@@ -549,6 +564,7 @@ final class LCWallpaperStore: ObservableObject {
                     self.videoRevision += 1
                 }
                 self.mediaType = loaded.videoURL == nil ? .image : .video
+                self.sourceIsLivePhoto = loaded.videoURL != nil && now.sourceIsLivePhoto
                 self.isCustom = true
             } else {
                 // The wallpaper's files are gone: the
@@ -557,6 +573,7 @@ final class LCWallpaperStore: ObservableObject {
                 self.image = nil
                 self.videoURL = nil
                 self.mediaType = .image
+                self.sourceIsLivePhoto = false
                 self.isCustom = false
             }
             if self.dimsInDarkMode != now.dimmed {
@@ -609,6 +626,7 @@ final class LCWallpaperStore: ObservableObject {
                 self.videoRevision += 1
             }
             self.mediaType = loaded.videoURL == nil ? .image : .video
+            self.sourceIsLivePhoto = loaded.videoURL != nil && LCWallpaperFile.savedSourceIsLivePhoto
             self.isCustom = true
         }
     }
@@ -637,6 +655,7 @@ struct LCWallpaperStamp: Equatable {
     var mediaType: String?
     var dimmed: Bool
     var hasOriginal: Bool
+    var sourceIsLivePhoto: Bool
 
     /// The parts that say what picture and video to
     /// show, as opposed to the dimming choice and the
@@ -684,6 +703,17 @@ enum LCWallpaperFile {
     /// The defaults key the video frame rate choice (25,
     /// 60, or 120) is under.
     static let videoFPSKey = "LCWallpaperVideoFPS"
+
+    /// The defaults key saying whether the current video
+    /// wallpaper came from a Live Photo is under.
+    static let sourceIsLivePhotoKey = "LCWallpaperSourceIsLivePhoto"
+
+    /// Whether the saved video wallpaper came from a Live
+    /// Photo. False when none is saved (a wallpaper from
+    /// before the marker existed counts as a plain video).
+    static var savedSourceIsLivePhoto: Bool {
+        UserDefaults.standard.bool(forKey: sourceIsLivePhotoKey)
+    }
 
     /// The saved video resolution choice, 720 when none
     /// is saved or the saved value isn't a choice.
@@ -790,7 +820,8 @@ enum LCWallpaperFile {
             videoModified: videoStamp.modified,
             mediaType: UserDefaults.standard.string(forKey: mediaTypeKey),
             dimmed: UserDefaults.standard.object(forKey: dimmedKey) as? Bool ?? true,
-            hasOriginal: savedOriginalURL != nil
+            hasOriginal: savedOriginalURL != nil,
+            sourceIsLivePhoto: savedSourceIsLivePhoto
         )
     }
 

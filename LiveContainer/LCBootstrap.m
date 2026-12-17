@@ -727,6 +727,36 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     if(isSideStore) {
         tweakLoaderLoaded = true;
         dlopen([lcMainBundle.bundlePath stringByAppendingPathComponent:@"Frameworks/TweakLoader.dylib"].UTF8String, RTLD_LAZY|RTLD_GLOBAL);
+        // SideStoreTranslator：二合一内置的 SideStore 汉化模块。
+        // 首次打开 SideStore 时把内置副本播种到 Tweaks（模块列表可见、可禁用、可在线更新），
+        // 之后优先载入 Tweaks 副本；载入失败回退内置副本。用户禁用（.disabled）时不载入。
+        NSString *sstDataDir = [docPath stringByAppendingPathComponent:@"SideStoreTranslator"];
+        setenv("LC_SST_DATA_DIR", sstDataDir.UTF8String, 1);
+        [fm createDirectoryAtPath:sstDataDir withIntermediateDirectories:YES attributes:nil error:nil];
+        NSString *sstEmbedded = isLiveProcess
+            ? [lcMainBundle.bundlePath stringByAppendingPathComponent:@"../../Frameworks/SideStoreTranslator.dylib"]
+            : [lcMainBundle.bundlePath stringByAppendingPathComponent:@"Frameworks/SideStoreTranslator.dylib"];
+        NSString *sstTweaks = [tweakFolder stringByAppendingPathComponent:@"SideStoreTranslator.dylib"];
+        NSString *sstDisabled = [sstTweaks stringByAppendingString:@".disabled"];
+        if (![fm fileExistsAtPath:sstTweaks] && ![fm fileExistsAtPath:sstDisabled] && [fm fileExistsAtPath:sstEmbedded]) {
+            [fm createDirectoryAtPath:tweakFolder withIntermediateDirectories:YES attributes:nil error:nil];
+            [fm copyItemAtPath:sstEmbedded toPath:sstTweaks error:nil];
+        }
+        if (![fm fileExistsAtPath:sstDisabled]) {
+            void *sstHandle = NULL;
+            if ([fm fileExistsAtPath:sstTweaks]) {
+                sstHandle = dlopen(sstTweaks.UTF8String, RTLD_LAZY|RTLD_GLOBAL);
+            }
+            if (!sstHandle && [fm fileExistsAtPath:sstEmbedded]) {
+                sstHandle = dlopen(sstEmbedded.UTF8String, RTLD_LAZY|RTLD_GLOBAL);
+            }
+            if (sstHandle) {
+                void (*sstActivate)(void) = (void (*)(void))dlsym(sstHandle, "STActivateSideStore");
+                if (sstActivate) sstActivate();
+            } else {
+                NSLog(@"[LCBootstrap] SideStoreTranslator load failed: %s", dlerror() ?: "unknown");
+            }
+        }
     }
     
     if(sideStoreExist) {

@@ -45,7 +45,7 @@ struct LCWallpaperSettingsView: View {
                 }
             }
 
-            if hasWallpaper, wallpaper.mediaType == .video {
+            if hasWallpaper, wallpaper.mediaType == .video, !wallpaper.sourceIsLivePhoto {
                 Section {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("lc.settings.wallpaper.videoResolution".loc)
@@ -202,7 +202,7 @@ struct LCWallpaperPreview: View {
 /// Live Photo's still picture when there is one.
 enum LCWallpaperPick {
     case image(Data)
-    case video(URL, stillData: Data?)
+    case video(URL, stillData: Data?, isLivePhoto: Bool = false)
 }
 
 /// Lets media from the library become the wallpaper, and
@@ -246,8 +246,8 @@ struct LCWallpaperPicker: ViewModifier {
                 switch pick {
                 case .image(let data):
                     try await wallpaper.set(data)
-                case .video(let url, let stillData):
-                    try await wallpaper.setVideo(from: url, stillData: stillData)
+                case .video(let url, let stillData, let isLivePhoto):
+                    try await wallpaper.setVideo(from: url, stillData: stillData, isLivePhoto: isLivePhoto)
                 }
             } catch {
                 failure = error.localizedDescription
@@ -468,7 +468,7 @@ enum LCWallpaperPickLoader {
             try? FileManager.default.removeItem(at: destination)
             return nil
         }
-        return .video(destination, stillData: await loadStill(resources: resources))
+        return .video(destination, stillData: await loadStill(resources: resources), isLivePhoto: true)
     }
 
     private static func loadStill(resources: [PHAssetResource]) async -> Data? {
