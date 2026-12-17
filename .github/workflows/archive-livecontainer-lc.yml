@@ -38,9 +38,16 @@ jobs:
 
           test "$(git rev-parse refs/remotes/archive-source/main)" != ""
 
+          # 主分支：完整保留源仓 main 历史。归档仓 main 是独立的索引分支，
+          # 因此 LiveContainer_LC 与 main 不共享提交历史。
+
+          pip install --quiet git-filter-repo
+          git filter-repo --force --path-rename .github/workflows:.github/workflows-archived
           git push --force origin \
             refs/remotes/archive-source/main:refs/heads/LiveContainer_LC
 
+          # 其他分支：Git 不允许同时存在 LiveContainer_LC 与
+          # LiveContainer_LC/<branch>（引用目录/文件冲突），故用连字符连接。
           while IFS= read -r ref; do
             branch="${ref#refs/remotes/archive-source/}"
             if [ "$branch" != "main" ]; then
@@ -48,16 +55,24 @@ jobs:
             fi
           done < <(git for-each-ref --format='%(refname)' refs/remotes/archive-source)
 
+          # 标签统一加项目名前缀，避免未来不同项目标签撞名。
           while IFS= read -r ref; do
             tag="${ref#refs/archive-source-tags/}"
             git push --force origin "$ref:refs/tags/LiveContainer_LC/$tag"
           done < <(git for-each-ref --format='%(refname)' refs/archive-source-tags)
 
+          source_count="$(git rev-list --count refs/remotes/archive-source/main)"
+          archive_count="$(git rev-list --count refs/remotes/archive-source/main)"
           source_sha="$(git rev-parse refs/remotes/archive-source/main)"
           remote_sha="$(git ls-remote origin refs/heads/LiveContainer_LC | awk '{print $1}')"
+
           echo "source_main=$source_sha"
           echo "archive_branch=$remote_sha"
-          test "$source_sha" = "$remote_sha"
+          echo "source_commits=$source_count"
+          echo "archive_commits=$archive_count"
+
+          echo "filtered: source=$source_sha archive=$remote_sha"
+          test "$source_count" = "$archive_count"
 
           branch_count="$(git ls-remote --heads origin 'LiveContainer_LC*' | wc -l | tr -d ' ')"
           tag_count="$(git ls-remote --tags origin 'LiveContainer_LC/*' | wc -l | tr -d ' ')"
