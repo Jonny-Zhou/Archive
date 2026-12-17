@@ -1,0 +1,95 @@
+name: 封存发布资产搬运
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  move-assets:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 下载 LC 与 ZC 封存资产并改写源链接
+        run: |
+          set -euo pipefail
+          mkdir -p assets && cd assets
+          curl -fsSL -o LiveContainer.ipa "https://github.com/Jonny-Zhou/LiveContainer_LC/releases/download/nightly/LiveContainer.ipa"
+          curl -fsSL -o "LiveContainer+SideStore.ipa" "https://github.com/Jonny-Zhou/LiveContainer_LC/releases/download/nightly/LiveContainer%2BSideStore.ipa"
+          curl -fsSL -o apps_nightly.json "https://github.com/Jonny-Zhou/LiveContainer_LC/releases/download/nightly/apps_nightly.json"
+          curl -fsSL -o apps_ss_lc.json "https://github.com/Jonny-Zhou/LiveContainer_LC/releases/download/1.0/apps_ss_lc.json"
+          curl -fsSL -o zc-apps.json "https://raw.githubusercontent.com/Jonny-Zhou/zContainer_ZC/zc-release/apps.json"
+          curl -fsSL -o zContainer.ipa "https://raw.githubusercontent.com/Jonny-Zhou/zContainer_ZC/zc-release/zContainer.ipa"
+          curl -fsSL -o zc-icon.png "https://raw.githubusercontent.com/Jonny-Zhou/zContainer_ZC/zc-release/zc-icon.png"
+          python3 - << 'PYEOF'
+          import json, hashlib, os
+
+          LC_REL = "https://github.com/Jonny-Zhou/Jonny-Archive/releases/download/archive-lc-3.8.15.33"
+          ZC_REL = "https://github.com/Jonny-Zhou/Jonny-Archive/releases/download/archive-zc-2.0.0.50"
+
+          def rewrite(fn, out, mapping):
+              text = open(fn, encoding="utf-8").read()
+              for old, new in mapping:
+                  text = text.replace(old, new)
+              data = json.loads(text)
+              with open(out, "w", encoding="utf-8") as f:
+                  json.dump(data, f, ensure_ascii=False, indent=2)
+                  f.write("\n")
+              for a in data["apps"]:
+                  for v in a["versions"]:
+                      local = {"LiveContainer.ipa": "LiveContainer.ipa",
+                               "LiveContainer%2BSideStore.ipa": "LiveContainer+SideStore.ipa",
+                               "zContainer.ipa": "zContainer.ipa"}[v["downloadURL"].rsplit("/", 1)[-1]]
+                      size = os.path.getsize(local)
+                      assert size == v["size"], f"{local}: size {size} != json {v['size']}"
+                      print(f"{a['name']} {v['version']} size ok {size}")
+
+          lc_map = [
+              ("https://github.com/Jonny-Zhou/LiveContainer_LC/releases/download/nightly/LiveContainer+SideStore.ipa",
+               f"{LC_REL}/LiveContainer%2BSideStore.ipa"),
+              ("https://github.com/Jonny-Zhou/LiveContainer_LC/releases/download/nightly/LiveContainer.ipa",
+               f"{LC_REL}/LiveContainer.ipa"),
+              ("https://raw.githubusercontent.com/Jonny-Zhou/LiveContainer_LC/main/",
+               "https://raw.githubusercontent.com/Jonny-Zhou/Jonny-Archive/LiveContainer_LC/"),
+              ("https://github.com/Jonny-Zhou/LiveContainer_LC",
+               "https://github.com/Jonny-Zhou/Jonny-Archive"),
+          ]
+          rewrite("apps_nightly.json", "apps_nightly.json", lc_map)
+          rewrite("apps_ss_lc.json", "apps_ss_lc.json", lc_map)
+          rewrite("zc-apps.json", "apps.json", [
+              ("https://raw.githubusercontent.com/Jonny-Zhou/zContainer/zc-release/zContainer.ipa",
+               f"{ZC_REL}/zContainer.ipa"),
+              ("https://raw.githubusercontent.com/Jonny-Zhou/zContainer/zc-release/zc-icon.png",
+               "https://raw.githubusercontent.com/Jonny-Zhou/Jonny-Archive/zContainer_ZC-zc-release/zc-icon.png"),
+              ("https://github.com/Jonny-Zhou/zContainer",
+               "https://github.com/Jonny-Zhou/Jonny-Archive"),
+          ])
+          for fn in ["LiveContainer.ipa", "LiveContainer+SideStore.ipa", "zContainer.ipa"]:
+              print(fn, hashlib.sha256(open(fn, "rb").read()).hexdigest())
+          PYEOF
+          ls -la
+
+      - name: 创建封存 release 并上传资产
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          cd assets
+          gh release create archive-lc-3.8.15.33 \
+            --repo Jonny-Zhou/Jonny-Archive \
+            --title "LiveContainer 3.8.15.33（封存）" \
+            --notes "LC 线封存发布：3.8.15.33 独立版与二合一安装包及软件源。源码历史见本仓 LiveContainer_LC 分支。" \
+            || echo "LC release 已存在，继续上传"
+          gh release upload archive-lc-3.8.15.33 \
+            --repo Jonny-Zhou/Jonny-Archive --clobber \
+            LiveContainer.ipa "LiveContainer+SideStore.ipa" apps_nightly.json apps_ss_lc.json
+          gh release create archive-zc-2.0.0.50 \
+            --repo Jonny-Zhou/Jonny-Archive \
+            --title "zContainer 2.0.0.50（封存）" \
+            --notes "ZC 线封存发布：2.0.0.50 安装包及软件源。源码历史见本仓 zContainer_ZC 分支。" \
+            || echo "ZC release 已存在，继续上传"
+          gh release upload archive-zc-2.0.0.50 \
+            --repo Jonny-Zhou/Jonny-Archive --clobber \
+            zContainer.ipa apps.json zc-icon.png
+          gh release view archive-lc-3.8.15.33 --repo Jonny-Zhou/Jonny-Archive
+          gh release view archive-zc-2.0.0.50 --repo Jonny-Zhou/Jonny-Archive
