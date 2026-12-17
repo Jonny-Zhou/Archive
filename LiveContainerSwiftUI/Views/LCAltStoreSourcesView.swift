@@ -1339,6 +1339,7 @@ final class AltStoreSourcesViewModel: ObservableObject {
                 updateCacheMeta(for: url) { $0.fetchedAt = Date().timeIntervalSince1970 }
                 sources[sourceIndex].isLoading = false
                 sources[sourceIndex].error = nil
+                revalidateSourceIcon(for: sources[sourceIndex])
             case .data(let data, let newMeta):
                 // Hash-compare before decoding: unchanged
                 // bytes skip the decode entirely (the big
@@ -1354,6 +1355,7 @@ final class AltStoreSourcesViewModel: ObservableObject {
                     }
                     sources[sourceIndex].isLoading = false
                     sources[sourceIndex].error = nil
+                    revalidateSourceIcon(for: sources[sourceIndex])
                     return
                 }
                 let decodeStarted = Date()
@@ -1369,6 +1371,7 @@ final class AltStoreSourcesViewModel: ObservableObject {
                 sources[publishIndex].isLoading = false
                 sources[publishIndex].error = nil
                 storeCache(data, meta: newMeta, for: url)
+                revalidateSourceIcon(for: sources[publishIndex])
             }
         } catch {
             if let sourceIndex = sources.firstIndex(where: { $0.url == url }) {
@@ -1381,6 +1384,16 @@ final class AltStoreSourcesViewModel: ObservableObject {
                 sources[sourceIndex].isLoading = false
             }
         }
+    }
+
+    /// After a source refresh settles, conditionally
+    /// revalidate its own icon: unchanged icons cost a
+    /// 304, a swapped icon downloads once and replaces
+    /// the cached copy. The list keeps showing the
+    /// cached icon throughout — no placeholder flash.
+    private func revalidateSourceIcon(for item: SourceItem) {
+        guard let icon = item.primaryIconURL else { return }
+        LCSourceIconCache.shared.revalidate(urls: [icon])
     }
 
     private func loadStoredSources() {
@@ -1408,6 +1421,11 @@ final class AltStoreSourcesViewModel: ObservableObject {
                           self.sources[index].source == nil else { return }
                     self.sources[index].source = decoded
                     self.sources[index].contentStamp = Date().timeIntervalSince1970
+                    // Warm the source's own icon into the
+                    // memory tier as its row appears.
+                    if let icon = self.sources[index].primaryIconURL {
+                        LCSourceIconCache.shared.prefetch([(url: icon, sourceURL: url)])
+                    }
                 }
             }
         }
@@ -4413,10 +4431,14 @@ struct SourceIconView: View {
         self.url = url
         self.sourceURL = sourceURL
         self.targetPointSize = targetPointSize
-        // Seed from the memory tiers so a recreated cell shows
-        // the icon immediately instead of flashing placeholder.
+        // Seed from the caches so a recreated cell shows
+        // the icon immediately instead of flashing
+        // placeholder: thumbnail tier, then the disk
+        // seed (a stored icon decodes synchronously),
+        // so even a cold start paints cached icons on
+        // the first frame.
         _image = State(initialValue: LCSourceIconThumbnailCache.shared.cachedThumbnail(for: url, targetPointSize: targetPointSize)
-            ?? LCSourceIconCache.shared.cachedImage(for: url))
+            ?? LCSourceIconCache.shared.seedImage(for: url, targetPointSize: targetPointSize))
     }
 
     var body: some View {
@@ -4445,6 +4467,12 @@ struct SourceIconView: View {
         if let thumbnail = LCSourceIconThumbnailCache.shared.cachedThumbnail(for: url, targetPointSize: targetPointSize) {
             image = thumbnail
             return
+        }
+        if let seeded = LCSourceIconCache.shared.seedImage(for: url, targetPointSize: targetPointSize) {
+            image = seeded
+            // The seed paints now; the async path below
+            // still runs so a stale icon revalidates
+            // behind the scenes and swaps in if changed.
         }
         LCSourceIconCache.shared.icon(for: url, sourceURL: sourceURL) { loaded in
             // Rows recycle: only take the icon if this view

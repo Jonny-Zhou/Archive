@@ -21,6 +21,12 @@ final class LCAppBannerRootView: UIView {
 
     let runControl = LCAppBannerRunControl()
 
+    /// VoiceOver activation (double-tap with VoiceOver
+    /// on): launches the app, as a tap does.
+    var onActivate: (() -> Void)?
+
+    private(set) var layout: LCAppBannerLayout = .banner
+
     private let visualBackgroundView = UIView()
     private let iconImageView = UIImageView()
     private let nameLabel = UILabel()
@@ -35,8 +41,35 @@ final class LCAppBannerRootView: UIView {
     private let nameStack = UIStackView()
     private let detailStack = UIStackView()
 
+    // Grid layout's own name and badges: the banner's
+    // detail stack is a left-aligned column and can't
+    // double as the centered grid caption.
+    private let gridNameLabel = UILabel()
+    private let gridSharedBadge = LCAppBannerBadgeView(symbolName: "arrowshape.turn.up.left.fill")
+    private let gridJitBadge = LCAppBannerBadgeView(symbolName: "bolt.fill")
+    private let gridLockBadge = LCAppBannerBadgeView(symbolName: "lock.fill")
+    private let gridBit32Badge = LCAppBannerBadgeView(text: "32")
+    private let gridBadgeStack = UIStackView()
+
+    /// Signing state in card/grid layouts, where the
+    /// run control (with its progress) is hidden: a
+    /// dimmed icon with a spinner, as the banner's
+    /// progress capsule reads at a glance.
+    private let signingOverlayView = UIView()
+    private let signingIndicator = UIActivityIndicatorView(style: .medium)
+
+    private var bannerConstraints: [NSLayoutConstraint] = []
+    private var cardConstraints: [NSLayoutConstraint] = []
+    private var gridConstraints: [NSLayoutConstraint] = []
+
     override var intrinsicContentSize: CGSize {
-        CGSize(width: UIView.noIntrinsicMetric, height: Self.bannerHeight)
+        CGSize(width: UIView.noIntrinsicMetric, height: layout.height)
+    }
+
+    override func accessibilityActivate() -> Bool {
+        guard let onActivate else { return false }
+        onActivate()
+        return true
     }
 
     override init(frame: CGRect) {
@@ -99,18 +132,61 @@ final class LCAppBannerRootView: UIView {
         detailStack.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         detailStack.isAccessibilityElement = true
 
+        gridNameLabel.translatesAutoresizingMaskIntoConstraints = false
+        gridNameLabel.font = .systemFont(ofSize: 11)
+        gridNameLabel.textColor = .label
+        gridNameLabel.textAlignment = .center
+        gridNameLabel.numberOfLines = 2
+        gridNameLabel.lineBreakMode = .byTruncatingTail
+        gridNameLabel.isAccessibilityElement = false
+
+        gridBadgeStack.translatesAutoresizingMaskIntoConstraints = false
+        gridBadgeStack.axis = .horizontal
+        gridBadgeStack.alignment = .center
+        gridBadgeStack.spacing = 4
+        gridBadgeStack.addArrangedSubview(gridSharedBadge)
+        gridBadgeStack.addArrangedSubview(gridJitBadge)
+        gridBadgeStack.addArrangedSubview(gridBit32Badge)
+        gridBadgeStack.addArrangedSubview(gridLockBadge)
+        gridBadgeStack.isAccessibilityElement = false
+
+        signingOverlayView.translatesAutoresizingMaskIntoConstraints = false
+        signingOverlayView.backgroundColor = UIColor.black.withAlphaComponent(0.35)
+        signingOverlayView.layer.cornerCurve = .continuous
+        signingOverlayView.isUserInteractionEnabled = false
+        signingOverlayView.isHidden = true
+        signingIndicator.translatesAutoresizingMaskIntoConstraints = false
+        signingIndicator.color = .white
+        signingIndicator.hidesWhenStopped = true
+        signingOverlayView.addSubview(signingIndicator)
+
         runControl.translatesAutoresizingMaskIntoConstraints = false
         addSubview(visualBackgroundView)
         addSubview(iconImageView)
         addSubview(detailStack)
+        addSubview(gridNameLabel)
+        addSubview(gridBadgeStack)
+        addSubview(signingOverlayView)
         addSubview(runControl)
 
+        // Always-on: the background fills the cell, the
+        // signing overlay hugs the icon, the spinner
+        // centers in it.
         NSLayoutConstraint.activate([
             visualBackgroundView.leadingAnchor.constraint(equalTo: leadingAnchor),
             visualBackgroundView.trailingAnchor.constraint(equalTo: trailingAnchor),
             visualBackgroundView.topAnchor.constraint(equalTo: topAnchor),
             visualBackgroundView.bottomAnchor.constraint(equalTo: bottomAnchor),
 
+            signingOverlayView.leadingAnchor.constraint(equalTo: iconImageView.leadingAnchor),
+            signingOverlayView.trailingAnchor.constraint(equalTo: iconImageView.trailingAnchor),
+            signingOverlayView.topAnchor.constraint(equalTo: iconImageView.topAnchor),
+            signingOverlayView.bottomAnchor.constraint(equalTo: iconImageView.bottomAnchor),
+            signingIndicator.centerXAnchor.constraint(equalTo: signingOverlayView.centerXAnchor),
+            signingIndicator.centerYAnchor.constraint(equalTo: signingOverlayView.centerYAnchor)
+        ])
+
+        bannerConstraints = [
             iconImageView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
             iconImageView.centerYAnchor.constraint(equalTo: centerYAnchor),
             iconImageView.widthAnchor.constraint(equalToConstant: 60),
@@ -124,7 +200,86 @@ final class LCAppBannerRootView: UIView {
             runControl.centerYAnchor.constraint(equalTo: centerYAnchor),
             runControl.widthAnchor.constraint(equalToConstant: 70),
             runControl.heightAnchor.constraint(equalToConstant: 32)
-        ])
+        ]
+
+        cardConstraints = [
+            iconImageView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            iconImageView.centerYAnchor.constraint(equalTo: centerYAnchor),
+            iconImageView.widthAnchor.constraint(equalToConstant: 46),
+            iconImageView.heightAnchor.constraint(equalToConstant: 46),
+
+            detailStack.leadingAnchor.constraint(equalTo: iconImageView.trailingAnchor, constant: 8),
+            detailStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            detailStack.centerYAnchor.constraint(equalTo: centerYAnchor)
+        ]
+
+        applyLayout(.banner)
+    }
+
+    /// Switches the cell's arrangement. Constraint
+    /// sets are swapped whole; the grid set is rebuilt
+    /// per column count (the icon size differs).
+    func setLayout(_ newLayout: LCAppBannerLayout) {
+        guard newLayout != layout else { return }
+        applyLayout(newLayout)
+    }
+
+    private func applyLayout(_ newLayout: LCAppBannerLayout) {
+        layout = newLayout
+        NSLayoutConstraint.deactivate(bannerConstraints + cardConstraints + gridConstraints)
+        gridConstraints = []
+
+        switch newLayout {
+        case .banner:
+            NSLayoutConstraint.activate(bannerConstraints)
+            layer.cornerRadius = 22
+            clipsToBounds = true
+            visualBackgroundView.isHidden = false
+            detailStack.isHidden = false
+            gridNameLabel.isHidden = true
+            gridBadgeStack.isHidden = true
+            iconImageView.layer.cornerRadius = 16
+            isAccessibilityElement = false
+        case .card:
+            NSLayoutConstraint.activate(cardConstraints)
+            layer.cornerRadius = 18
+            clipsToBounds = true
+            visualBackgroundView.isHidden = false
+            detailStack.isHidden = false
+            gridNameLabel.isHidden = true
+            gridBadgeStack.isHidden = true
+            iconImageView.layer.cornerRadius = 12
+            isAccessibilityElement = true
+            accessibilityTraits = .button
+        case .grid:
+            let iconSize = newLayout.iconSize
+            gridConstraints = [
+                iconImageView.topAnchor.constraint(equalTo: topAnchor),
+                iconImageView.centerXAnchor.constraint(equalTo: centerXAnchor),
+                iconImageView.widthAnchor.constraint(equalToConstant: iconSize),
+                iconImageView.heightAnchor.constraint(equalToConstant: iconSize),
+
+                gridNameLabel.topAnchor.constraint(equalTo: iconImageView.bottomAnchor, constant: 5),
+                gridNameLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
+                gridNameLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2),
+
+                gridBadgeStack.topAnchor.constraint(equalTo: gridNameLabel.bottomAnchor, constant: 3),
+                gridBadgeStack.centerXAnchor.constraint(equalTo: centerXAnchor)
+            ]
+            NSLayoutConstraint.activate(gridConstraints)
+            layer.cornerRadius = 0
+            clipsToBounds = false
+            visualBackgroundView.isHidden = true
+            detailStack.isHidden = true
+            gridNameLabel.isHidden = false
+            gridBadgeStack.isHidden = false
+            iconImageView.layer.cornerRadius = iconSize * 0.22
+            isAccessibilityElement = true
+            accessibilityTraits = .button
+        }
+        signingOverlayView.layer.cornerRadius = iconImageView.layer.cornerRadius
+        invalidateIntrinsicContentSize()
+        setNeedsLayout()
     }
 
     private func configureLabel(_ label: UILabel, font: UIFont) {
@@ -153,9 +308,11 @@ final class LCAppBannerRootView: UIView {
         versionLabel.textColor = textColor
         remarkLabel.text = model.uiRemark
         remarkLabel.textColor = textColor.withAlphaComponent(0.8)
-        remarkLabel.isHidden = model.uiRemark.isEmpty
+        remarkLabel.isHidden = model.uiRemark.isEmpty || layout == .card
         containerLabel.text = model.uiSelectedContainer?.name ?? "lc.appBanner.noDataFolder".loc
         containerLabel.textColor = textColor
+        containerLabel.isHidden = layout == .card
+        gridNameLabel.text = model.displayName
 
         sharedBadge.isHidden = !model.uiIsShared
         sharedBadge.backgroundColor = Self.badgeColor
@@ -165,16 +322,41 @@ final class LCAppBannerRootView: UIView {
         lockBadge.backgroundColor = Self.badgeColor
         bit32Badge.isHidden = !model.uiIs32bit
         bit32Badge.backgroundColor = Self.bit32BadgeColor
+        gridSharedBadge.isHidden = sharedBadge.isHidden
+        gridSharedBadge.backgroundColor = Self.badgeColor
+        gridJitBadge.isHidden = jitBadge.isHidden
+        gridJitBadge.backgroundColor = Self.jitBadgeColor
+        gridLockBadge.isHidden = lockBadge.isHidden
+        gridLockBadge.backgroundColor = Self.badgeColor
+        gridBit32Badge.isHidden = bit32Badge.isHidden
+        gridBit32Badge.backgroundColor = Self.bit32BadgeColor
+        if case .grid = layout {
+            gridBadgeStack.isHidden = gridSharedBadge.isHidden && gridJitBadge.isHidden
+                && gridLockBadge.isHidden && gridBit32Badge.isHidden
+        }
 
         visualBackgroundView.backgroundColor = dynamicColors
             ? mainColor.withAlphaComponent(0.5)
             : Self.bannerBackground
+
+        // Tap launches in every layout, so the run
+        // capsule only shows while signing, as the
+        // progress readout. Card and grid layouts mark
+        // signing on the icon instead.
+        let isSigning = model.isSigningInProgress
         runControl.update(
             color: accentColor,
-            isSigning: model.isSigningInProgress,
+            isSigning: isSigning,
             progress: model.signProgress,
             isEnabled: !model.isAppRunning
         )
+        runControl.isHidden = layout != .banner || !isSigning
+        signingOverlayView.isHidden = layout == .banner || !isSigning
+        if isSigning {
+            signingIndicator.startAnimating()
+        } else {
+            signingIndicator.stopAnimating()
+        }
 
         var accessibilityParts = [model.displayName, "\(model.version) - \(model.bundleIdentifier)"]
         if !model.uiRemark.isEmpty {
@@ -182,6 +364,7 @@ final class LCAppBannerRootView: UIView {
         }
         accessibilityParts.append(model.uiSelectedContainer?.name ?? "lc.appBanner.noDataFolder".loc)
         detailStack.accessibilityLabel = accessibilityParts.joined(separator: ", ")
+        accessibilityLabel = accessibilityParts.joined(separator: ", ")
     }
 
     private static func extractMainHueColor(appInfo: LCAppInfo, icon: UIImage, darkModeIcon: Bool) -> UIColor {
@@ -415,4 +598,3 @@ final class LCAppBannerRunControl: UIControl {
         setNeedsLayout()
     }
 }
-

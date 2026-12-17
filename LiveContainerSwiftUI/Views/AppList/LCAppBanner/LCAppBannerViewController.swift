@@ -11,6 +11,7 @@ struct LCAppBannerConfiguration {
     let model: LCAppModel
     let dynamicColors: Bool
     let darkModeIcon: Bool
+    var layout: LCAppBannerLayout = .banner
 }
 
 
@@ -38,14 +39,28 @@ final class LCAppBannerViewController: UIViewController, UIContextMenuInteractio
     override func viewDidLoad() {
         super.viewDidLoad()
 
-        preferredContentSize = CGSize(width: 0, height: LCAppBannerRootView.bannerHeight)
+        preferredContentSize = CGSize(width: 0, height: configuration.layout.height)
         bannerView.runControl.addTarget(self, action: #selector(runButtonTapped), for: .touchUpInside)
         bannerView.addInteraction(UIContextMenuInteraction(delegate: self))
+        bannerView.onActivate = { [weak self] in
+            self?.runButtonTapped()
+        }
 
-        let doubleTapGesture = UITapGestureRecognizer(target: self, action: #selector(bannerDoubleTapped))
-        doubleTapGesture.numberOfTapsRequired = 2
-        doubleTapGesture.cancelsTouchesInView = false
-        bannerView.addGestureRecognizer(doubleTapGesture)
+        // A tap anywhere on the cell launches the app
+        // (every 显示模式 layout); the long-press
+        // context menu carries settings and the rest.
+        // A zero-duration long press stands in for a
+        // tap recognizer so the press length is known:
+        // only a short press launches, a long one is
+        // the context menu's. It doesn't cancel
+        // touches, so scrolling is unaffected, and
+        // movement past the slop fails it (a scroll
+        // never launches).
+        let tapGesture = UILongPressGestureRecognizer(target: self, action: #selector(bannerPressed(_:)))
+        tapGesture.minimumPressDuration = 0
+        tapGesture.allowableMovement = 10
+        tapGesture.cancelsTouchesInView = false
+        bannerView.addGestureRecognizer(tapGesture)
     }
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
@@ -62,18 +77,22 @@ final class LCAppBannerViewController: UIViewController, UIContextMenuInteractio
     func update(
         model: LCAppModel,
         dynamicColors: Bool,
-        darkModeIcon: Bool
+        darkModeIcon: Bool,
+        layout: LCAppBannerLayout = .banner
     ) {
         loadViewIfNeeded()
         configuration = LCAppBannerConfiguration(
             model: model,
             dynamicColors: dynamicColors,
-            darkModeIcon: darkModeIcon
+            darkModeIcon: darkModeIcon,
+            layout: layout
         )
         refreshView()
     }
 
     private func refreshView() {
+        bannerView.setLayout(configuration.layout)
+        preferredContentSize = CGSize(width: 0, height: configuration.layout.height)
         bannerView.update(
             model: configuration.model,
             appInfo: configuration.model.appInfo,
@@ -83,12 +102,37 @@ final class LCAppBannerViewController: UIViewController, UIContextMenuInteractio
         )
     }
 
-    @objc private func bannerDoubleTapped(_ gestureRecognizer: UITapGestureRecognizer) {
-        let location = gestureRecognizer.location(in: bannerView.runControl)
-        guard !bannerView.runControl.bounds.contains(location) else {
-            return
+    /// When the current press began, for the tap
+    /// length check in bannerPressed.
+    private var pressBeganAt: TimeInterval = 0
+    /// When the context menu last asked for its
+    /// configuration: a press that raised the menu
+    /// must not also launch on release.
+    private var menuConfiguredAt: TimeInterval = 0
+
+    @objc private func bannerPressed(_ gestureRecognizer: UILongPressGestureRecognizer) {
+        switch gestureRecognizer.state {
+        case .began:
+            pressBeganAt = Date().timeIntervalSince1970
+        case .ended:
+            let now = Date().timeIntervalSince1970
+            // A long press belongs to the context menu.
+            guard now - pressBeganAt < 0.4, now - menuConfiguredAt > 0.5 else {
+                return
+            }
+            // The run capsule (visible while signing)
+            // keeps its own touch handling; everywhere
+            // else the tap launches.
+            if !bannerView.runControl.isHidden {
+                let location = gestureRecognizer.location(in: bannerView.runControl)
+                guard !bannerView.runControl.bounds.contains(location) else {
+                    return
+                }
+            }
+            runButtonTapped()
+        default:
+            break
         }
-        openSettings()
     }
 
     @objc private func runButtonTapped() {
@@ -226,7 +270,8 @@ final class LCAppBannerViewController: UIViewController, UIContextMenuInteractio
         _ interaction: UIContextMenuInteraction,
         configurationForMenuAtLocation location: CGPoint
     ) -> UIContextMenuConfiguration? {
-        UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+        menuConfiguredAt = Date().timeIntervalSince1970
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
             self?.makeContextMenu()
         }
     }

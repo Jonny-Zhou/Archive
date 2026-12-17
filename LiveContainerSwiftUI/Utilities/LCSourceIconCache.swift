@@ -19,6 +19,7 @@
 //
 
 import CryptoKit
+import ImageIO
 import UIKit
 
 final class LCSourceIconCache {
@@ -63,6 +64,14 @@ final class LCSourceIconCache {
         /// Source URLs whose apps referenced this icon; the
         /// entry is purged when its last source goes away.
         var sourceURLs: [String]
+        /// HTTP validators from the response that stored
+        /// this icon, for conditional revalidation: a
+        /// refresh asks the server "changed?" and only a
+        /// changed icon is downloaded again. Optional so
+        /// indexes written before validators existed
+        /// still decode.
+        var etag: String?
+        var lastModified: String?
     }
 
     private let queue = DispatchQueue(label: "lc.sourceIconCache", qos: .utility)
@@ -129,7 +138,7 @@ final class LCSourceIconCache {
         }
         queue.async { [weak self] in
             guard let self else { return }
-            if let entry = entries[key], let image = loadFromDisk(entry) {
+            if let entry = entries[key], let image = loadFromDisk(key: key, entry: entry) {
                 memory.setObject(image, forKey: key as NSString, cost: Self.decodedCost(image))
                 noteAccess(key: key, sourceURL: sourceURL, hit: true)
                 DispatchQueue.main.async { completion(image) }
@@ -157,6 +166,70 @@ final class LCSourceIconCache {
     func cachedImage(for url: URL?) -> UIImage? {
         guard let url else { return nil }
         return memory.object(forKey: Self.key(for: url) as NSString)
+    }
+
+    /// Synchronous seed for a cell about to draw: memory
+    /// first, then the disk file decoded straight to the
+    /// slot's pixel size. Disk icons are at most 180px
+    /// and a few KB, so the decode is sub-millisecond —
+    /// cheap enough for view creation, and it is what
+    /// keeps a cold start or a return to the Sources
+    /// tab from flashing placeholders while the async
+    /// path catches up. A hit also warms the memory
+    /// tier. Returns nil only when nothing is cached;
+    /// the async icon(for:) path then downloads.
+    func seedImage(for url: URL?, targetPointSize: CGFloat?) -> UIImage? {
+        guard let url else { return nil }
+        let key = Self.key(for: url)
+        if let image = memory.object(forKey: key as NSString) {
+            return image
+        }
+        let fileName: String? = queue.sync { self.entries[key]?.fileName }
+        guard let fileName else { return nil }
+        let path = cacheDirectory.appendingPathComponent(fileName)
+        let maxPixels = Int(min((targetPointSize ?? 60) * 3, Self.maxPixelSize))
+        guard let image = Self.decodeThumbnail(at: path, maxPixels: maxPixels) else {
+            // The file is gone or unreadable (Caches
+            // reclaim): drop the entry so the async
+            // path downloads afresh instead of seeding
+            // misses forever.
+            queue.async { [weak self] in
+                guard let self, let entry = entries[key] else { return }
+                entries[key] = nil
+                totalBytes -= entry.byteCount
+                indexDirty = true
+            }
+            return nil
+        }
+        memory.setObject(image, forKey: key as NSString, cost: Self.decodedCost(image))
+        queue.async { [weak self] in
+            self?.noteAccess(key: key, sourceURL: nil, hit: true)
+        }
+        return image
+    }
+
+    /// Conditional revalidation for the given icons,
+    /// whatever their age: the server answers 304 for
+    /// an unchanged icon (the cached copy stays, its
+    /// freshness clock resets) and only a changed icon
+    /// downloads. Called when sources refresh, so a
+    /// source that swapped its icon shows the new one
+    /// without every visit refetching every icon.
+    func revalidate(urls: [URL]) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            for url in urls {
+                let key = Self.key(for: url)
+                guard entries[key] != nil, inFlight[key] == nil else {
+                    if entries[key] == nil {
+                        icon(for: url, sourceURL: nil, priority: false) { _ in }
+                    }
+                    continue
+                }
+                inFlight[key] = []
+                download(key: key, candidates: Self.candidates(for: url), attempt: 0, priority: false)
+            }
+        }
     }
 
     /// Async form of icon(for:sourceURL:completion:), for
@@ -273,17 +346,53 @@ final class LCSourceIconCache {
             semaphore.wait()
             var request = URLRequest(url: url)
             request.setValue("LiveContainer", forHTTPHeaderField: "User-Agent")
+            // Conditional revalidation when this icon is
+            // already stored: unchanged icons answer 304
+            // and cost no download.
+            let validators: (etag: String?, lastModified: String?) = queue.sync {
+                (self.entries[key]?.etag, self.entries[key]?.lastModified)
+            }
+            if let etag = validators.etag {
+                request.setValue(etag, forHTTPHeaderField: "If-None-Match")
+            }
+            if let lastModified = validators.lastModified {
+                request.setValue(lastModified, forHTTPHeaderField: "If-Modified-Since")
+            }
             let task = session.dataTask(with: request) { [weak self] data, response, error in
                 guard let self else { return }
                 semaphore.signal()
                 if !priority { prefetchSemaphore.signal() }
-                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                let httpResponse = response as? HTTPURLResponse
+                let status = httpResponse?.statusCode ?? 0
+                if status == 304 {
+                    // Unchanged: keep the stored icon,
+                    // restart its freshness clock, and
+                    // hand waiters the disk copy.
+                    queue.async { [weak self] in
+                        guard let self else { return }
+                        if var entry = entries[key] {
+                            entry.storedAt = Date().timeIntervalSince1970
+                            entries[key] = entry
+                            indexDirty = true
+                            saveIndexIfNeeded()
+                            if let image = loadFromDisk(key: key, entry: entry) {
+                                memory.setObject(image, forKey: key as NSString, cost: Self.decodedCost(image))
+                                finish(key: key, image: image)
+                                return
+                            }
+                        }
+                        finish(key: key, image: nil)
+                    }
+                    return
+                }
                 if let data, error == nil, status == 200 || status == 0,
                    let image = UIImage(data: data) {
                     if url.scheme?.lowercased() == "https", candidates.count > 1 {
                         queue.async { [weak self] in self?.upgradeCount += 1 }
                     }
-                    store(image, key: key, url: url)
+                    store(image, key: key, url: url,
+                          etag: httpResponse?.value(forHTTPHeaderField: "ETag"),
+                          lastModified: httpResponse?.value(forHTTPHeaderField: "Last-Modified"))
                     return
                 }
                 let permanent = status == 404 || status == 410
@@ -323,7 +432,7 @@ final class LCSourceIconCache {
 
     /// Downscales, re-encodes, stores, evicts, and completes
     /// everyone waiting on this key.
-    private func store(_ image: UIImage, key: String, url: URL) {
+    private func store(_ image: UIImage, key: String, url: URL, etag: String? = nil, lastModified: String? = nil) {
         queue.async { [weak self] in
             guard let self else { return }
             let scaled = Self.downscaled(image)
@@ -354,7 +463,8 @@ final class LCSourceIconCache {
             }
             let now = Date().timeIntervalSince1970
             var entry = Entry(url: url.absoluteString, fileName: fileName, byteCount: data.count,
-                              storedAt: now, lastAccessAt: now, sourceURLs: entries[key]?.sourceURLs ?? [])
+                              storedAt: now, lastAccessAt: now, sourceURLs: entries[key]?.sourceURLs ?? [],
+                              etag: etag, lastModified: lastModified)
             if entry.sourceURLs.isEmpty {
                 entry.sourceURLs = []
             }
@@ -433,17 +543,37 @@ final class LCSourceIconCache {
         }
     }
 
-    private func loadFromDisk(_ entry: Entry) -> UIImage? {
+    private func loadFromDisk(key: String, entry: Entry) -> UIImage? {
         let path = cacheDirectory.appendingPathComponent(entry.fileName)
         guard let data = try? Data(contentsOf: path) else {
             // The system reclaimed the file (Caches): drop
             // the entry and let the caller download again.
-            entries[Self.key(for: URL(string: entry.url) ?? URL(fileURLWithPath: entry.url))] = nil
+            // The key is the caller's — recomputing it
+            // from entry.url misses whenever the stored
+            // URL is the https-upgraded candidate, which
+            // left the dead entry (and its bytes) behind.
+            entries[key] = nil
             totalBytes -= entry.byteCount
             indexDirty = true
             return nil
         }
         return UIImage(data: data)
+    }
+
+    /// Decodes a stored icon file straight to at most
+    /// maxPixels on a side via ImageIO, which reads
+    /// just enough of the file for the thumbnail.
+    private static func decodeThumbnail(at path: URL, maxPixels: Int) -> UIImage? {
+        guard let source = CGImageSourceCreateWithURL(path as CFURL, nil) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceThumbnailMaxPixelSize: max(1, maxPixels),
+            kCGImageSourceCreateThumbnailWithTransform: true
+        ]
+        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+            return nil
+        }
+        return UIImage(cgImage: cgImage)
     }
 
     private func loadIndex() {

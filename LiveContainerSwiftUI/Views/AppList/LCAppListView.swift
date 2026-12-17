@@ -36,6 +36,51 @@ struct AppReplaceOption : Hashable {
     var appToReplace: LCAppModel?
 }
 
+/// The Apps tab's 显示模式： how densely installed
+/// apps are laid out. Every mode launches on tap and
+/// keeps the long-press menu; only the density (and
+/// the grid icon size, medium for the column count)
+/// differs.
+enum LCAppDisplayMode: String, CaseIterable {
+    case list1
+    case list2
+    case grid3
+    case grid4
+    case grid5
+
+    var columns: Int {
+        switch self {
+        case .list1: return 1
+        case .list2: return 2
+        case .grid3: return 3
+        case .grid4: return 4
+        case .grid5: return 5
+        }
+    }
+
+    var titleKey: String {
+        "lc.appList.displayMode.\(rawValue)"
+    }
+
+    var systemImage: String {
+        switch self {
+        case .list1: return "list.bullet"
+        case .list2: return "rectangle.grid.2x2"
+        case .grid3: return "square.grid.2x2"
+        case .grid4: return "square.grid.3x3"
+        case .grid5: return "square.grid.3x3.fill"
+        }
+    }
+
+    var bannerLayout: LCAppBannerLayout {
+        switch self {
+        case .list1: return .banner
+        case .list2: return .card
+        case .grid3, .grid4, .grid5: return .grid(columns: columns)
+        }
+    }
+}
+
 struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     @State var didAppear = false
     // ipa choosing stuff
@@ -86,6 +131,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     
     @AppStorage("LCMultitaskMode", store: LCUtils.appGroupUserDefault) var multitaskMode: MultitaskMode = .virtualWindow
     @AppStorage("darkModeIcon", store: LCUtils.appGroupUserDefault) private var darkModeIcon = false
+    @AppStorage("LCAppDisplayMode", store: LCUtils.appGroupUserDefault) var displayMode: LCAppDisplayMode = .grid4
     
     @State private var isViewAppeared = false
     
@@ -125,6 +171,51 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     init() {
         _installOptions = State(initialValue: [])
     }
+
+    /// The app cells in the chosen 显示模式. Locked
+    /// (hidden, not yet authenticated) apps render as
+    /// skeletons in the same density.
+    @ViewBuilder
+    private func appCells(_ apps: [LCAppModel], locked: Bool) -> some View {
+        switch displayMode {
+        case .list1:
+            LazyVStack(spacing: 12) {
+                ForEach(apps, id: \.self) { app in
+                    if locked {
+                        LCAppSkeletonBanner()
+                    } else {
+                        LCAppBanner(appModel: app, delegate: self, layout: .banner)
+                    }
+                }
+            }
+        case .list2:
+            LazyVGrid(
+                columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)],
+                spacing: 12
+            ) {
+                ForEach(apps, id: \.self) { app in
+                    if locked {
+                        LCAppSkeletonCell(layout: .card)
+                    } else {
+                        LCAppBanner(appModel: app, delegate: self, layout: .card)
+                    }
+                }
+            }
+        case .grid3, .grid4, .grid5:
+            LazyVGrid(
+                columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: displayMode.columns),
+                spacing: 16
+            ) {
+                ForEach(apps, id: \.self) { app in
+                    if locked {
+                        LCAppSkeletonCell(layout: .grid(columns: displayMode.columns))
+                    } else {
+                        LCAppBanner(appModel: app, delegate: self, layout: .grid(columns: displayMode.columns))
+                    }
+                }
+            }
+        }
+    }
     
     var body: some View {
         NavigationView {
@@ -137,33 +228,31 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 })
                 .hidden()
                 
-                LazyVStack {
-                    ForEach(visiblePendingInstalls) { pending in
-                        pendingInstallBanner(pending)
+                if !visiblePendingInstalls.isEmpty {
+                    LazyVStack(spacing: 12) {
+                        ForEach(visiblePendingInstalls) { pending in
+                            pendingInstallBanner(pending)
+                        }
                     }
-                    ForEach(filteredApps, id: \.self) { app in
-                        LCAppBanner(appModel: app, delegate: self)
-                    }
-                    .transition(.scale)
+                    .padding([.horizontal, .top])
                 }
-                .padding()
-                .animation(searchContext.isTyping ? nil : .easeInOut, value: filteredApps)
+
+                appCells(filteredApps, locked: false)
+                    .padding()
+                    .animation(searchContext.isTyping ? nil : .easeInOut, value: filteredApps)
+                    .animation(.easeInOut, value: displayMode)
 
                 VStack {
                     if LCUtils.appGroupUserDefault.bool(forKey: "LCStrictHiding") {
                         if sharedModel.isHiddenAppUnlocked {
-                            LazyVStack {
+                            VStack(spacing: 12) {
                                 HStack {
                                     Text("lc.appList.hiddenApps".loc)
                                         .font(.system(.title2).bold())
                                     Spacer()
                                 }
-                                
-                                ForEach(filteredHiddenApps, id: \.self) { app in
-                                    LCAppBanner(appModel: app, delegate: self)
-                                }
-                                .transition(.scale)
-                                
+
+                                appCells(filteredHiddenApps, locked: false)
                             }
                             .padding()
                             .transition(.opacity)
@@ -175,23 +264,17 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                             }
                         }
                     } else if sharedModel.hiddenApps.count > 0 {
-                        LazyVStack {
+                        VStack(spacing: 12) {
                             HStack {
                                 Text("lc.appList.hiddenApps".loc)
                                     .font(.system(.title2).bold())
                                 Spacer()
                             }
-                            ForEach(filteredHiddenApps, id: \.self) { app in
-                                if sharedModel.isHiddenAppUnlocked {
-                                    LCAppBanner(appModel: app, delegate: self)
-                                } else {
-                                    LCAppSkeletonBanner()
+                            appCells(filteredHiddenApps, locked: !sharedModel.isHiddenAppUnlocked)
+                                .animation(.easeInOut, value: sharedModel.isHiddenAppUnlocked)
+                                .onTapGesture {
+                                    Task { await authenticateUser() }
                                 }
-                            }
-                            .animation(.easeInOut, value: sharedModel.isHiddenAppUnlocked)
-                            .onTapGesture {
-                                Task { await authenticateUser() }
-                            }
                         }
                         .padding()
                         .animation(searchContext.isTyping ? nil : .easeInOut, value: filteredHiddenApps)
@@ -285,11 +368,18 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                         }
                         if sharedAppSortManager.appSortType == .custom {
                             Divider()
-                            
+
                             Button {
                                 customSortViewPresent = true
                             } label: {
                                 Label("lc.appList.sort.customManage".loc, systemImage: "slider.horizontal.3")
+                            }
+                        }
+                        Divider()
+                        Picker("lc.appList.displayMode".loc, selection: $displayMode) {
+                            ForEach(LCAppDisplayMode.allCases, id: \.self) { mode in
+                                Label(mode.titleKey.loc, systemImage: mode.systemImage)
+                                    .tag(mode)
                             }
                         }
                     } label: {

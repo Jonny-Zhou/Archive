@@ -234,12 +234,14 @@ enum LCFloatingHomeButtonTouchMonitor {
         guard !installed else {
             return
         }
-        installed = true
         guard let original = class_getInstanceMethod(UIWindow.self, #selector(UIWindow.sendEvent(_:))),
               let watch = class_getInstanceMethod(UIWindow.self, #selector(UIWindow.lc_sendEventWatchingForFloatingButton(_:))) else {
+            // Not marked installed: a later show retries
+            // instead of leaving the watch dead for good.
             return
         }
         method_exchangeImplementations(original, watch)
+        installed = true
     }
 }
 
@@ -285,7 +287,25 @@ final class LCFloatingHomeButtonWindow: UIWindow {
     }
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        guard let buttonView, !buttonView.isHidden, buttonView.isUserInteractionEnabled,
+        // Wake observation: this window is the topmost in
+        // the scene, so every touch in the scene is
+        // hit-tested here first. A touch event passing
+        // through counts as screen activity and brings
+        // the button back from its five-second hide —
+        // observed only, the touch still falls through
+        // untouched (nil below). This does not depend on
+        // the sendEvent watch, which stays as the second
+        // net for touches this window never sees.
+        let wasAutoHidden = LCFloatingHomeButtonManager.shared.autoHidden
+        if let event, event.type == .touches {
+            LCFloatingHomeButtonManager.shared.noteScreenTouch()
+        }
+        // The touch that wakes the button only wakes it:
+        // waking re-enables the button's interaction, and
+        // without this the same touch would land on the
+        // button and act as a tap.
+        guard !wasAutoHidden,
+              let buttonView, !buttonView.isHidden, buttonView.isUserInteractionEnabled,
               buttonView.frame.contains(point) else {
             return nil
         }
