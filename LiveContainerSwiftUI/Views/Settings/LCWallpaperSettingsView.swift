@@ -185,10 +185,12 @@ struct LCWallpaperPreview: View {
         }
         .overlay(alignment: .topTrailing) {
             // Plain video only: a Live Photo badges its
-            // resolution alone.
+            // resolution alone. The badge shows the
+            // source frame rate (what the user picked
+            // from), not the transcoded playback rate.
             if wallpaper.mediaType == .video, wallpaper.isCustom,
                !wallpaper.sourceIsLivePhoto,
-               let fps = wallpaper.effectiveVideoFPS {
+               let fps = wallpaper.videoSourceFPS {
                 Text(verbatim: "\(fps)fps")
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(.white)
@@ -198,7 +200,34 @@ struct LCWallpaperPreview: View {
                     .padding(8)
             }
         }
+        .overlay(alignment: .bottomLeading) {
+            // Selected transcode resolution (plain
+            // video only): bottom corners show the
+            // chosen档位 against the originals above.
+            if wallpaper.mediaType == .video, wallpaper.isCustom,
+               !wallpaper.sourceIsLivePhoto {
+                Text(verbatim: "\(wallpaper.videoResolution)P")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(Color.black.opacity(0.45)))
+                    .padding(8)
+            }
+        }
         .overlay(alignment: .bottomTrailing) {
+            if wallpaper.mediaType == .video, wallpaper.isCustom,
+               !wallpaper.sourceIsLivePhoto {
+                Text(verbatim: "\(wallpaper.videoFPS)Hz")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(Color.black.opacity(0.45)))
+                    .padding(8)
+            }
+        }
+        .overlay {
             if wallpaper.mediaType == .video, wallpaper.isCustom {
                 Button {
                     isPlayingPreview.toggle()
@@ -206,10 +235,9 @@ struct LCWallpaperPreview: View {
                     Image(systemName: isPlayingPreview ? "pause.fill" : "play.fill")
                         .font(.caption)
                         .foregroundStyle(.white)
-                        .padding(6)
+                        .padding(8)
                         .background(Circle().fill(Color.black.opacity(0.45)))
                 }
-                .padding(8)
             }
         }
         .onDisappear {

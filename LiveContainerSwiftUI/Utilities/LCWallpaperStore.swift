@@ -1106,7 +1106,13 @@ enum LCWallpaperFile {
         guard savedType == .video, let video = savedVideoURL else {
             return LCWallpaperLoaded(image: image, videoURL: nil)
         }
-        return LCWallpaperLoaded(image: image, videoURL: video, sourceFPS: LCWallpaperVideo.sourceFrameRate(of: video), videoPixelSize: LCWallpaperVideo.pixelSize(of: video))
+        // Badge specs describe the SOURCE video, not
+        // the transcoded file: read the kept original
+        // when there is one (its track size and
+        // nominal frame rate), falling back to the
+        // stored video.
+        let specsURL = savedOriginalURL ?? video
+        return LCWallpaperLoaded(image: image, videoURL: video, sourceFPS: LCWallpaperVideo.sourceFrameRate(of: specsURL), videoPixelSize: LCWallpaperVideo.pixelSize(of: specsURL))
     }
 
     /// Makes a wallpaper picture from a photo's data: the
