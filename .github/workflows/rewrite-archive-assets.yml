@@ -1,0 +1,24 @@
+name: Rewrite archive asset URLs
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  rewrite:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Rewrite Jonny-Archive URLs to Archive in release JSON assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mkdir work && cd work
+          gh release download archive-lc-3.8.15.33 -p apps_nightly.json -p apps_ss_lc.json
+          gh release download archive-zc-2.0.0.50 -p apps.json
+          sed -i 's|Jonny-Zhou/Jonny-Archive|Jonny-Zhou/Archive|g' apps_nightly.json apps_ss_lc.json apps.json
+          python3 -c "import json; [json.load(open(f)) for f in ['apps_nightly.json','apps_ss_lc.json','apps.json']]; print('json ok')"
+          grep -c 'Jonny-Zhou/Archive' apps_nightly.json apps_ss_lc.json apps.json
+          if grep -q 'Jonny-Archive' apps_nightly.json apps_ss_lc.json apps.json; then echo 'old name remains'; exit 1; fi
+          gh release upload archive-lc-3.8.15.33 apps_nightly.json apps_ss_lc.json --clobber
+          gh release upload archive-zc-2.0.0.50 apps.json --clobber
+          echo done

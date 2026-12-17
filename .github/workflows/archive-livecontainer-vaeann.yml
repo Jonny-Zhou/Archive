@@ -26,7 +26,7 @@ jobs:
         run: |
           set -euo pipefail
           pip install --quiet git-filter-repo
-          DEST="https://x-access-token:${GH_TOKEN}@github.com/Jonny-Zhou/Jonny-Archive.git"
+          DEST="https://x-access-token:${GH_TOKEN}@github.com/Jonny-Zhou/Archive.git"
 
           git init --bare src.git; cd src.git
           git remote add vaeann https://github.com/vaeann/LiveContainer.git

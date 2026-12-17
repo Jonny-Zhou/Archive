@@ -26,7 +26,7 @@ jobs:
         run: |
           set -euo pipefail
           pip install --quiet git-filter-repo
-          DEST="https://x-access-token:${GH_TOKEN}@github.com/Jonny-Zhou/Jonny-Archive.git"
+          DEST="https://x-access-token:${GH_TOKEN}@github.com/Jonny-Zhou/Archive.git"
 
           git clone --bare https://github.com/Jonny-Zhou/zContainer.git src.git
           cd src.git
