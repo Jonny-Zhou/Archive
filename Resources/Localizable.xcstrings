@@ -10100,6 +10100,29 @@
     }
    }
   },
+  "lc.sources.error.fetchFailed": {
+   "extractionState": "stale",
+   "localizations": {
+    "en": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Couldn't load the source."
+     }
+    },
+    "zh-Hans": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "源加载失败。"
+     }
+    },
+    "zh-Hant": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "來源載入失敗。"
+     }
+    }
+   }
+  },
   "lc.sources.error.invalidUrl": {
    "extractionState": "stale",
    "localizations": {

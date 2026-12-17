@@ -311,6 +311,200 @@ struct AltStoreSource: Identifiable, Hashable {
     }
 }
 
+/// Persisted form of a decoded source: the same
+/// fields the loader builds, with tint colors as
+/// hex strings, so a source reopens from a binary
+/// plist read instead of a full JSON decode (the
+/// aggregate source's decode alone cost seconds
+/// on every cold open). Written after each
+/// successful decode, trusted only while its
+/// payload hash matches the cache meta.
+private struct LCSourceModelSnapshot: Codable {
+    struct Version: Codable {
+        var id: UUID
+        var version: String
+        var buildVersion: String?
+        var releaseDate: Date?
+        var localizedDescription: String?
+        var downloadURL: URL
+        var size: Int64?
+    }
+
+    struct App: Codable {
+        var id: UUID
+        var name: String
+        var bundleIdentifier: String
+        var developerName: String?
+        var subtitle: String?
+        var description: String?
+        var iconURL: URL?
+        var tintHex: String?
+        var website: URL?
+        var size: Int64?
+        var screenshots: [URL]
+        var versions: [Version]
+        var latestVersionID: UUID?
+        var isBeta: Bool
+        var versionString: String?
+        var fallbackReleaseDate: Date?
+        var fallbackSize: Int64?
+        var isLocked: Bool
+        var searchHaystack: String
+        var displaySizeText: String?
+        var displayDateText: String?
+        var versionSizeText: String
+        var shortDateText: String?
+        var cardIntroText: String
+    }
+
+    var id: UUID
+    var contentHash: Int
+    var name: String
+    var identifier: String?
+    var subtitle: String?
+    var description: String?
+    var iconURL: URL?
+    var headerURL: URL?
+    var tintHex: String?
+    var website: URL?
+    var unlockURL: URL?
+    var apps: [App]
+    var firstAppIconURL: URL?
+
+    init(source: AltStoreSource) {
+        id = source.id
+        contentHash = source.contentHash
+        name = source.name
+        identifier = source.identifier
+        subtitle = source.subtitle
+        description = source.description
+        iconURL = source.iconURL
+        headerURL = source.headerURL
+        tintHex = Self.hexString(source.tintColor)
+        website = source.website
+        unlockURL = source.unlockURL
+        firstAppIconURL = source.firstAppIconURL
+        apps = source.apps.map { app in
+            App(
+                id: app.id,
+                name: app.name,
+                bundleIdentifier: app.bundleIdentifier,
+                developerName: app.developerName,
+                subtitle: app.subtitle,
+                description: app.description,
+                iconURL: app.iconURL,
+                tintHex: Self.hexString(app.tintColor),
+                website: app.website,
+                size: app.size,
+                screenshots: app.screenshots,
+                versions: app.versions.map {
+                    Version(
+                        id: $0.id,
+                        version: $0.version,
+                        buildVersion: $0.buildVersion,
+                        releaseDate: $0.releaseDate,
+                        localizedDescription: $0.localizedDescription,
+                        downloadURL: $0.downloadURL,
+                        size: $0.size
+                    )
+                },
+                latestVersionID: app.latestVersion?.id,
+                isBeta: app.isBeta,
+                versionString: app.versionString,
+                fallbackReleaseDate: app.fallbackReleaseDate,
+                fallbackSize: app.fallbackSize,
+                isLocked: app.isLocked,
+                searchHaystack: app.searchHaystack,
+                displaySizeText: app.displaySizeText,
+                displayDateText: app.displayDateText,
+                versionSizeText: app.versionSizeText,
+                shortDateText: app.shortDateText,
+                cardIntroText: app.cardIntroText
+            )
+        }
+    }
+
+    func makeSource() -> AltStoreSource {
+        AltStoreSource(
+            id: id,
+            contentHash: contentHash,
+            name: name,
+            identifier: identifier,
+            subtitle: subtitle,
+            description: description,
+            iconURL: iconURL,
+            headerURL: headerURL,
+            tintColor: tintHex.flatMap { Color(hexString: $0) },
+            website: website,
+            unlockURL: unlockURL,
+            apps: apps.map { app in
+                let versions = app.versions.map {
+                    AltStoreSourceAppVersion(
+                        id: $0.id,
+                        version: $0.version,
+                        buildVersion: $0.buildVersion,
+                        releaseDate: $0.releaseDate,
+                        localizedDescription: $0.localizedDescription,
+                        downloadURL: $0.downloadURL,
+                        size: $0.size
+                    )
+                }
+                return AltStoreSourceApp(
+                    id: app.id,
+                    name: app.name,
+                    bundleIdentifier: app.bundleIdentifier,
+                    developerName: app.developerName,
+                    subtitle: app.subtitle,
+                    description: app.description,
+                    iconURL: app.iconURL,
+                    tintColor: app.tintHex.flatMap { Color(hexString: $0) },
+                    website: app.website,
+                    size: app.size,
+                    screenshots: app.screenshots,
+                    versions: versions,
+                    latestVersion: versions.first { $0.id == app.latestVersionID },
+                    isBeta: app.isBeta,
+                    versionString: app.versionString,
+                    fallbackReleaseDate: app.fallbackReleaseDate,
+                    fallbackSize: app.fallbackSize,
+                    isLocked: app.isLocked,
+                    searchHaystack: app.searchHaystack,
+                    displaySizeText: app.displaySizeText,
+                    displayDateText: app.displayDateText,
+                    versionSizeText: app.versionSizeText,
+                    shortDateText: app.shortDateText,
+                    cardIntroText: app.cardIntroText
+                )
+            },
+            firstAppIconURL: firstAppIconURL
+        )
+    }
+
+    private static func hexString(_ color: Color?) -> String? {
+        guard let color else { return nil }
+        var red: CGFloat = 0
+        var green: CGFloat = 0
+        var blue: CGFloat = 0
+        var alpha: CGFloat = 0
+        let uiColor = UIColor(color)
+        if uiColor.getRed(&red, green: &green, blue: &blue, alpha: &alpha) {
+            return String(
+                format: "%02X%02X%02X%02X",
+                Int((red * 255).rounded()),
+                Int((green * 255).rounded()),
+                Int((blue * 255).rounded()),
+                Int((alpha * 255).rounded())
+            )
+        }
+        var white: CGFloat = 0
+        if uiColor.getWhite(&white, alpha: &alpha) {
+            let value = Int((white * 255).rounded())
+            return String(format: "%02X%02X%02X%02X", value, value, value, Int((alpha * 255).rounded()))
+        }
+        return nil
+    }
+}
+
 /// One listing of an app in one source. When the same
 /// app is listed by several sources (or twice by one),
 /// the flat categories merge the listings into a
@@ -1272,6 +1466,16 @@ final class AltStoreSourcesViewModel: ObservableObject {
         var fetchedAt: TimeInterval = 0
         var sha256: String = ""
         var udidFingerprint: String = ""
+        /// Payload hash the persisted decoded-model
+        /// snapshot was built from; the snapshot is
+        /// only trusted while it matches `sha256`.
+        var modelSha256: String?
+        /// Host of the route that last won the fetch
+        /// race (primary vs jsDelivr mirror). The
+        /// stored validators belong to this route —
+        /// they are only replayed when the same
+        /// route leads the next fetch.
+        var lastRouteHost: String?
     }
 
     /// Built-in source （热门软件合集， Ann's AltSource
@@ -1356,25 +1560,38 @@ final class AltStoreSourcesViewModel: ObservableObject {
         )
     }
     
+    @MainActor
     func refreshSource(_ item: SourceItem) async {
         await refreshSource(url: item.url, force: true)
     }
 
+    @MainActor
     func refreshAllSources() async {
         await refreshAllSources(force: true)
     }
 
+    @MainActor
     func refreshAllSources(force: Bool) async {
         guard !sources.isEmpty else {
             return
         }
         isRefreshingAll = true
-        for url in sources.map({ $0.url }) {
-            await refreshSource(url: url, force: force)
+        // Sources refresh concurrently and publish
+        // independently: a fast source renders while
+        // a slow one is still in flight instead of
+        // the whole page waiting on the slowest.
+        let urls = sources.map { $0.url }
+        await withTaskGroup(of: Void.self) { group in
+            for url in urls {
+                group.addTask { [weak self] in
+                    await self?.refreshSource(url: url, force: force)
+                }
+            }
         }
         isRefreshingAll = false
     }
 
+    @MainActor
     private func refreshSource(url: URL, force: Bool) async {
         guard let index = sources.firstIndex(where: { $0.url == url }) else {
             return
@@ -1401,7 +1618,8 @@ final class AltStoreSourcesViewModel: ObservableObject {
                 from: url,
                 etag: udidChanged ? nil : meta?.etag,
                 lastModified: udidChanged ? nil : meta?.lastModified,
-                force: force || udidChanged
+                force: force || udidChanged,
+                preferredRouteHost: udidChanged ? nil : meta?.lastRouteHost
             )
             guard let sourceIndex = sources.firstIndex(where: { $0.url == url }) else {
                 return
@@ -1424,6 +1642,7 @@ final class AltStoreSourcesViewModel: ObservableObject {
                         $0.etag = newMeta.etag ?? $0.etag
                         $0.lastModified = newMeta.lastModified ?? $0.lastModified
                         $0.udidFingerprint = newMeta.udidFingerprint
+                        $0.lastRouteHost = newMeta.lastRouteHost ?? $0.lastRouteHost
                     }
                     sources[sourceIndex].isLoading = false
                     sources[sourceIndex].error = nil
@@ -1443,6 +1662,10 @@ final class AltStoreSourcesViewModel: ObservableObject {
                 sources[publishIndex].isLoading = false
                 sources[publishIndex].error = nil
                 storeCache(data, meta: newMeta, for: url)
+                // Persist the decoded model so the
+                // next open renders from disk without
+                // re-running the full JSON decode.
+                writeModelSnapshot(decoded, payloadSha256: newMeta.sha256, for: url)
                 revalidateSourceIcon(for: sources[publishIndex])
             }
         } catch {
@@ -1476,20 +1699,40 @@ final class AltStoreSourcesViewModel: ObservableObject {
         let hidden = defaults.array(forKey: hiddenDefaultsKey) as? [String] ?? []
         self.hiddenFromAllURLs = Set(hidden.compactMap { URL(string: $0) })
             .intersection(Set(urls))
-        // Cache decode runs off the main actor: an
-        // 11 MB / 23k-app payload used to hitch the
-        // first Sources visit for up to a second.
+        // Instant open: each source renders from its
+        // persisted decoded-model snapshot (a binary
+        // plist read, no JSON decode on the critical
+        // path), then refreshAllSources revalidates
+        // in the background and swaps in updates
+        // per source. Sources without a snapshot
+        // fall back to decoding the cached payload
+        // off-main — and write a snapshot for next
+        // time. Each source publishes the moment it
+        // is ready; nothing waits for the slowest.
+        let openStarted = Date()
         for url in urls {
-            guard let data = cachedData(for: url) else { continue }
+            let meta = cacheMeta(for: url)
             Task.detached(priority: .userInitiated) { [weak self] in
-                let decodeStarted = Date()
-                guard let decoded = try? AltStoreSourceLoader.decode(from: data, baseURL: url) else {
-                    return
+                guard let self else { return }
+                var decoded: AltStoreSource?
+                var origin = "snapshot"
+                if let snapshot = self.loadModelSnapshot(for: url, meta: meta) {
+                    decoded = snapshot
+                } else if let data = self.cachedData(for: url) {
+                    origin = "cache"
+                    let decodeStarted = Date()
+                    decoded = try? AltStoreSourceLoader.decode(from: data, baseURL: url)
+                    if let decoded {
+                        LCSourcePerfLog.log("decode source=\(decoded.name) origin=cache bytes=\(data.count) ms=\(LCSourcePerfLog.ms(since: decodeStarted)) apps=\(decoded.apps.count)")
+                        if let meta {
+                            self.writeModelSnapshot(decoded, payloadSha256: meta.sha256, for: url)
+                        }
+                    }
                 }
-                LCSourcePerfLog.log("decode source=\(decoded.name) origin=cache bytes=\(data.count) ms=\(LCSourcePerfLog.ms(since: decodeStarted)) apps=\(decoded.apps.count)")
+                guard let decoded else { return }
+                LCSourcePerfLog.log("openpath source=\(decoded.name) origin=\(origin) ms=\(LCSourcePerfLog.ms(since: openStarted)) apps=\(decoded.apps.count)")
                 await MainActor.run {
-                    guard let self,
-                          let index = self.sources.firstIndex(where: { $0.url == url }),
+                    guard let index = self.sources.firstIndex(where: { $0.url == url }),
                           self.sources[index].source == nil else { return }
                     self.sources[index].source = decoded
                     self.sources[index].contentStamp = Date().timeIntervalSince1970
@@ -1600,7 +1843,12 @@ private extension AltStoreSourcesViewModel {
         var total: Int64 = 0
         var entries: [(base: String, size: Int64, fetchedAt: TimeInterval)] = []
         for file in files where file.pathExtension == "json" && !file.lastPathComponent.hasSuffix(".meta.json") {
-            let size = Int64((try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+            var size = Int64((try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+            // The decoded-model snapshot rides with
+            // its payload: counted here, evicted
+            // with it below.
+            let modelFile = directory.appendingPathComponent("\(file.deletingPathExtension().lastPathComponent).model.plist")
+            size += Int64((try? modelFile.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
             total += size
             let base = file.deletingPathExtension().lastPathComponent
             var fetchedAt: TimeInterval = 0
@@ -1618,6 +1866,7 @@ private extension AltStoreSourcesViewModel {
             if entry.base == keptBase { continue }
             try? fileManager.removeItem(at: directory.appendingPathComponent("\(entry.base).json"))
             try? fileManager.removeItem(at: directory.appendingPathComponent("\(entry.base).meta.json"))
+            try? fileManager.removeItem(at: directory.appendingPathComponent("\(entry.base).model.plist"))
             total -= entry.size
         }
     }
@@ -1631,6 +1880,54 @@ private extension AltStoreSourcesViewModel {
         guard let directory = ensureCacheDirectory() else { return nil }
         let base = cacheFileName(for: url).replacingOccurrences(of: ".json", with: "")
         return directory.appendingPathComponent("\(base).meta.json")
+    }
+
+    func modelFileURL(for url: URL) -> URL? {
+        guard let directory = ensureCacheDirectory() else { return nil }
+        let base = cacheFileName(for: url).replacingOccurrences(of: ".json", with: "")
+        return directory.appendingPathComponent("\(base).model.plist")
+    }
+
+    /// Loads the persisted decoded model for a
+    /// source, trusted only while the snapshot's
+    /// payload hash matches the cache meta (a
+    /// payload change always rewrites the
+    /// snapshot, so a mismatch means the snapshot
+    /// is stale and the raw payload decode wins).
+    func loadModelSnapshot(for url: URL, meta: SourceCacheMeta?) -> AltStoreSource? {
+        guard let meta, !meta.sha256.isEmpty,
+              meta.modelSha256 == meta.sha256,
+              let fileURL = modelFileURL(for: url),
+              let data = try? Data(contentsOf: fileURL) else { return nil }
+        let started = Date()
+        guard let snapshot = try? PropertyListDecoder().decode(LCSourceModelSnapshot.self, from: data) else {
+            return nil
+        }
+        let model = snapshot.makeSource()
+        LCSourcePerfLog.log("snapshot source=\(model.name) bytes=\(data.count) ms=\(LCSourcePerfLog.ms(since: started)) apps=\(model.apps.count)")
+        return model
+    }
+
+    /// Persists the decoded model next to the raw
+    /// payload. Encoding runs detached; the meta
+    /// records which payload hash the snapshot
+    /// belongs to once the write lands.
+    func writeModelSnapshot(_ source: AltStoreSource, payloadSha256: String, for url: URL) {
+        guard let fileURL = modelFileURL(for: url) else { return }
+        Task.detached(priority: .utility) { [weak self] in
+            let snapshot = LCSourceModelSnapshot(source: source)
+            let encoder = PropertyListEncoder()
+            encoder.outputFormat = .binary
+            guard let data = try? encoder.encode(snapshot) else { return }
+            do {
+                try data.write(to: fileURL, options: .atomic)
+            } catch {
+                return
+            }
+            await MainActor.run {
+                self?.updateCacheMeta(for: url) { $0.modelSha256 = payloadSha256 }
+            }
+        }
     }
 
     func ensureCacheDirectory() -> URL? {
@@ -1659,6 +1956,9 @@ private extension AltStoreSourcesViewModel {
         }
         if let metaURL = cacheMetaFileURL(for: url) {
             try? FileManager.default.removeItem(at: metaURL)
+        }
+        if let modelURL = modelFileURL(for: url) {
+            try? FileManager.default.removeItem(at: modelURL)
         }
     }
 }
@@ -1774,6 +2074,52 @@ enum AltStoreSourceLoader {
         case data(Data, AltStoreSourcesViewModel.SourceCacheMeta)
     }
 
+    /// One fetch route for a source payload: the
+    /// source's own URL, or a CDN mirror of it.
+    private struct FetchRoute {
+        let url: URL
+        let host: String
+        let isMirror: Bool
+    }
+
+    /// Mirror routes for GitHub-hosted payloads.
+    /// raw.githubusercontent.com is the slow /
+    /// flaky leg on some networks (TLS failures
+    /// while the same file loads instantly from a
+    /// CDN), so GitHub payloads also race their
+    /// jsDelivr mirror and keep whichever answers
+    /// first. Non-GitHub sources (the UDID-gated
+    /// ones included) have no mirror and keep the
+    /// single-route path.
+    private static func routes(for url: URL) -> [FetchRoute] {
+        var routes = [FetchRoute(url: url, host: url.host ?? "", isMirror: false)]
+        guard let host = url.host?.lowercased() else { return routes }
+        let parts = url.pathComponents.filter { $0 != "/" }
+        if host == "raw.githubusercontent.com", parts.count >= 4 {
+            let owner = parts[0]
+            let repo = parts[1]
+            var rest = Array(parts.dropFirst(2))
+            if rest.count >= 3, rest[0] == "refs", rest[1] == "heads" {
+                rest = Array(rest.dropFirst(2))
+            }
+            if rest.count >= 2 {
+                let branch = rest[0]
+                let path = rest.dropFirst().joined(separator: "/")
+                if let mirror = URL(string: "https://cdn.jsdelivr.net/gh/\(owner)/\(repo)@\(branch)/\(path)") {
+                    routes.append(FetchRoute(url: mirror, host: "cdn.jsdelivr.net", isMirror: true))
+                }
+            }
+        } else if host.hasSuffix(".github.io"), parts.count >= 2 {
+            let owner = String(host.dropLast(".github.io".count))
+            let repo = parts[0]
+            let path = parts.dropFirst().joined(separator: "/")
+            if let mirror = URL(string: "https://cdn.jsdelivr.net/gh/\(owner)/\(repo)@gh-pages/\(path)") {
+                routes.append(FetchRoute(url: mirror, host: "cdn.jsdelivr.net", isMirror: true))
+            }
+        }
+        return routes
+    }
+
     /// Fetches the raw payload only, split from decode
     /// so the caller can hash-compare against the
     /// cache and skip the decode entirely when
@@ -1781,19 +2127,75 @@ enum AltStoreSourceLoader {
     /// item + header) so unlock-gated sources return
     /// real download URLs for bound devices, and
     /// replays stored HTTP validators when present.
-    static func fetchData(from url: URL, etag: String?, lastModified: String?, force: Bool) async throws -> FetchResult {
-        var request = URLRequest(url: url)
+    ///
+    /// GitHub-hosted payloads race the primary URL
+    /// against its jsDelivr mirror: the route that
+    /// won last time leads, the other starts after
+    /// a short stagger, the first success wins and
+    /// the loser is cancelled. The winning host is
+    /// recorded in the meta so the next fetch leads
+    /// with it — and validators are only replayed
+    /// on the route that issued them. Mirror
+    /// requests never carry the UDID (GitHub
+    /// sources don't gate on it).
+    static func fetchData(from url: URL, etag: String?, lastModified: String?, force: Bool, preferredRouteHost: String?) async throws -> FetchResult {
+        let routes = routes(for: url)
+        guard routes.count > 1 else {
+            return try await fetch(route: routes[0], sourceURL: url, etag: etag, lastModified: lastModified, force: force, sendValidators: true)
+        }
+        let ordered = routes.sorted { lhs, rhs in
+            let lhsPreferred = lhs.host == preferredRouteHost
+            let rhsPreferred = rhs.host == preferredRouteHost
+            if lhsPreferred != rhsPreferred { return lhsPreferred }
+            return !lhs.isMirror && rhs.isMirror
+        }
+        return try await withThrowingTaskGroup(of: FetchResult.self) { group in
+            for (offset, route) in ordered.enumerated() {
+                group.addTask {
+                    if offset > 0 {
+                        // Stagger: give the leading
+                        // route a head start so the
+                        // mirror only spends bandwidth
+                        // when the leader is slow.
+                        try await Task.sleep(nanoseconds: 300_000_000)
+                    }
+                    return try await fetch(
+                        route: route,
+                        sourceURL: url,
+                        etag: etag,
+                        lastModified: lastModified,
+                        force: force,
+                        sendValidators: route.host == preferredRouteHost
+                    )
+                }
+            }
+            var lastError: Error?
+            while let result = try await group.nextResult() {
+                switch result {
+                case .success(let fetchResult):
+                    group.cancelAll()
+                    return fetchResult
+                case .failure(let error):
+                    lastError = error
+                }
+            }
+            throw lastError ?? NSError(domain: "AltStoreSource", code: -1, userInfo: [NSLocalizedDescriptionKey: "lc.sources.error.fetchFailed".loc])
+        }
+    }
+
+    private static func fetch(route: FetchRoute, sourceURL: URL, etag: String?, lastModified: String?, force: Bool, sendValidators: Bool) async throws -> FetchResult {
+        var request = URLRequest(url: route.url)
         request.cachePolicy = .reloadIgnoringLocalCacheData
-        let udid = LCSourceDeviceUDID.current()
+        let udid = route.isMirror ? nil : LCSourceDeviceUDID.current()
         if let udid {
-            request.url = LCSourceDeviceUDID.requestURL(for: url, udid: udid)
+            request.url = LCSourceDeviceUDID.requestURL(for: route.url, udid: udid)
             // The query item is the Esign-family
             // convention; the header rides along as a
             // second channel for servers that look
             // there instead.
             request.setValue(udid, forHTTPHeaderField: "udid")
         }
-        if !force {
+        if !force, sendValidators {
             if let etag {
                 request.setValue(etag, forHTTPHeaderField: "If-None-Match")
             }
@@ -1801,21 +2203,25 @@ enum AltStoreSourceLoader {
                 request.setValue(lastModified, forHTTPHeaderField: "If-Modified-Since")
             }
         }
+        let started = Date()
         let (data, response) = try await URLSession.shared.data(for: request)
         if let httpResponse = response as? HTTPURLResponse {
             if httpResponse.statusCode == 304 {
+                LCSourcePerfLog.log("fetch source=\(sourceURL.host ?? "?") route=\(route.host) result=304 ms=\(LCSourcePerfLog.ms(since: started))")
                 return .notModified
             }
             if !(200...299).contains(httpResponse.statusCode) {
                 throw NSError(domain: "AltStoreSource", code: httpResponse.statusCode, userInfo: [NSLocalizedDescriptionKey: "HTTP \(httpResponse.statusCode)"])
             }
+            LCSourcePerfLog.log("fetch source=\(sourceURL.host ?? "?") route=\(route.host) bytes=\(data.count) ms=\(LCSourcePerfLog.ms(since: started))")
             let digest = SHA256.hash(data: data)
             let meta = AltStoreSourcesViewModel.SourceCacheMeta(
                 etag: httpResponse.value(forHTTPHeaderField: "ETag"),
                 lastModified: httpResponse.value(forHTTPHeaderField: "Last-Modified"),
                 fetchedAt: Date().timeIntervalSince1970,
                 sha256: digest.map { String(format: "%02x", $0) }.joined(),
-                udidFingerprint: SHA256.hash(data: Data((udid ?? "").utf8)).map { String(format: "%02x", $0) }.joined()
+                udidFingerprint: SHA256.hash(data: Data((LCSourceDeviceUDID.current() ?? "").utf8)).map { String(format: "%02x", $0) }.joined(),
+                lastRouteHost: route.host
             )
             return .data(data, meta)
         }
@@ -1823,7 +2229,8 @@ enum AltStoreSourceLoader {
         let meta = AltStoreSourcesViewModel.SourceCacheMeta(
             fetchedAt: Date().timeIntervalSince1970,
             sha256: digest.map { String(format: "%02x", $0) }.joined(),
-            udidFingerprint: SHA256.hash(data: Data((udid ?? "").utf8)).map { String(format: "%02x", $0) }.joined()
+            udidFingerprint: SHA256.hash(data: Data((LCSourceDeviceUDID.current() ?? "").utf8)).map { String(format: "%02x", $0) }.joined(),
+            lastRouteHost: route.host
         )
         return .data(data, meta)
     }
@@ -3517,6 +3924,16 @@ struct LCSourcesView: View {
     /// until the new ones land, so a recompute never
     /// blanks the list mid-scroll.
     private func refreshFlatEntries() async {
+        // Coalesce bursts: when several sources land
+        // within a beat of each other, one recompute
+        // serves them all instead of a merge per
+        // publish. The first paint (nothing on
+        // screen yet) never waits — fast sources
+        // render as soon as they decode.
+        if !cachedAppsByChip.isEmpty {
+            try? await Task.sleep(nanoseconds: 120_000_000)
+            if Task.isCancelled { return }
+        }
         let page = selectedPage
         let sort = sortMode
         let query = searchContext.debouncedQuery
@@ -3531,6 +3948,7 @@ struct LCSourcesView: View {
                 version: $0.version
             )
         }
+        let computeStarted = Date()
         let result = await Task.detached(priority: .userInitiated) {
             Self.computeEntries(
                 items: items,
@@ -3540,6 +3958,7 @@ struct LCSourcesView: View {
             )
         }.value
         if Task.isCancelled { return }
+        LCSourcePerfLog.log("entries sources=\(items.filter { $0.source != nil }.count)/\(items.count) ms=\(LCSourcePerfLog.ms(since: computeStarted)) all=\(result.chipCounts["all"] ?? 0)")
         cachedAppsByChip = result.appsByChip
         cachedChipCounts = result.chipCounts
         cachedUpdateEntries = result.updates
@@ -3547,6 +3966,35 @@ struct LCSourcesView: View {
         let chipKey = selectedURL?.absoluteString ?? "all"
         let chip = result.appsByChip[chipKey]
         warmEntryIcons(from: 0, in: page == .updates ? result.updates : (sort == .name ? (chip?.byName ?? []) : (chip?.byRecent ?? [])))
+    }
+
+    /// Per-source merged chip entries, cached across
+    /// recomputes: keyed by source URL + content
+    /// stamp + installed-set fingerprint, so only a
+    /// source whose payload (or the installed set)
+    /// changed pays its merge again. Bounded: the
+    /// map is dropped wholesale past a small size —
+    /// entries are cheap to rebuild and stale keys
+    /// would otherwise accumulate per refresh.
+    private final class LCSourceChipEntriesCache {
+        static let shared = LCSourceChipEntriesCache()
+        private let lock = NSLock()
+        private var storage: [String: [FlatSourceApp]] = [:]
+
+        func entries(for key: String) -> [FlatSourceApp]? {
+            lock.lock()
+            defer { lock.unlock() }
+            return storage[key]
+        }
+
+        func store(_ entries: [FlatSourceApp], for key: String) {
+            lock.lock()
+            defer { lock.unlock() }
+            if storage.count > 64 {
+                storage.removeAll()
+            }
+            storage[key] = entries
+        }
     }
 
     /// Entry computation for both list pages from one
@@ -3620,12 +4068,24 @@ struct LCSourcesView: View {
                     }
                 }
             }
+            // Name-key index over the BID groups so a
+            // BID-less variant only tests groups that
+            // share its strong name — scanning every
+            // group per variant made the aggregate
+            // source's merge quadratic.
+            var nameGroupIndex: [String: [Int]] = [:]
+            for (groupIndex, group) in groups.enumerated() {
+                for member in group where !member.app.strongNameKey.isEmpty {
+                    nameGroupIndex[member.app.strongNameKey, default: []].append(groupIndex)
+                }
+            }
             var remaining: [LCSourceAppVariant] = []
             for variant in bidless {
                 let app = variant.app
                 var attached = false
-                if !app.strongNameKey.isEmpty {
-                    for groupIndex in groups.indices {
+                if !app.strongNameKey.isEmpty,
+                   let candidates = nameGroupIndex[app.strongNameKey] {
+                    for groupIndex in candidates {
                         let agrees = groups[groupIndex].contains { member in
                             member.app.strongNameKey == app.strongNameKey
                                 && ((!app.strongDeveloperKey.isEmpty && member.app.strongDeveloperKey == app.strongDeveloperKey)
@@ -3701,8 +4161,22 @@ struct LCSourcesView: View {
         }
         var appsByChip: [String: ChipEntries] = ["all": chipEntries(for: allMerged)]
         var chipCounts: [String: Int] = ["all": allMerged.count]
+        // Per-source chip lists are cached by the
+        // source's content stamp + installed-set
+        // fingerprint: when one source refreshes,
+        // the other sources' chip lists are reused
+        // instead of re-merged, so a slow source
+        // landing never redoes the fast ones' work.
+        let installedFingerprint = installed.map { "\($0.bundleIdentifier)|\($0.version)" }.joined(separator: ",")
         for item in items where item.source != nil {
-            let merged = mergedEntries(for: [item], respectHidden: false)
+            let cacheKey = "\(item.url.absoluteString)|\(item.contentStamp)|\(installedFingerprint.hashValue)"
+            let merged: [FlatSourceApp]
+            if let cached = LCSourceChipEntriesCache.shared.entries(for: cacheKey) {
+                merged = cached
+            } else {
+                merged = mergedEntries(for: [item], respectHidden: false)
+                LCSourceChipEntriesCache.shared.store(merged, for: cacheKey)
+            }
             appsByChip[item.url.absoluteString] = chipEntries(for: merged)
             chipCounts[item.url.absoluteString] = merged.count
         }

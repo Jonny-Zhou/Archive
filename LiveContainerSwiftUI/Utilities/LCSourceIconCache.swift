@@ -334,13 +334,42 @@ final class LCSourceIconCache {
     /// URL kept as fallback for hosts without TLS. The
     /// cache key stays the original URL either way.
     private static func candidates(for url: URL) -> [URL] {
-        guard url.scheme?.lowercased() == "http",
-              var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
-            return [url]
+        var base: [URL]
+        if url.scheme?.lowercased() == "http",
+           var components = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+            components.scheme = "https"
+            base = components.url.map { [$0, url] } ?? [url]
+        } else {
+            base = [url]
         }
-        components.scheme = "https"
-        guard let upgraded = components.url else { return [url] }
-        return [upgraded, url]
+        // GitHub-hosted icons (AltGallery serves all
+        // 134 of its icons from raw.githubusercontent
+        // as .webp) get their jsDelivr mirror first:
+        // on networks where raw.githubusercontent is
+        // slow or TLS-flaky the mirror answers
+        // immediately, and the original stays as
+        // fallback. The cache key remains the
+        // original URL either way.
+        if let mirror = jsDelivrMirror(for: base[0]) {
+            return [mirror] + base
+        }
+        return base
+    }
+
+    private static func jsDelivrMirror(for url: URL) -> URL? {
+        guard url.host?.lowercased() == "raw.githubusercontent.com" else { return nil }
+        let parts = url.pathComponents.filter { $0 != "/" }
+        guard parts.count >= 4 else { return nil }
+        let owner = parts[0]
+        let repo = parts[1]
+        var rest = Array(parts.dropFirst(2))
+        if rest.count >= 3, rest[0] == "refs", rest[1] == "heads" {
+            rest = Array(rest.dropFirst(2))
+        }
+        guard rest.count >= 2 else { return nil }
+        let branch = rest[0]
+        let path = rest.dropFirst().joined(separator: "/")
+        return URL(string: "https://cdn.jsdelivr.net/gh/\(owner)/\(repo)@\(branch)/\(path)")
     }
 
     /// Downloads the first candidate that yields a decodable
