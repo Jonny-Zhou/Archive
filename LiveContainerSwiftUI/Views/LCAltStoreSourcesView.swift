@@ -1422,8 +1422,12 @@ final class AltStoreSourcesViewModel: ObservableObject {
                     self.sources[index].source = decoded
                     self.sources[index].contentStamp = Date().timeIntervalSince1970
                     // Warm the source's own icon into the
-                    // memory tier as its row appears.
+                    // memory tier as its row appears:
+                    // disk copy first (no network), the
+                    // prefetch behind it downloads only
+                    // when nothing is cached.
                     if let icon = self.sources[index].primaryIconURL {
+                        LCSourceIconCache.shared.warmMemory(for: [icon])
                         LCSourceIconCache.shared.prefetch([(url: icon, sourceURL: url)])
                     }
                 }
@@ -2182,27 +2186,45 @@ private extension Color {
     }
 }
 
-private enum LCSourcesDisplayMode: String, CaseIterable {
-    case grouped
-    case allApps
-    case recentUpdates
-    case updatable
+/// The three pages below the search bar: 软件 lists
+/// apps (all sources merged, or one source picked
+/// from the chips row), 更新 lists installed apps
+/// with a newer source version, 下载 lists the
+/// download engine's records and stored IPA files.
+private enum LCSourcesPage: String, CaseIterable {
+    case apps
+    case updates
+    case downloads
 
     var displayName: String {
         switch self {
-        case .grouped: return "lc.sources.displayMode.grouped".loc
-        case .allApps: return "lc.sources.displayMode.allApps".loc
-        case .recentUpdates: return "lc.sources.displayMode.recentUpdates".loc
-        case .updatable: return "lc.sources.displayMode.updatable".loc
+        case .apps: return "lc.sources.page.apps".loc
+        case .updates: return "lc.sources.page.updates".loc
+        case .downloads: return "lc.sources.page.downloads".loc
+        }
+    }
+}
+
+/// How the 软件 page orders apps within the current
+/// chip scope: 默认排序 by app name, 最近更新 by
+/// release date, newest first. Chosen from the
+/// top-right menu; the 更新 page always lists
+/// newest first, as the old 可更新 category did.
+private enum LCSourcesSortMode: String, CaseIterable {
+    case name
+    case recentUpdate
+
+    var displayName: String {
+        switch self {
+        case .name: return "lc.sources.sort.name".loc
+        case .recentUpdate: return "lc.sources.sort.recentUpdate".loc
         }
     }
 
     var systemImage: String {
         switch self {
-        case .grouped: return "books.vertical"
-        case .allApps: return "list.bullet"
-        case .recentUpdates: return "clock"
-        case .updatable: return "arrow.down.circle"
+        case .name: return "list.bullet"
+        case .recentUpdate: return "clock"
         }
     }
 }
@@ -2223,7 +2245,7 @@ private enum LCSourcesLayoutMode: String, CaseIterable {
 }
 
 struct LCSourcesView: View {
-    /// Compact numeric date for the flat ("all apps") card header.
+    /// Compact numeric date for the flat card header.
     private static let releaseDateFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -2231,7 +2253,20 @@ struct LCSourcesView: View {
         return formatter
     }()
 
-    @AppStorage("lcSourcesDisplayMode") private var displayMode: LCSourcesDisplayMode = .grouped
+    private static let downloadDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .short
+        return formatter
+    }()
+
+    private static let byteCountFormatter: ByteCountFormatter = {
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .file
+        return formatter
+    }()
+
+    @AppStorage("lcSourcesSortMode") private var sortMode: LCSourcesSortMode = .name
     @AppStorage("lcSourcesLayoutMode") private var layoutMode: LCSourcesLayoutMode = .banner
     /// 静默安装 on, 手动安装 off (the default). The
     /// choice is stamped onto each queued install.
@@ -2240,41 +2275,49 @@ struct LCSourcesView: View {
     @State private var errorMessage: String?
     @State private var sourcePendingRemoval: AltStoreSourcesViewModel.SourceItem?
     @ObservedObject public var searchContext: SearchContext = SearchContext()
-    @State private var expandedSources: Set<URL> = []
     @State private var selectedAppDetail: SourceAppDetailSelection?
     @State private var isManagingSources = false
+    /// Selected page below the search bar.
+    @State private var selectedPage: LCSourcesPage = .apps
+    /// Source picked on the 软件 page chips row; nil
+    /// is 全部源 (every source merged).
+    @State private var selectedSourceURL: URL?
 
     @EnvironmentObject private var sharedModel : SharedModel
 
     @State private var isViewAppeared = false
 
-    /// Flat-mode entries, computed off the main thread
-    /// and cached: flattening and sorting tens of
-    /// thousands of apps inside `body` stalled every
-    /// tab switch (the whole tab view re-renders when
-    /// the selection changes), which also smeared the
-    /// tab bar's glass selection animation.
-    @State private var cachedFlatEntries: [FlatSourceApp] = []
+    /// App entries for the 软件 page and update
+    /// entries for the 更新 page, computed off the
+    /// main thread and cached: flattening and sorting
+    /// tens of thousands of apps inside `body` stalled
+    /// every tab switch (the whole tab view re-renders
+    /// when the selection changes), which also smeared
+    /// the tab bar's glass selection animation. The
+    /// all-updates list is the unfiltered set the
+    /// 全部更新 bar acts on; the displayed updates
+    /// list is its search-filtered subset.
+    @State private var cachedAppsEntries: [FlatSourceApp] = []
+    @State private var cachedUpdateEntries: [FlatSourceApp] = []
+    @State private var cachedAllUpdateEntries: [FlatSourceApp] = []
+
+    /// Download-engine records for the 下载 page,
+    /// refreshed when the page shows, when the
+    /// install queue changes shape, and after a
+    /// delete/install action here.
+    @State private var downloadRecords: [LCDownloadRecordInfo] = []
+    @State private var downloadsRefreshToken = 0
+    @State private var showDeleteAllDownloads = false
+    @State private var downloadPendingDeletion: LCDownloadRecordInfo?
 
     var body: some View {
         NavigationView {
-            Group {
-                if viewModel.sources.isEmpty {
-                    VStack(spacing: 12) {
-                        Image(systemName: "link.badge.plus")
-                            .font(.system(size: 48))
-                            .foregroundColor(.secondary)
-                        Text("lc.sources.empty".loc)
-                            .multilineTextAlignment(.center)
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-                } else if displayMode != .grouped {
-                    flatList
-                } else {
-                    groupedList
+            VStack(spacing: 0) {
+                pagePicker
+                if selectedPage == .apps, !viewModel.sources.isEmpty {
+                    sourceChipsRow
                 }
+                pageContent
             }
             // Automatic drawer placement inside the navigation view so the
             // search bar hides again when scrolling up (the previous
@@ -2321,8 +2364,8 @@ struct LCSourcesView: View {
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
-                        Picker("lc.sources.displayMode".loc, selection: $displayMode) {
-                            ForEach(LCSourcesDisplayMode.allCases, id: \.self) { mode in
+                        Picker("lc.sources.sort".loc, selection: $sortMode) {
+                            ForEach(LCSourcesSortMode.allCases, id: \.self) { mode in
                                 Label(mode.displayName, systemImage: mode.systemImage)
                                     .tag(mode)
                             }
@@ -2352,7 +2395,7 @@ struct LCSourcesView: View {
                             )
                         }
                     } label: {
-                        Label("lc.sources.displayMode".loc, systemImage: displayMode.systemImage)
+                        Label(sortMode.displayName, systemImage: sortMode.systemImage)
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
@@ -2391,6 +2434,37 @@ struct LCSourcesView: View {
                 Text("lc.sources.removeConfirmation.message %@".localizeWithFormat(""))
             }
         }
+        .confirmationDialog(
+            "lc.sources.downloads.deleteAll.title".loc,
+            isPresented: $showDeleteAllDownloads,
+            titleVisibility: .visible
+        ) {
+            Button("lc.sources.downloads.deleteAll".loc, role: .destructive) {
+                deleteAllDownloads()
+            }
+            Button("lc.common.cancel".loc, role: .cancel) {}
+        } message: {
+            Text("lc.sources.downloads.deleteAll.message".loc)
+        }
+        .confirmationDialog(
+            "lc.sources.downloads.delete.title".loc,
+            isPresented: Binding<Bool>(
+                get: { downloadPendingDeletion != nil },
+                set: { if !$0 { downloadPendingDeletion = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: downloadPendingDeletion
+        ) { record in
+            Button("lc.common.delete".loc, role: .destructive) {
+                deleteDownload(record)
+                downloadPendingDeletion = nil
+            }
+            Button("lc.common.cancel".loc, role: .cancel) {
+                downloadPendingDeletion = nil
+            }
+        } message: { record in
+            Text("lc.sources.downloads.delete.message %@".localizeWithFormat(record.name))
+        }
         .sheet(isPresented: $isManagingSources) {
             if #available(iOS 16.0, *) {
                 ManageSourcesSheet(
@@ -2415,7 +2489,15 @@ struct LCSourcesView: View {
             if sharedModel.selectedTab == .sources {
                 viewModel.loadSourcesIfNeeded()
             }
-            expandedSources = []
+            // One-time migration from the old display
+            // mode: 最近更新 carries over as the sort.
+            if let legacyMode = UserDefaults.standard.string(forKey: "lcSourcesDisplayMode") {
+                if legacyMode == "recentUpdates" {
+                    sortMode = .recentUpdate
+                }
+                UserDefaults.standard.removeObject(forKey: "lcSourcesDisplayMode")
+            }
+            reloadDownloadRecords()
             // Deep links are consumed whenever this view
             // mounts or observes one, regardless of which
             // tab was selected when the link arrived.
@@ -2431,8 +2513,10 @@ struct LCSourcesView: View {
             }
         }
         .onChange(of: viewModel.sources) { newSources in
-            let newSet = Set(newSources.map { $0.id })
-            expandedSources = expandedSources.intersection(newSet)
+            if let selectedSourceURL,
+               !newSources.contains(where: { $0.url == selectedSourceURL }) {
+                self.selectedSourceURL = nil
+            }
         }
         .onChange(of: sharedModel.deepLink) { link in
             guard let link, link.host?.lowercased() == "source" else { return }
@@ -2442,13 +2526,530 @@ struct LCSourcesView: View {
         .task(id: flatCacheKey) {
             await refreshFlatEntries()
         }
+        .task(id: downloadsTaskKey) {
+            reloadDownloadRecords()
+        }
     }
-    
-    /// Flat modes （全部软件 / 最近更新 / 可更新）: every
-    /// app across the visible sources in one scrolling
-    /// list — banner rows, or a two-column card grid in
-    /// 列表显示.
-    private var flatList: some View {
+
+    // MARK: - Page chrome
+
+    private var pagePicker: some View {
+        Picker("lc.tabView.sources".loc, selection: $selectedPage) {
+            ForEach(LCSourcesPage.allCases, id: \.self) { page in
+                Text(page.displayName).tag(page)
+            }
+        }
+        .pickerStyle(.segmented)
+        .padding(.horizontal)
+        .padding(.top, 8)
+        .padding(.bottom, 8)
+    }
+
+    @ViewBuilder
+    private var pageContent: some View {
+        switch selectedPage {
+        case .apps:
+            appsPage
+        case .updates:
+            updatesPage
+        case .downloads:
+            downloadsPage
+        }
+    }
+
+    /// Horizontally scrollable source chips, 软件
+    /// page only: 全部源 first, then every source in
+    /// add order. A chip tap scopes the list to that
+    /// source; long-press keeps the source menu
+    /// (remove / refresh / copy URL, plus the
+    /// hide-from-all toggle the grouped rows had).
+    private var sourceChipsRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                allSourcesChip
+                ForEach(viewModel.sources) { item in
+                    sourceChip(item)
+                }
+            }
+            .padding(.horizontal)
+            .padding(.vertical, 2)
+        }
+        .padding(.bottom, 8)
+    }
+
+    private var allSourcesChip: some View {
+        let selected = selectedSourceURL == nil
+        return Button {
+            selectedSourceURL = nil
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "square.grid.2x2")
+                    .font(.caption.weight(.semibold))
+                Text("lc.sources.allSources".loc)
+                    .font(.subheadline.weight(selected ? .semibold : .regular))
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(
+                Capsule().fill(selected ? Color.accentColor : Color(uiColor: .tertiarySystemFill))
+            )
+            .foregroundStyle(selected ? Color.white : Color.primary)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func sourceChip(_ item: AltStoreSourcesViewModel.SourceItem) -> some View {
+        let selected = selectedSourceURL == item.url
+        return Button {
+            selectedSourceURL = item.url
+        } label: {
+            HStack(spacing: 6) {
+                SourceIconView(url: item.primaryIconURL, sourceURL: item.url, targetPointSize: 20)
+                    .frame(width: 20, height: 20)
+                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                Text(item.displayName)
+                    .font(.subheadline.weight(selected ? .semibold : .regular))
+                    .lineLimit(1)
+                if item.isLoading {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(selected ? Color.white : Color.secondary)
+                } else if item.error != nil {
+                    Image(systemName: "exclamationmark.circle.fill")
+                        .font(.caption)
+                        .foregroundStyle(selected ? Color.white : Color.orange)
+                }
+                if viewModel.isHiddenFromAll(item) {
+                    Image(systemName: "eye.slash")
+                        .font(.caption2)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(
+                Capsule().fill(selected ? Color.accentColor : Color(uiColor: .tertiarySystemFill))
+            )
+            .foregroundStyle(selected ? Color.white : Color.primary)
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button(role: .destructive) {
+                sourcePendingRemoval = item
+            } label: {
+                Label("lc.common.remove".loc, systemImage: "trash")
+            }
+            Button {
+                Task { await viewModel.refreshSource(item) }
+            } label: {
+                Label("lc.sources.refresh".loc, systemImage: "arrow.clockwise")
+            }
+            Button {
+                UIPasteboard.general.string = item.url.absoluteString
+            } label: {
+                Label("lc.sources.copySourceURL".loc, systemImage: "doc.on.doc")
+            }
+            Divider()
+            Button {
+                viewModel.toggleHiddenFromAll(item)
+            } label: {
+                Label(
+                    viewModel.isHiddenFromAll(item) ? "lc.sources.showInAll".loc : "lc.sources.hideFromAll".loc,
+                    systemImage: viewModel.isHiddenFromAll(item) ? "eye" : "eye.slash"
+                )
+            }
+        }
+    }
+
+    private var selectedSourceItem: AltStoreSourcesViewModel.SourceItem? {
+        guard let selectedSourceURL else { return nil }
+        return viewModel.sources.first { $0.url == selectedSourceURL }
+    }
+
+    // MARK: - 软件 page
+
+    @ViewBuilder
+    private var appsPage: some View {
+        if viewModel.sources.isEmpty {
+            emptySourcesView
+        } else if let item = selectedSourceItem, item.source == nil {
+            if let error = item.error {
+                sourceErrorView(item: item, error: error)
+            } else {
+                loadingView
+            }
+        } else if cachedAppsEntries.isEmpty,
+                  viewModel.sources.allSatisfy({ $0.source == nil }),
+                  viewModel.sources.contains(where: { $0.isLoading }) {
+            loadingView
+        } else {
+            entriesList(cachedAppsEntries) {
+                noAppsView
+            }
+        }
+    }
+
+    // MARK: - 更新 page
+
+    @ViewBuilder
+    private var updatesPage: some View {
+        if viewModel.sources.isEmpty {
+            emptySourcesView
+        } else {
+            VStack(spacing: 0) {
+                if !cachedAllUpdateEntries.isEmpty {
+                    updateAllBar
+                }
+                entriesList(cachedUpdateEntries) {
+                    if isFiltering {
+                        noAppsView
+                    } else {
+                        noUpdatesView
+                    }
+                }
+            }
+        }
+    }
+
+    /// 全部更新 capsule: enqueues every updatable
+    /// entry's install target into the shared serial
+    /// install queue (downloads parallel, installs
+    /// one at a time), then switches to the apps tab
+    /// once — the same landing a single install uses —
+    /// where each app's progress shows; the cards
+    /// here carry the same per-app progress on return.
+    private var updateAllBar: some View {
+        let total = cachedAllUpdateEntries.count
+        let queuedCount = cachedAllUpdateEntries.filter { queuedInstall(for: $0) != nil }.count
+        return Button(action: updateAll) {
+            HStack(spacing: 8) {
+                Image(systemName: "arrow.down.circle.fill")
+                Text("lc.sources.updateAll".loc)
+                    .font(.headline)
+                Spacer(minLength: 8)
+                if queuedCount > 0 {
+                    Text("\(queuedCount)/\(total)")
+                        .font(.subheadline)
+                } else {
+                    Text("lc.sources.updates.count %lld".localizeWithFormat(total))
+                        .font(.subheadline)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(Color.white)
+        .background(Capsule().fill(Color.accentColor))
+        .padding(.horizontal)
+        .padding(.bottom, 8)
+        .disabled(queuedCount == total)
+        .opacity(queuedCount == total ? 0.5 : 1)
+    }
+
+    @MainActor
+    private func updateAll() {
+        var enqueued = 0
+        for entry in cachedAllUpdateEntries {
+            // Locked entries have no install target to
+            // queue; their own button routes to the
+            // unlock page instead.
+            guard entry.app.isInstallable,
+                  queuedInstall(for: entry) == nil,
+                  let downloadURL = entry.app.latestVersion?.downloadURL else {
+                continue
+            }
+            enqueue(pending: PendingInstall(
+                name: entry.app.name,
+                iconURL: entry.app.iconURL,
+                bundleId: entry.app.hasSynthesizedBundleIdentifier ? nil : entry.app.bundleIdentifier,
+                phase: .downloading,
+                downloadURL: downloadURL
+            ))
+            enqueued += 1
+        }
+        if enqueued > 0 {
+            withAnimation {
+                DataManager.shared.model.selectedTab = .apps
+            }
+        }
+    }
+
+    // MARK: - 下载 page
+
+    @ViewBuilder
+    private var downloadsPage: some View {
+        VStack(spacing: 0) {
+            if !downloadRecords.isEmpty {
+                deleteAllDownloadsBar
+            }
+            if filteredDownloadRecords.isEmpty {
+                downloadsEmptyView
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 12) {
+                        ForEach(filteredDownloadRecords) { record in
+                            downloadRow(record)
+                        }
+                    }
+                    .padding()
+                }
+                .refreshable {
+                    reloadDownloadRecords()
+                }
+            }
+        }
+    }
+
+    private var filteredDownloadRecords: [LCDownloadRecordInfo] {
+        let query = searchContext.debouncedQuery
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        guard !query.isEmpty else { return downloadRecords }
+        return downloadRecords.filter { $0.name.lowercased().contains(query) }
+    }
+
+    /// 一键删除所有 capsule: shown while any record
+    /// exists; the confirmation dialog guards the
+    /// destructive sweep, which skips in-progress
+    /// downloads.
+    private var deleteAllDownloadsBar: some View {
+        let deletableCount = downloadRecords.filter { !isDownloadInProgress($0) }.count
+        return Button {
+            showDeleteAllDownloads = true
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "trash.fill")
+                Text("lc.sources.downloads.deleteAll".loc)
+                    .font(.headline)
+                Spacer(minLength: 8)
+                Text("\(downloadRecords.count)")
+                    .font(.subheadline)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(Color.white)
+        .background(Capsule().fill(Color.red))
+        .padding(.horizontal)
+        .padding(.bottom, 8)
+        .disabled(deletableCount == 0)
+        .opacity(deletableCount == 0 ? 0.5 : 1)
+    }
+
+    private func downloadRow(_ record: LCDownloadRecordInfo) -> some View {
+        let pending = pendingInstall(for: record)
+        let inProgress = isDownloadInProgress(record)
+        return HStack(spacing: 12) {
+            SourceIconView(url: record.iconURL, targetPointSize: 52)
+                .frame(width: 52, height: 52)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            VStack(alignment: .leading, spacing: 4) {
+                Text(record.name)
+                    .font(.headline)
+                    .lineLimit(1)
+                Text(downloadMetaText(record))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                if let pending, pending.phase == .downloading, pending.downloadProgress >= 0 {
+                    ProgressView(value: Double(pending.downloadProgress))
+                        .progressViewStyle(.linear)
+                }
+                Text(downloadStatusText(record, pending: pending))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Button {
+                installDownload(record)
+            } label: {
+                Text(downloadActionTitle(record, pending: pending))
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Color.accentColor)
+                    .lineLimit(1)
+                    .padding(.horizontal, 12)
+                    .frame(height: 32)
+            }
+            .buttonStyle(BasicButtonStyle())
+            .background(Capsule().fill(Color(uiColor: .tertiarySystemFill)))
+            Button {
+                downloadPendingDeletion = record
+            } label: {
+                Image(systemName: "trash")
+                    .font(.subheadline)
+                    .foregroundStyle(inProgress ? Color.secondary : Color.red)
+                    .frame(width: 32, height: 32)
+            }
+            .buttonStyle(.plain)
+            .disabled(inProgress)
+        }
+        .padding()
+        .background(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .fill(Color(uiColor: .secondarySystemBackground))
+        )
+    }
+
+    private func downloadMetaText(_ record: LCDownloadRecordInfo) -> String {
+        let sizeText: String
+        if record.status == .completed || record.totalBytes <= 0 {
+            sizeText = Self.byteCountFormatter.string(fromByteCount: max(record.storedBytes, record.totalBytes))
+        } else {
+            sizeText = "\(Self.byteCountFormatter.string(fromByteCount: record.receivedBytes)) / \(Self.byteCountFormatter.string(fromByteCount: record.totalBytes))"
+        }
+        return "\(sizeText) · \(Self.downloadDateFormatter.string(from: record.updatedAt))"
+    }
+
+    private func downloadStatusText(_ record: LCDownloadRecordInfo, pending: PendingInstall?) -> String {
+        if let pending {
+            switch pending.phase {
+            case .downloading:
+                return "lc.download.downloading".loc
+            case .installing:
+                return "lc.appList.installing".loc
+            case .awaitingChoice:
+                return "lc.appList.waitingChoice".loc
+            }
+        }
+        switch record.status {
+        case .downloading:
+            return "lc.download.downloading".loc
+        case .paused:
+            return "lc.sources.downloads.status.paused".loc
+        case .completed:
+            return "lc.sources.downloads.status.completed".loc
+        case .failed:
+            return "lc.sources.downloads.status.failed".loc
+        }
+    }
+
+    private func downloadActionTitle(_ record: LCDownloadRecordInfo, pending: PendingInstall?) -> String {
+        if let pending {
+            switch pending.phase {
+            case .downloading:
+                return pending.downloadProgress >= 0
+                    ? "\(Int(pending.downloadProgress * 100))%"
+                    : "lc.download.downloading".loc
+            case .installing:
+                return "lc.appList.installing".loc
+            case .awaitingChoice:
+                return "lc.appList.waitingChoice".loc
+            }
+        }
+        switch record.status {
+        case .completed:
+            return isInstalled(record)
+                ? "lc.sources.downloads.reinstall".loc
+                : "lc.common.install".loc
+        case .downloading, .paused, .failed:
+            return "lc.sources.downloads.resume".loc
+        }
+    }
+
+    private func isInstalled(_ record: LCDownloadRecordInfo) -> Bool {
+        guard let bundleId = record.bundleId?.lowercased(), !bundleId.isEmpty else {
+            return false
+        }
+        return (sharedModel.apps + sharedModel.hiddenApps + sharedModel.arm32EmuApps)
+            .contains { $0.bundleIdentifier.lowercased() == bundleId }
+    }
+
+    /// The queued install for a download record, if
+    /// one is already downloading/installing it.
+    private func pendingInstall(for record: LCDownloadRecordInfo) -> PendingInstall? {
+        sharedModel.installQueue.first { pending in
+            pending.downloadJobId == record.id || pending.downloadURL == record.downloadURL
+        }
+    }
+
+    /// In-progress downloads are never deleted: the
+    /// engine is actively transferring them, or an
+    /// install queue entry is downloading/installing
+    /// from their file.
+    private func isDownloadInProgress(_ record: LCDownloadRecordInfo) -> Bool {
+        record.isActive || pendingInstall(for: record) != nil
+    }
+
+    /// Install (or resume-then-install) from a
+    /// download record: the queued install carries
+    /// the engine job id, so a completed file installs
+    /// straight away and a partial one resumes where
+    /// it stopped — the same path restorable installs
+    /// take after an app restart.
+    @MainActor
+    private func installDownload(_ record: LCDownloadRecordInfo) {
+        if pendingInstall(for: record) != nil {
+            showQueuedInstall()
+            return
+        }
+        var pending = PendingInstall(
+            name: record.name,
+            iconURL: record.iconURL,
+            bundleId: record.bundleId,
+            phase: .downloading,
+            downloadURL: record.downloadURL
+        )
+        pending.downloadJobId = record.id
+        pending.downloadedBytes = record.receivedBytes
+        pending.totalBytes = record.totalBytes
+        pending.downloadProgress = record.totalBytes > 0
+            ? Float(record.receivedBytes) / Float(record.totalBytes)
+            : -1
+        install(pending: pending)
+        downloadsRefreshToken += 1
+    }
+
+    private func deleteDownload(_ record: LCDownloadRecordInfo) {
+        guard !isDownloadInProgress(record) else { return }
+        LCDownloadEngine.shared.discard(jobId: record.id)
+        reloadDownloadRecords()
+    }
+
+    private func deleteAllDownloads() {
+        let protected = Set(downloadRecords.filter { isDownloadInProgress($0) }.map { $0.id })
+        LCDownloadEngine.shared.discardAll(excludingJobIds: protected)
+        reloadDownloadRecords()
+    }
+
+    private func reloadDownloadRecords() {
+        downloadRecords = LCDownloadEngine.shared.records()
+    }
+
+    /// Reload trigger for the download records: page,
+    /// explicit refreshes, and install-queue shape
+    /// changes (entries joining/leaving or moving
+    /// phase). Progress ticks deliberately stay out —
+    /// rows read progress live from the queue.
+    private var downloadsTaskKey: String {
+        let queueShape = sharedModel.installQueue.map {
+            "\($0.id.uuidString)|\($0.phase)|\($0.downloadJobId ?? "")"
+        }.joined(separator: ",")
+        return "\(selectedPage.rawValue)|\(downloadsRefreshToken)|\(queueShape)"
+    }
+
+    private var downloadsEmptyView: some View {
+        VStack(spacing: 8) {
+            Text("lc.sources.downloads.empty".loc)
+                .foregroundStyle(.gray)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+        .padding(.horizontal)
+    }
+
+    // MARK: - Entry lists
+
+    /// Merged-entry list shared by the 软件 and 更新
+    /// pages: banner rows, or a two-column card grid
+    /// in 列表显示. Entries arrive precomputed; a
+    /// render is layout only.
+    private func entriesList<EmptyContent: View>(
+        _ entries: [FlatSourceApp],
+        @ViewBuilder emptyContent: () -> EmptyContent
+    ) -> some View {
         ScrollView {
             if layoutMode == .grid {
                 LazyVGrid(
@@ -2458,7 +3059,7 @@ struct LCSourcesView: View {
                     ],
                     spacing: 12
                 ) {
-                    ForEach(cachedFlatEntries) { entry in
+                    ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
                         LCSourceAppGridCard(
                             app: entry.app,
                             source: entry.source,
@@ -2479,13 +3080,16 @@ struct LCSourcesView: View {
                                 )
                             }
                         )
+                        .onAppear {
+                            warmEntryIcons(from: index, in: entries)
+                        }
                     }
                 }
                 .padding(.horizontal)
                 .padding(.vertical)
             } else {
                 LazyVStack(spacing: 12) {
-                    ForEach(cachedFlatEntries) { entry in
+                    ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
                         VStack(alignment: .leading, spacing: 4) {
                             HStack(alignment: .firstTextBaseline, spacing: 8) {
                                 Text(entry.sourceName)
@@ -2521,85 +3125,54 @@ struct LCSourcesView: View {
                             )
                         }
                         .padding(.horizontal)
+                        .onAppear {
+                            warmEntryIcons(from: index, in: entries)
+                        }
                     }
                 }
                 .padding(.vertical)
             }
 
-            if cachedFlatEntries.isEmpty {
-                if displayMode == .updatable && !isFiltering {
-                    noUpdatesView
-                } else {
-                    noAppsView
-                }
+            if entries.isEmpty {
+                emptyContent()
             }
+        }
+        .refreshable {
+            await viewModel.refreshAllSources()
         }
     }
 
-    /// Grouped mode is a List (the flat modes keep their
-    /// ScrollView) so source rows get native swipe actions:
-    /// hide from "all" and delete.
-    private var groupedList: some View {
-        // Filter once per render: the section rows and
-        // the empty-state total share these arrays
-        // instead of each re-filtering every source
-        // (tens of thousands of apps while searching).
-        let filteredBySource = viewModel.sources.map { filteredApps(for: $0) }
-        let totalFiltered = filteredBySource.reduce(0) { $0 + $1.count }
-        return List {
-            ForEach(Array(viewModel.sources.enumerated()), id: \.element.id) { index, item in
-                AltStoreSourceSectionView(
-                    item: item,
-                    filteredApps: filteredBySource[index],
-                    isFiltering: isFiltering,
-                    layoutMode: layoutMode,
-                    isExpanded: expandedSources.contains(item.id),
-                    isHiddenFromAll: viewModel.isHiddenFromAll(item),
-                    onRefresh: { Task { await viewModel.refreshSource(item) } },
-                    onInstall: install(app:source:),
-                    installState: installState(for:),
-                    queuedInstall: queuedInstall(for:),
-                    onOpen: openInstalled,
-                    onShowQueued: showQueuedInstall,
-                    onSelect: { app, source in
-                        selectedAppDetail = SourceAppDetailSelection(
-                            app: app,
-                            source: source,
-                            sourceURL: item.url,
-                            variants: []
-                        )
-                    },
-                    onRemove: { sourcePendingRemoval = item },
-                    onToggleHiddenFromAll: { viewModel.toggleHiddenFromAll(item) },
-                    toggleExpanded: { toggleExpansion(for: item.id) }
-                )
-            }
-
-            if totalFiltered == 0 {
-                noAppsView
-                    .listRowInsets(EdgeInsets())
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(Color.clear)
-            }
+    /// Warms the icon cache for the rows around
+    /// `index`: disk-held icons move to the memory
+    /// tier so upcoming rows seed on their first
+    /// frame, and prefetch downloads the rest behind
+    /// them. Runs in strides so fast scrolling does
+    /// not enqueue a warm per row.
+    private func warmEntryIcons(from index: Int, in entries: [FlatSourceApp]) {
+        guard index % 12 == 0, index < entries.count else { return }
+        let slice = entries[index..<min(index + 24, entries.count)]
+        let pairs = slice.compactMap { entry in
+            entry.app.iconURL.map { (url: $0, sourceURL: entry.sourceURL) }
         }
-        .listStyle(.plain)
+        LCSourceIconCache.shared.warmMemory(for: pairs.map { $0.url })
+        LCSourceIconCache.shared.prefetch(pairs)
     }
 
     private struct SourceAppDetailSelection {
         let app: AltStoreSourceApp
         let source: AltStoreSource
         let sourceURL: URL?
-        /// Merged listings from the flat categories;
-        /// empty from grouped mode, where each source
-        /// keeps its own entry.
+        /// Merged listings of this app across the
+        /// sources in scope; the detail page lists
+        /// them as 来源版本.
         let variants: [LCSourceAppVariant]
     }
 
-    /// One flat-list entry: an app merged across every
-    /// source that lists it. `app`/`source` are the
-    /// representative listing — the install target,
-    /// the highest-version installable variant (latest
-    /// date breaking ties; see
+    /// One merged entry: an app merged across every
+    /// source in scope that lists it. `app`/`source`
+    /// are the representative listing — the install
+    /// target, the highest-version installable variant
+    /// (latest date breaking ties; see
     /// `LCSourceAppVariant.precedesInMergedOrder`) —
     /// so the version the row displays is the version
     /// its install/update button installs. `variants`
@@ -2644,12 +3217,18 @@ struct LCSourcesView: View {
         }
     }
 
-    /// Everything the flat list depends on, folded into
-    /// one string: recomputation runs only when one of
-    /// these actually changes, never per render.
+    /// Everything the entry lists depend on, folded
+    /// into one string: recomputation runs only when
+    /// one of these actually changes, never per
+    /// render. Page, chip and sort are part of the
+    /// fingerprint, so switching any of them
+    /// recomputes off the main thread while the
+    /// previous entries stay on screen.
     private var flatCacheKey: String {
         var parts: [String] = [
-            displayMode.rawValue,
+            selectedPage.rawValue,
+            selectedSourceURL?.absoluteString ?? "all",
+            sortMode.rawValue,
             searchContext.debouncedQuery,
             viewModel.hiddenFromAllURLs.map { $0.absoluteString }.sorted().joined(separator: ","),
             viewModel.sources.map {
@@ -2667,17 +3246,25 @@ struct LCSourcesView: View {
         let version: String
     }
 
-    /// Rebuilds the cached flat entries off the main
+    private struct EntriesComputation {
+        let apps: [FlatSourceApp]
+        let updates: [FlatSourceApp]
+        let allUpdates: [FlatSourceApp]
+    }
+
+    /// Rebuilds the cached entries off the main
     /// thread. The previous entries stay on screen
     /// until the new ones land, so a recompute never
     /// blanks the list mid-scroll.
     private func refreshFlatEntries() async {
-        guard displayMode != .grouped else { return }
-        let mode = displayMode
+        guard selectedPage != .downloads else { return }
+        let page = selectedPage
+        let sort = sortMode
         let query = searchContext.debouncedQuery
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let hiddenFromAll = viewModel.hiddenFromAllURLs
         let items = viewModel.sources
+        let selectedURL = selectedSourceURL
         let installed = (sharedModel.apps + sharedModel.hiddenApps + sharedModel.arm32EmuApps).map {
             InstalledAppSnapshot(
                 bundleIdentifier: $0.bundleIdentifier,
@@ -2685,88 +3272,107 @@ struct LCSourcesView: View {
                 version: $0.version
             )
         }
-        let entries = await Task.detached(priority: .userInitiated) {
-            Self.computeFlatEntries(
+        let result = await Task.detached(priority: .userInitiated) {
+            Self.computeEntries(
                 items: items,
-                mode: mode,
+                selectedSourceURL: selectedURL,
+                sort: sort,
                 query: query,
                 hiddenFromAll: hiddenFromAll,
                 installed: installed
             )
         }.value
         if Task.isCancelled { return }
-        cachedFlatEntries = entries
+        cachedAppsEntries = result.apps
+        cachedUpdateEntries = result.updates
+        cachedAllUpdateEntries = result.allUpdates
+        warmEntryIcons(from: 0, in: page == .updates ? result.updates : result.apps)
     }
 
-    /// Flat list for the current mode: 全部软件 by app
-    /// name, 最近更新 by version date descending across
-    /// all sources, 可更新 only installed apps whose
-    /// source latest version is newer (same install-state
-    /// judgement as the row button), also newest first.
-    /// Runs off the main thread; sort keys are computed
-    /// once per app instead of inside the comparator.
-    private static func computeFlatEntries(
+    /// Entry computation for both list pages from one
+    /// merge pass. The all-sources merge (sources
+    /// hidden from "all" excluded) feeds 全部源 and
+    /// the 更新 page; a picked source chip merges
+    /// that source alone, hidden or not. Duplicate
+    /// listings of one app merge into a single entry
+    /// (see `AltStoreSourceApp.mergeIdentityKey`).
+    /// Search filters within the current scope, then
+    /// the 软件 list sorts by name or newest release
+    /// date and the 更新 list keeps the newest-first
+    /// order. Runs off the main thread; sort keys are
+    /// computed once per entry (decorate-sort-
+    /// undecorate), never inside a comparator.
+    private static func computeEntries(
         items: [AltStoreSourcesViewModel.SourceItem],
-        mode: LCSourcesDisplayMode,
+        selectedSourceURL: URL?,
+        sort: LCSourcesSortMode,
         query: String,
         hiddenFromAll: Set<URL>,
         installed: [InstalledAppSnapshot]
-    ) -> [FlatSourceApp] {
-        // Merge duplicate listings of the same app
-        // (same normalized name and bundle ID — see
-        // `AltStoreSourceApp.mergeIdentityKey`) into
-        // one entry per app. Grouping happens here, in
-        // the background recompute, never per render;
-        // the cache key stays O(sources).
+    ) -> EntriesComputation {
         let shortDateFormatter = DateFormatter()
         shortDateFormatter.locale = Locale(identifier: "en_US_POSIX")
         shortDateFormatter.dateFormat = "MM-dd"
-        var variantsByKey: [String: [LCSourceAppVariant]] = [:]
-        for item in items {
-            // Sources hidden from "all" stay out of every
-            // flat category, search included.
-            guard let source = item.source,
-                  !hiddenFromAll.contains(item.url) else { continue }
-            let displayName = LCSourceDisplayAlias.displayName(sourceName: source.name, url: item.url)
-            for app in source.apps {
-                let variant = LCSourceAppVariant(
-                    app: app,
-                    source: source,
-                    sourceURL: item.url,
-                    sourceDisplayName: displayName
-                )
-                variantsByKey[app.mergeIdentityKey, default: []].append(variant)
+        let lowerQuery = query.lowercased()
+
+        func matches(_ entry: FlatSourceApp) -> Bool {
+            lowerQuery.isEmpty
+                || entry.variants.contains { $0.app.searchHaystack.contains(lowerQuery) }
+        }
+
+        func mergedEntries(for scopedItems: [AltStoreSourcesViewModel.SourceItem], respectHidden: Bool) -> [FlatSourceApp] {
+            var variantsByKey: [String: [LCSourceAppVariant]] = [:]
+            for item in scopedItems {
+                guard let source = item.source,
+                      !respectHidden || !hiddenFromAll.contains(item.url) else { continue }
+                let displayName = LCSourceDisplayAlias.displayName(sourceName: source.name, url: item.url)
+                for app in source.apps {
+                    let variant = LCSourceAppVariant(
+                        app: app,
+                        source: source,
+                        sourceURL: item.url,
+                        sourceDisplayName: displayName
+                    )
+                    variantsByKey[app.mergeIdentityKey, default: []].append(variant)
+                }
             }
-        }
-        var entries = variantsByKey.values.map {
-            FlatSourceApp(variants: $0, shortDateFormatter: shortDateFormatter)
-        }
-        if !query.isEmpty {
-            let lowerQuery = query.lowercased()
-            entries = entries.filter { entry in
-                entry.variants.contains { $0.app.searchHaystack.contains(lowerQuery) }
+            return variantsByKey.values.map {
+                FlatSourceApp(variants: $0, shortDateFormatter: shortDateFormatter)
             }
         }
 
-        switch mode {
-        case .allApps:
-            return entries
-                .map { (key: $0.app.displayName.lowercased(), sourceKey: $0.sourceName.lowercased(), entry: $0) }
-                .sorted {
-                    if $0.key != $1.key { return $0.key < $1.key }
-                    return $0.sourceKey < $1.sourceKey
-                }
-                .map { $0.entry }
-        case .recentUpdates:
-            return sortedByRecentUpdate(entries)
-        case .updatable:
-            let index = InstalledIndex(installed: installed)
-            return sortedByRecentUpdate(entries.filter { entry in
-                index.isUpdatable(variants: entry.variants)
-            })
-        case .grouped:
-            return []
+        let allMerged = mergedEntries(for: items, respectHidden: true)
+        let index = InstalledIndex(installed: installed)
+        let allUpdates = sortedByRecentUpdate(allMerged.filter { entry in
+            index.isUpdatable(variants: entry.variants)
+        })
+        let updates = lowerQuery.isEmpty ? allUpdates : allUpdates.filter(matches)
+
+        let appsBase: [FlatSourceApp]
+        if let selectedSourceURL,
+           let item = items.first(where: { $0.url == selectedSourceURL }) {
+            appsBase = mergedEntries(for: [item], respectHidden: false)
+        } else {
+            appsBase = allMerged
         }
+        let filteredApps = lowerQuery.isEmpty ? appsBase : appsBase.filter(matches)
+        let apps = sort == .name
+            ? sortedByName(filteredApps)
+            : sortedByRecentUpdate(filteredApps)
+        return EntriesComputation(apps: apps, updates: updates, allUpdates: allUpdates)
+    }
+
+    /// Name order; ties fall back to source name.
+    /// Keys are computed once per entry instead of
+    /// inside the comparator.
+    private static func sortedByName(_ entries: [FlatSourceApp]) -> [FlatSourceApp] {
+        entries
+            .map { (key: $0.app.displayName.lowercased(), sourceKey: $0.sourceName.lowercased(), entry: $0) }
+            .sorted {
+                if $0.key != $1.key { return $0.key < $1.key }
+                return $0.sourceKey < $1.sourceKey
+            }
+            .map { $0.entry }
     }
 
     /// Newest version date first; apps without a date
@@ -2793,9 +3399,9 @@ struct LCSourcesView: View {
             .map { $0.entry }
     }
 
-    /// Installed-app matching for the 可更新 category:
-    /// the same merged-entry verdict the row button
-    /// uses (`LCMergedInstallEvaluator`, against the
+    /// Installed-app matching for the 更新 page: the
+    /// same merged-entry verdict the row button uses
+    /// (`LCMergedInstallEvaluator`, against the
     /// install target's version), with the installed
     /// records' normalized forms computed once instead
     /// of per source app.
@@ -2820,6 +3426,54 @@ struct LCSourcesView: View {
             }
             return false
         }
+    }
+
+    // MARK: - Empty / loading states
+
+    private var emptySourcesView: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "link.badge.plus")
+                .font(.system(size: 48))
+                .foregroundColor(.secondary)
+            Text("lc.sources.empty".loc)
+                .multilineTextAlignment(.center)
+                .foregroundStyle(.secondary)
+        }
+        .padding()
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+    }
+
+    private var loadingView: some View {
+        VStack(spacing: 12) {
+            ProgressView()
+            Text("lc.sources.loading".loc)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+        .padding()
+    }
+
+    private func sourceErrorView(item: AltStoreSourcesViewModel.SourceItem, error: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("lc.sources.section.error".loc)
+                .font(.subheadline)
+                .bold()
+            Text(error)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            Button("lc.sources.refresh".loc) {
+                Task { await viewModel.refreshSource(item) }
+            }
+            .font(.footnote)
+        }
+        .padding()
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 18)
+                .fill(Color(uiColor: UIColor.secondarySystemBackground))
+        )
+        .padding()
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
     private var noUpdatesView: some View {
@@ -2848,15 +3502,7 @@ struct LCSourcesView: View {
         !searchContext.debouncedQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    private func filteredApps(for item: AltStoreSourcesViewModel.SourceItem) -> [AltStoreSourceApp] {
-        guard let source = item.source else { return [] }
-        let query = searchContext.debouncedQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else {
-            return source.apps
-        }
-        let lower = query.lowercased()
-        return source.apps.filter { $0.searchHaystack.contains(lower) }
-    }
+    // MARK: - Source adding
 
     @MainActor
     private func handleAddSource(_ rawValue: String) async -> Bool {
@@ -2887,6 +3533,8 @@ struct LCSourcesView: View {
         }
         return failed
     }
+
+    // MARK: - Install state and actions
 
     private func installState(for app: AltStoreSourceApp) -> LCSourceInstallState {
         let state = sharedModel.sourceInstallState(
@@ -3026,26 +3674,24 @@ struct LCSourcesView: View {
     /// change, so no request can be lost.
     @MainActor
     private func install(pending: PendingInstall) {
-        // Stamp the menu's install-mode choice onto the
-        // queued install, so the install step knows
-        // whether to ask before replacing an existing
-        // copy. Detail-page installs arrive here too.
-        var pending = pending
-        pending.silentInstall = silentInstall
-        sharedModel.enqueueInstall(pending)
+        enqueue(pending: pending)
         withAnimation {
             DataManager.shared.model.selectedTab = .apps
         }
     }
 
-    private func toggleExpansion(for id: URL) {
-        withAnimation(.easeInOut) {
-            if expandedSources.contains(id) {
-                expandedSources.remove(id)
-            } else {
-                expandedSources.insert(id)
-            }
-        }
+    /// Queues an install without switching tabs (the
+    /// 全部更新 batch switches once after queueing).
+    /// The menu's install-mode choice is stamped onto
+    /// the queued install, so the install step knows
+    /// whether to ask before replacing an existing
+    /// copy. Detail-page installs arrive here too,
+    /// through `install(pending:)`.
+    @MainActor
+    private func enqueue(pending: PendingInstall) {
+        var pending = pending
+        pending.silentInstall = silentInstall
+        sharedModel.enqueueInstall(pending)
     }
 
     func handleURL(url : URL) {
@@ -3539,276 +4185,6 @@ private struct ManageSourcesSheet: View {
             return "lc.sources.add.batch.added %@".localizeWithFormat("\(total)")
         }
         return "lc.sources.add.batch.partial %@ %@".localizeWithFormat("\(total - failed)", "\(failed)")
-    }
-}
-
-private struct AltStoreSourceSectionView: View {
-    let item: AltStoreSourcesViewModel.SourceItem
-    let filteredApps: [AltStoreSourceApp]
-    let isFiltering: Bool
-    let layoutMode: LCSourcesLayoutMode
-    let isExpanded: Bool
-    let isHiddenFromAll: Bool
-    let onRefresh: () -> Void
-    let onInstall: (AltStoreSourceApp, AltStoreSource) -> Void
-    let installState: (AltStoreSourceApp) -> LCSourceInstallState
-    let queuedInstall: (AltStoreSourceApp) -> PendingInstall?
-    let onOpen: (LCAppModel) -> Void
-    let onShowQueued: () -> Void
-    let onSelect: (AltStoreSourceApp, AltStoreSource) -> Void
-    let onRemove: () -> Void
-    let onToggleHiddenFromAll: () -> Void
-    let toggleExpanded: () -> Void
-
-    /// Rows materialized so far. The list grows in
-    /// batches as the last visible row appears: the big
-    /// non-standard sources carry tens of thousands of
-    /// apps, and building every row up front used to
-    /// freeze the page.
-    @State private var visibleCount = 100
-    private static let batchSize = 100
-
-    /// Source introduction shown under the name: the
-    /// declared subtitle first, then description;
-    /// GitHub repository sources carry the repo
-    /// description in both. Never the address.
-    private var introduction: String {
-        let candidates = [
-            item.source?.subtitle,
-            item.source?.description,
-            item.source?.apps.first?.subtitle,
-            item.source?.apps.first?.description
-        ]
-        for candidate in candidates {
-            if let text = candidate?.trimmingCharacters(in: .whitespacesAndNewlines),
-               !text.isEmpty {
-                return text
-            }
-        }
-        if item.isLoading {
-            return "lc.sources.loading".loc
-        }
-        return "lc.sources.noDescription".loc
-    }
-
-    var body: some View {
-        Group {
-            headerRow
-            if let error = item.error {
-                errorRow(error)
-            } else if let source = item.source, isExpanded || isFiltering {
-                appList(source: source)
-            } else if item.isLoading {
-                ProgressView("lc.sources.loading".loc)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(Color.clear)
-            }
-        }
-        .onChange(of: filteredApps) { _ in
-            visibleCount = Self.batchSize
-        }
-    }
-
-    @ViewBuilder
-    private func appList(source: AltStoreSource) -> some View {
-        if filteredApps.isEmpty {
-            if source.apps.isEmpty || isFiltering {
-                Text("lc.sources.section.noApps".loc)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(Color.clear)
-            }
-        } else if layoutMode == .grid {
-            // Two cards per list row, equal widths: the
-            // row pair keeps the List (and its swipe
-            // actions on the header) while the cards
-            // read as a grid.
-            let visible = Array(filteredApps.prefix(visibleCount))
-            let rows = stride(from: 0, to: visible.count, by: 2).map {
-                Array(visible[$0..<min($0 + 2, visible.count)])
-            }
-            ForEach(Array(rows.enumerated()), id: \.offset) { rowIndex, pair in
-                HStack(alignment: .top, spacing: 12) {
-                    ForEach(pair) { app in
-                        LCSourceAppGridCard(app: app, source: source, sourceURL: item.url, dateText: app.shortDateText, installState: installState(app), queuedInstall: queuedInstall(app), installAction: { onInstall($0, source) }, openAction: onOpen, onShowQueued: onShowQueued, onSelect: { onSelect(app, source) })
-                    }
-                    if pair.count == 1 {
-                        Color.clear
-                            .frame(maxWidth: .infinity)
-                    }
-                }
-                .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
-                .listRowSeparator(.hidden)
-                .listRowBackground(Color.clear)
-                .onAppear {
-                    growIfNeeded(at: min((rowIndex + 1) * 2, visible.count) - 1, total: filteredApps.count)
-                }
-            }
-            if filteredApps.count > visibleCount {
-                Text("lc.sources.section.showing %@/%@".localizeWithFormat("\(visibleCount)", "\(filteredApps.count)"))
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(Color.clear)
-            }
-        } else {
-            let visible = Array(filteredApps.prefix(visibleCount))
-            ForEach(Array(visible.enumerated()), id: \.element.id) { index, app in
-                LCSourceAppBanner(app: app, source: source, sourceURL: item.url, installState: installState(app), queuedInstall: queuedInstall(app), installAction: { onInstall($0, source) }, openAction: onOpen, onShowQueued: onShowQueued, onSelect: { onSelect(app, source) })
-                    .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(Color.clear)
-                    .onAppear {
-                        growIfNeeded(at: index, total: filteredApps.count)
-                    }
-            }
-            if filteredApps.count > visibleCount {
-                Text("lc.sources.section.showing %@/%@".localizeWithFormat("\(visibleCount)", "\(filteredApps.count)"))
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(Color.clear)
-            }
-        }
-    }
-
-    private func growIfNeeded(at index: Int, total: Int) {
-        guard index >= visibleCount - 1, visibleCount < total else { return }
-        // Warm the next batch's icons before its rows
-        // materialize, so scrolling into them does not
-        // flash placeholders.
-        let nextBatch = filteredApps[visibleCount..<min(visibleCount + Self.batchSize, total)]
-        LCSourceIconCache.shared.prefetch(nextBatch.compactMap { app in
-            app.iconURL.map { (url: $0, sourceURL: item.url as URL?) }
-        })
-        visibleCount += Self.batchSize
-    }
-
-    /// Source row: 56pt icon, headline name with the
-    /// app count in a circular badge on its right, and
-    /// the source introduction as the subheadline
-    /// underneath. Long-press opens a menu: remove,
-    /// refresh, copy the source URL.
-    private var headerRow: some View {
-        HStack(spacing: 12) {
-            Button(action: toggleExpanded) {
-                HStack(spacing: 18) {
-                    SourceIconView(url: item.primaryIconURL, targetPointSize: 56)
-                        .frame(width: 56, height: 56)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 6) {
-                            Text(item.displayName)
-                                .font(.headline)
-                                .foregroundColor(.primary)
-                                .lineLimit(1)
-                            if let source = item.source {
-                                Text("\(source.apps.count)")
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(.secondary)
-                                    .padding(.horizontal, 6)
-                                    .frame(minWidth: 20, minHeight: 20)
-                                    .background(
-                                        Capsule()
-                                            .fill(Color(uiColor: .tertiarySystemFill))
-                                    )
-                            }
-                            if isHiddenFromAll {
-                                Image(systemName: "eye.slash")
-                                    .foregroundColor(.secondary)
-                                    .font(.caption2)
-                            }
-                        }
-                        Text(introduction)
-                            .font(.subheadline)
-                            .foregroundColor(.secondary)
-                            .lineLimit(2)
-                            .multilineTextAlignment(.leading)
-                    }
-                    .padding(.vertical, 2)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            if item.isLoading {
-                ProgressView()
-            }
-        }
-        .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
-        .listRowSeparator(.hidden)
-        .listRowBackground(Color.clear)
-        .swipeActions(edge: .leading, allowsFullSwipe: true) {
-            Button(action: onRefresh) {
-                Label("lc.sources.refresh".loc, systemImage: "arrow.clockwise")
-            }
-            .tint(.blue)
-        }
-        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            Button(role: .destructive, action: onRemove) {
-                Label("lc.common.remove".loc, systemImage: "trash")
-            }
-            Button(action: onToggleHiddenFromAll) {
-                Label(
-                    isHiddenFromAll ? "lc.sources.showInAll".loc : "lc.sources.hideFromAll".loc,
-                    systemImage: isHiddenFromAll ? "eye" : "eye.slash"
-                )
-            }
-            .tint(.orange)
-            Button {
-                UIPasteboard.general.string = item.url.absoluteString
-            } label: {
-                Label("lc.common.copy".loc, systemImage: "doc.on.doc")
-            }
-            .tint(.gray)
-        }
-        .contextMenu {
-            Button(role: .destructive, action: onRemove) {
-                Label("lc.common.remove".loc, systemImage: "trash")
-            }
-            Button(action: onRefresh) {
-                Label("lc.sources.refresh".loc, systemImage: "arrow.clockwise")
-            }
-            Button {
-                UIPasteboard.general.string = item.url.absoluteString
-            } label: {
-                Label("lc.sources.copySourceURL".loc, systemImage: "doc.on.doc")
-            }
-        }
-    }
-
-    private func errorRow(_ error: String) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("lc.sources.section.error".loc)
-                .font(.subheadline)
-                .bold()
-            Text(error)
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-            Button("lc.sources.refresh".loc, action: onRefresh)
-                .font(.footnote)
-        }
-        .padding()
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 18)
-                .fill(Color(uiColor: UIColor.secondarySystemBackground))
-        )
-        .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
-        .listRowSeparator(.hidden)
-        .listRowBackground(Color.clear)
     }
 }
 
@@ -4478,10 +4854,11 @@ struct SourceIconView: View {
             // Rows recycle: only take the icon if this view
             // still shows its URL.
             guard loadedKey == key else { return }
-            guard let loaded else {
-                image = nil
-                return
-            }
+            // A nil here means "nothing better than
+            // what you have": never blank an icon
+            // already on screen (a failed background
+            // revalidation used to wipe seeded icons).
+            guard let loaded else { return }
             guard let targetPointSize else {
                 image = loaded
                 return

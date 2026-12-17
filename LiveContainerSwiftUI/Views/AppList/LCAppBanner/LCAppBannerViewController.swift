@@ -11,7 +11,7 @@ struct LCAppBannerConfiguration {
     let model: LCAppModel
     let dynamicColors: Bool
     let darkModeIcon: Bool
-    var layout: LCAppBannerLayout = .banner
+    var layout: LCAppBannerLayout = .grid
 }
 
 
@@ -40,7 +40,6 @@ final class LCAppBannerViewController: UIViewController, UIContextMenuInteractio
         super.viewDidLoad()
 
         preferredContentSize = CGSize(width: 0, height: configuration.layout.height)
-        bannerView.runControl.addTarget(self, action: #selector(runButtonTapped), for: .touchUpInside)
         bannerView.addInteraction(UIContextMenuInteraction(delegate: self))
         bannerView.onActivate = { [weak self] in
             self?.runButtonTapped()
@@ -53,9 +52,16 @@ final class LCAppBannerViewController: UIViewController, UIContextMenuInteractio
         // tap recognizer so the press length is known:
         // only a short press launches, a long one is
         // the context menu's. It doesn't cancel
-        // touches, so scrolling is unaffected, and
-        // movement past the slop fails it (a scroll
-        // never launches).
+        // touches, so scrolling is unaffected.
+        // allowableMovement only guards the press
+        // before recognition, and a zero-duration
+        // press recognizes on touch-down, so scroll
+        // movement is tracked by hand in
+        // bannerPressed: travel past the slop in
+        // window coordinates (the cell rides with
+        // the finger while scrolling, so cell
+        // coordinates would not move) cancels the
+        // launch, and a scroll never launches.
         let tapGesture = UILongPressGestureRecognizer(target: self, action: #selector(bannerPressed(_:)))
         tapGesture.minimumPressDuration = 0
         tapGesture.allowableMovement = 10
@@ -78,7 +84,7 @@ final class LCAppBannerViewController: UIViewController, UIContextMenuInteractio
         model: LCAppModel,
         dynamicColors: Bool,
         darkModeIcon: Bool,
-        layout: LCAppBannerLayout = .banner
+        layout: LCAppBannerLayout = .grid
     ) {
         loadViewIfNeeded()
         configuration = LCAppBannerConfiguration(
@@ -105,6 +111,20 @@ final class LCAppBannerViewController: UIViewController, UIContextMenuInteractio
     /// When the current press began, for the tap
     /// length check in bannerPressed.
     private var pressBeganAt: TimeInterval = 0
+    /// Where the current press began, in window
+    /// coordinates, for the scroll check in
+    /// bannerPressed. Window coordinates are
+    /// required: while the list scrolls, the cell
+    /// moves with the finger, so a location in
+    /// cell coordinates stays put.
+    private var pressBeganLocation: CGPoint = .zero
+    /// Whether the current press has travelled
+    /// past the tap slop: a scroll, not a tap.
+    private var pressMovedBeyondSlop = false
+    /// Finger travel, in points, that still
+    /// counts as a tap. Matches the recognizer's
+    /// allowableMovement above.
+    private static let tapSlop: CGFloat = 10
     /// When the context menu last asked for its
     /// configuration: a press that raised the menu
     /// must not also launch on release.
@@ -114,25 +134,34 @@ final class LCAppBannerViewController: UIViewController, UIContextMenuInteractio
         switch gestureRecognizer.state {
         case .began:
             pressBeganAt = Date().timeIntervalSince1970
+            pressBeganLocation = gestureRecognizer.location(in: nil)
+            pressMovedBeyondSlop = false
+        case .changed:
+            if distance(from: pressBeganLocation, to: gestureRecognizer.location(in: nil)) > Self.tapSlop {
+                pressMovedBeyondSlop = true
+            }
         case .ended:
             let now = Date().timeIntervalSince1970
+            // A scroll that started on the cell ends
+            // here too; its travel gives it away.
+            guard !pressMovedBeyondSlop,
+                  distance(from: pressBeganLocation, to: gestureRecognizer.location(in: nil)) <= Self.tapSlop else {
+                return
+            }
             // A long press belongs to the context menu.
             guard now - pressBeganAt < 0.4, now - menuConfiguredAt > 0.5 else {
                 return
             }
-            // The run capsule (visible while signing)
-            // keeps its own touch handling; everywhere
-            // else the tap launches.
-            if !bannerView.runControl.isHidden {
-                let location = gestureRecognizer.location(in: bannerView.runControl)
-                guard !bannerView.runControl.bounds.contains(location) else {
-                    return
-                }
-            }
             runButtonTapped()
+        case .cancelled, .failed:
+            pressMovedBeyondSlop = false
         default:
             break
         }
+    }
+
+    private func distance(from start: CGPoint, to end: CGPoint) -> CGFloat {
+        hypot(end.x - start.x, end.y - start.y)
     }
 
     @objc private func runButtonTapped() {

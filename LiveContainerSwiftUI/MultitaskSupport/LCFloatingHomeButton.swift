@@ -218,15 +218,18 @@ extension View {
 /// taking them, so the floating Home button knows the
 /// screen is in use and comes back from its five-second
 /// hide on any touch at all. The watch sits on
-/// UIWindow.sendEvent, which every touch passes through on
-/// its way into the app — a gesture recognizer on the
-/// window never sees touches on a multitask guest's
-/// content: those are delivered to the guest's scene and
-/// don't reach recognizers in this process, so only
-/// touches on this process's own views would bring the
-/// button back. The manager installs the watch the first
-/// time the button shows and decides, per touch, whether
-/// it counts.
+/// UIWindow.sendEvent, which every touch on this
+/// process's own views passes through on its way in. A
+/// touch on a multitask guest's content never reaches
+/// it — the touch goes straight to the guest's own
+/// process, past this process's sendEvent and hit
+/// testing — so guest touches arrive over the fixed-name
+/// Darwin notification the guest posts instead
+/// (DecoratedAppSceneViewController's
+/// registerGuestTouchWakeListener, zContainer's bridge).
+/// The manager installs both watches the first time the
+/// button shows and decides, per touch, whether it
+/// counts.
 enum LCFloatingHomeButtonTouchMonitor {
     private static var installed = false
 
@@ -253,7 +256,7 @@ extension UIWindow {
         if event.type == .touches,
            let touches = event.allTouches,
            touches.contains(where: { $0.phase == .began }) {
-            LCFloatingHomeButtonManager.shared.noteScreenTouch()
+            LCFloatingHomeButtonManager.shared.noteScreenTouch(source: .sendEvent)
         }
         lc_sendEventWatchingForFloatingButton(event)
     }
@@ -288,17 +291,20 @@ final class LCFloatingHomeButtonWindow: UIWindow {
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         // Wake observation: this window is the topmost in
-        // the scene, so every touch in the scene is
-        // hit-tested here first. A touch event passing
-        // through counts as screen activity and brings
+        // the scene, so a touch on this process's own
+        // views is hit-tested here first. A touch
+        // beginning counts as screen activity and brings
         // the button back from its five-second hide —
         // observed only, the touch still falls through
-        // untouched (nil below). This does not depend on
-        // the sendEvent watch, which stays as the second
-        // net for touches this window never sees.
+        // untouched (nil below). Touches on a guest's
+        // content are never hit-tested here (they go
+        // straight to the guest's process); those wake
+        // the button over the guest-touch bridge instead.
         let wasAutoHidden = LCFloatingHomeButtonManager.shared.autoHidden
-        if let event, event.type == .touches {
-            LCFloatingHomeButtonManager.shared.noteScreenTouch()
+        if let event, event.type == .touches,
+           let touches = event.allTouches,
+           touches.contains(where: { $0.phase == .began }) {
+            LCFloatingHomeButtonManager.shared.noteScreenTouch(source: .hitTest)
         }
         // The touch that wakes the button only wakes it:
         // waking re-enables the button's interaction, and
@@ -376,6 +382,23 @@ final class LCFloatingHomeButtonManager: ObservableObject {
     /// the screen being in use: they do while the button
     /// shows.
     private var touchMonitorActive = false
+    /// Whether the guest-touch wake listener has been
+    /// registered (once; the registration itself is
+    /// dispatch_once'd on the ObjC side too).
+    private var guestTouchWakeListenerRegistered = false
+    /// The last refresh state written to the wake log, so
+    /// the log holds changes, not every refresh.
+    private var loggedRefreshState: String?
+
+    /// Where a waking touch was heard: this process's
+    /// sendEvent watch, the button window's hit test, or
+    /// the guest-touch bridge. Logged on wake, so a
+    /// failed wake names the silent net.
+    enum WakeSource: String {
+        case sendEvent
+        case hitTest
+        case guest
+    }
     /// When the button last went home, so a doubled tap
     /// can't send the windows home twice (zContainer's
     /// goHome guard).
@@ -414,6 +437,12 @@ final class LCFloatingHomeButtonManager: ObservableObject {
             self,
             selector: #selector(sceneDidDisconnect(_:)),
             name: UIScene.didDisconnectNotification,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(guestTouchReceived),
+            name: Notification.Name("LCFloatingHomeButtonGuestTouch"),
             object: nil
         )
     }
@@ -482,8 +511,18 @@ final class LCFloatingHomeButtonManager: ObservableObject {
             window.isHidden = !shows
             controller.view.isHidden = !shows
             self.touchMonitorActive = shows
+            let state = "shows=\(shows)"
+            if state != self.loggedRefreshState {
+                self.loggedRefreshState = state
+                self.logFloatWake("refresh \(state)")
+            }
             if shows {
                 LCFloatingHomeButtonTouchMonitor.install()
+                if !self.guestTouchWakeListenerRegistered, #available(iOS 16.0, *) {
+                    self.guestTouchWakeListenerRegistered = true
+                    let status = DecoratedAppSceneViewController.registerGuestTouchWakeListener()
+                    self.logFloatWake("guest wake listener registered status=\(status)")
+                }
                 // Coming on stage counts as a touch: the
                 // button shows, and hides five untouched
                 // seconds later.
@@ -496,15 +535,49 @@ final class LCFloatingHomeButtonManager: ObservableObject {
         }
     }
 
-    /// A touch began somewhere in the app, as the touch
-    /// monitor reports it: the button shows again and its
+    /// A touch began somewhere in the app, as a touch
+    /// watch reports it: the button shows again and its
     /// five seconds start over, while it is on stage at
-    /// all.
-    func noteScreenTouch() {
+    /// all. A wake from the five-second hide is logged
+    /// with its source, so the wake chain guest → host →
+    /// button can be checked end to end from
+    /// Documents/LCFloatWake.log.
+    func noteScreenTouch(source: WakeSource) {
         guard touchMonitorActive else {
             return
         }
+        if autoHidden {
+            logFloatWake("wake source=\(source.rawValue)")
+        }
         noteActivity()
+    }
+
+    /// A touch began in a multitask guest, as its
+    /// fixed-name Darwin notification reports it (the
+    /// listener reposts it under this name). Logged by
+    /// noteScreenTouch when it wakes the button.
+    @objc private func guestTouchReceived() {
+        noteScreenTouch(source: .guest)
+    }
+
+    /// Appends a line to Documents/LCFloatWake.log: the
+    /// floating button's wake chain, for telling a silent
+    /// break from the last line written. Best-effort only.
+    private func logFloatWake(_ message: String) {
+        let stamp = ISO8601DateFormatter().string(from: Date())
+        let line = "\(stamp) \(message)\n"
+        guard let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("LCFloatWake.log"),
+              let data = line.data(using: .utf8) else {
+            return
+        }
+        if let handle = try? FileHandle(forWritingTo: url) {
+            defer { try? handle.close() }
+            _ = try? handle.seekToEnd()
+            try? handle.write(contentsOf: data)
+        } else {
+            try? data.write(to: url)
+        }
     }
 
     /// A touch landed somewhere on the screen (or the
@@ -520,6 +593,7 @@ final class LCFloatingHomeButtonManager: ObservableObject {
             }
             self.autoHidden = true
             self.hostingController?.view.isUserInteractionEnabled = false
+            self.logFloatWake("auto-hide")
         }
         idleWorkItem = workItem
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.idleDelay, execute: workItem)

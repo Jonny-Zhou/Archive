@@ -54,6 +54,14 @@ final class LCSourceIconCache {
     /// Per-launch cap on individual failure log lines;
     /// beyond it only the aggregate stats line speaks.
     private static let maxFailureLogs = 20
+    /// Minimum spacing between conditional
+    /// revalidations of the same icon.
+    private static let revalidateThrottle: TimeInterval = 3600
+    /// Index saves are coalesced over this window:
+    /// encoding the whole index on every access made
+    /// the cache queue (and every queue.sync behind
+    /// it) stall during scrolling.
+    private static let indexSaveDebounce: TimeInterval = 2
 
     private struct Entry: Codable {
         var url: String
@@ -82,6 +90,8 @@ final class LCSourceIconCache {
     private var entries: [String: Entry] = [:]
     private var negativeUntil: [String: Date] = [:]
     private var inFlight: [String: [(UIImage?) -> Void]] = [:]
+    private var lastRevalidateAt: [String: TimeInterval] = [:]
+    private var indexSaveScheduled = false
     private var totalBytes = 0
     private var indexDirty = false
     private var hitCount = 0
@@ -168,44 +178,40 @@ final class LCSourceIconCache {
         return memory.object(forKey: Self.key(for: url) as NSString)
     }
 
-    /// Synchronous seed for a cell about to draw: memory
-    /// first, then the disk file decoded straight to the
-    /// slot's pixel size. Disk icons are at most 180px
-    /// and a few KB, so the decode is sub-millisecond —
-    /// cheap enough for view creation, and it is what
-    /// keeps a cold start or a return to the Sources
-    /// tab from flashing placeholders while the async
-    /// path catches up. A hit also warms the memory
-    /// tier. Returns nil only when nothing is cached;
-    /// the async icon(for:) path then downloads.
+    /// Synchronous seed for a cell about to draw:
+    /// memory tier only. It must never touch the disk
+    /// or wait on the cache queue — view creation runs
+    /// on the main thread, and the .8 disk seed
+    /// (queue.sync + synchronous decode per cell)
+    /// stalled source-page entry behind queue work
+    /// such as full-index saves. Disk icons reach the
+    /// memory tier through warmMemory(for:) and the
+    /// async icon(for:) path, both off the main
+    /// thread; a seed miss just means the async path
+    /// fills the row a beat later.
     func seedImage(for url: URL?, targetPointSize: CGFloat?) -> UIImage? {
         guard let url else { return nil }
-        let key = Self.key(for: url)
-        if let image = memory.object(forKey: key as NSString) {
-            return image
-        }
-        let fileName: String? = queue.sync { self.entries[key]?.fileName }
-        guard let fileName else { return nil }
-        let path = cacheDirectory.appendingPathComponent(fileName)
-        let maxPixels = Int(min((targetPointSize ?? 60) * 3, Self.maxPixelSize))
-        guard let image = Self.decodeThumbnail(at: path, maxPixels: maxPixels) else {
-            // The file is gone or unreadable (Caches
-            // reclaim): drop the entry so the async
-            // path downloads afresh instead of seeding
-            // misses forever.
-            queue.async { [weak self] in
-                guard let self, let entry = entries[key] else { return }
-                entries[key] = nil
-                totalBytes -= entry.byteCount
-                indexDirty = true
-            }
-            return nil
-        }
-        memory.setObject(image, forKey: key as NSString, cost: Self.decodedCost(image))
+        return memory.object(forKey: Self.key(for: url) as NSString)
+    }
+
+    /// Loads disk-held icons into the memory tier
+    /// without any network, so rows about to draw can
+    /// seed synchronously. Decoding happens on the
+    /// cache queue via ImageIO, pre-decoded to the
+    /// stored size so first draw never decodes on
+    /// the main thread. Icons not on disk are left
+    /// to the async download path.
+    func warmMemory(for urls: [URL]) {
         queue.async { [weak self] in
-            self?.noteAccess(key: key, sourceURL: nil, hit: true)
+            guard let self else { return }
+            for url in urls {
+                let key = Self.key(for: url)
+                guard memory.object(forKey: key as NSString) == nil,
+                      let entry = entries[key],
+                      let image = loadFromDisk(key: key, entry: entry) else { continue }
+                memory.setObject(image, forKey: key as NSString, cost: Self.decodedCost(image))
+            }
         }
-        return image
     }
 
     /// Conditional revalidation for the given icons,
@@ -218,6 +224,7 @@ final class LCSourceIconCache {
     func revalidate(urls: [URL]) {
         queue.async { [weak self] in
             guard let self else { return }
+            let now = Date().timeIntervalSince1970
             for url in urls {
                 let key = Self.key(for: url)
                 guard entries[key] != nil, inFlight[key] == nil else {
@@ -226,6 +233,14 @@ final class LCSourceIconCache {
                     }
                     continue
                 }
+                // One conditional check per icon per
+                // hour is plenty; source refreshes can
+                // fire in bursts and each 304 used to
+                // cost a full index save.
+                if let last = lastRevalidateAt[key], now - last < Self.revalidateThrottle {
+                    continue
+                }
+                lastRevalidateAt[key] = now
                 inFlight[key] = []
                 download(key: key, candidates: Self.candidates(for: url), attempt: 0, priority: false)
             }
@@ -260,7 +275,7 @@ final class LCSourceIconCache {
             }
             if removed > 0 {
                 indexDirty = true
-                saveIndexIfNeeded()
+                flushIndex()
             }
         }
     }
@@ -293,7 +308,7 @@ final class LCSourceIconCache {
             }
             if removed > 0 {
                 indexDirty = true
-                saveIndexIfNeeded()
+                flushIndex()
             }
             LCSourcePerfLog.log("iconcache purge source=\(sourceURL.host ?? target) removed=\(removed) sizeMB=\(sizeMB) entries=\(entries.count)")
         }
@@ -367,7 +382,12 @@ final class LCSourceIconCache {
                 if status == 304 {
                     // Unchanged: keep the stored icon,
                     // restart its freshness clock, and
-                    // hand waiters the disk copy.
+                    // hand waiters the disk copy. If the
+                    // file is gone (Caches reclaim), fall
+                    // through to a full download instead
+                    // of completing waiters with nil —
+                    // a nil here used to blank icons
+                    // rows were already showing.
                     queue.async { [weak self] in
                         guard let self else { return }
                         if var entry = entries[key] {
@@ -381,7 +401,7 @@ final class LCSourceIconCache {
                                 return
                             }
                         }
-                        finish(key: key, image: nil)
+                        download(key: key, candidates: candidates, attempt: 0, priority: priority)
                     }
                     return
                 }
@@ -408,10 +428,22 @@ final class LCSourceIconCache {
                 }
                 queue.async { [weak self] in
                     guard let self else { return }
-                    negativeUntil[key] = Date().addingTimeInterval(permanent ? Self.negativeTTLPermanent : Self.negativeTTL)
-                    failCount += 1
                     logFailure(url: url, status: status, error: error)
                     logStatsIfNeeded()
+                    // A failed background revalidation
+                    // must not blank an icon rows are
+                    // showing: complete waiters with the
+                    // cached copy and skip negative
+                    // caching (the copy is still valid).
+                    // Only a key with nothing cached is
+                    // negatively cached.
+                    if let entry = entries[key], let image = loadFromDisk(key: key, entry: entry) {
+                        memory.setObject(image, forKey: key as NSString, cost: Self.decodedCost(image))
+                        finish(key: key, image: image)
+                        return
+                    }
+                    negativeUntil[key] = Date().addingTimeInterval(permanent ? Self.negativeTTLPermanent : Self.negativeTTL)
+                    failCount += 1
                     finish(key: key, image: nil)
                 }
             }
@@ -504,12 +536,26 @@ final class LCSourceIconCache {
         if hit { hitCount += 1 } else { missCount += 1 }
         loadsSinceLog += 1
         if var entry = entries[key] {
-            entry.lastAccessAt = Date().timeIntervalSince1970
+            // Only persist when something durable
+            // changed: a new referencing source, or
+            // an access time stale enough to matter
+            // for LRU. Marking the index dirty on
+            // every hit made each stats flush encode
+            // and write the whole index.
+            var changed = false
+            let now = Date().timeIntervalSince1970
+            if now - entry.lastAccessAt > 3600 {
+                entry.lastAccessAt = now
+                changed = true
+            }
             if let sourceURL, !entry.sourceURLs.contains(sourceURL.absoluteString) {
                 entry.sourceURLs.append(sourceURL.absoluteString)
+                changed = true
             }
-            entries[key] = entry
-            indexDirty = true
+            if changed {
+                entries[key] = entry
+                indexDirty = true
+            }
         }
         logStatsIfNeeded()
     }
@@ -545,7 +591,10 @@ final class LCSourceIconCache {
 
     private func loadFromDisk(key: String, entry: Entry) -> UIImage? {
         let path = cacheDirectory.appendingPathComponent(entry.fileName)
-        guard let data = try? Data(contentsOf: path) else {
+        // Pre-decode via ImageIO on this queue:
+        // UIImage(data:) defers decoding to first
+        // draw, which happens on the main thread.
+        guard let image = Self.decodeThumbnail(at: path, maxPixels: Int(Self.maxPixelSize)) else {
             // The system reclaimed the file (Caches): drop
             // the entry and let the caller download again.
             // The key is the caller's — recomputing it
@@ -557,7 +606,7 @@ final class LCSourceIconCache {
             indexDirty = true
             return nil
         }
-        return UIImage(data: data)
+        return image
     }
 
     /// Decodes a stored icon file straight to at most
@@ -588,7 +637,22 @@ final class LCSourceIconCache {
         LCSourcePerfLog.log("iconcache load sizeMB=\(sizeMB) entries=\(entries.count)")
     }
 
+    /// Coalesced index save: the first dirty mark
+    /// schedules one encode+write a couple of
+    /// seconds out; marks inside the window ride
+    /// along. Durability-critical paths (purge,
+    /// removal) call flushIndex() instead.
     private func saveIndexIfNeeded() {
+        guard indexDirty, !indexSaveScheduled else { return }
+        indexSaveScheduled = true
+        queue.asyncAfter(deadline: .now() + Self.indexSaveDebounce) { [weak self] in
+            guard let self else { return }
+            indexSaveScheduled = false
+            flushIndex()
+        }
+    }
+
+    private func flushIndex() {
         guard indexDirty else { return }
         indexDirty = false
         guard let data = try? JSONEncoder().encode(entries) else { return }

@@ -36,25 +36,27 @@ struct AppReplaceOption : Hashable {
     var appToReplace: LCAppModel?
 }
 
-/// The Apps tab's 显示模式： how densely installed
-/// apps are laid out. Every mode launches on tap and
-/// keeps the long-press menu; only the density (and
-/// the grid icon size, medium for the column count)
-/// differs.
+/// The Apps tab's 显示模式. Two layouts, both
+/// launching on tap and keeping the long-press menu:
+/// 列表模式 is two columns of app cards (icon left,
+/// name/version/size), 网格模式 is the home-screen
+/// style four-across icon grid.
 enum LCAppDisplayMode: String, CaseIterable {
-    case list1
-    case list2
-    case grid3
-    case grid4
-    case grid5
+    case list
+    case grid
 
-    var columns: Int {
-        switch self {
-        case .list1: return 1
-        case .list2: return 2
-        case .grid3: return 3
-        case .grid4: return 4
-        case .grid5: return 5
+    /// Maps a stored value onto the current modes.
+    /// Pre-.9 builds stored 列表×1/×2 and 网格×3/4/5
+    /// under the same defaults key; those fold into
+    /// 列表模式 and 网格模式 respectively, and anything
+    /// unrecognized (including a fresh install) lands
+    /// on 网格模式.
+    init(migratingRawValue rawValue: String) {
+        switch rawValue {
+        case "list", "list1", "list2":
+            self = .list
+        default:
+            self = .grid
         }
     }
 
@@ -64,19 +66,8 @@ enum LCAppDisplayMode: String, CaseIterable {
 
     var systemImage: String {
         switch self {
-        case .list1: return "list.bullet"
-        case .list2: return "rectangle.grid.2x2"
-        case .grid3: return "square.grid.2x2"
-        case .grid4: return "square.grid.3x3"
-        case .grid5: return "square.grid.3x3.fill"
-        }
-    }
-
-    var bannerLayout: LCAppBannerLayout {
-        switch self {
-        case .list1: return .banner
-        case .list2: return .card
-        case .grid3, .grid4, .grid5: return .grid(columns: columns)
+        case .list: return "list.bullet"
+        case .grid: return "square.grid.3x3"
         }
     }
 }
@@ -131,7 +122,15 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     
     @AppStorage("LCMultitaskMode", store: LCUtils.appGroupUserDefault) var multitaskMode: MultitaskMode = .virtualWindow
     @AppStorage("darkModeIcon", store: LCUtils.appGroupUserDefault) private var darkModeIcon = false
-    @AppStorage("LCAppDisplayMode", store: LCUtils.appGroupUserDefault) var displayMode: LCAppDisplayMode = .grid4
+    /// Stored as the raw string so pre-.9 values
+    /// (list1/list2/grid3/grid4/grid5) survive to be
+    /// migrated by LCAppDisplayMode(migratingRawValue:)
+    /// instead of silently resetting to the default.
+    @AppStorage("LCAppDisplayMode", store: LCUtils.appGroupUserDefault) var displayModeRawValue: String = LCAppDisplayMode.grid.rawValue
+
+    var displayMode: LCAppDisplayMode {
+        LCAppDisplayMode(migratingRawValue: displayModeRawValue)
+    }
     
     @State private var isViewAppeared = false
     
@@ -174,21 +173,16 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
 
     /// The app cells in the chosen 显示模式. Locked
     /// (hidden, not yet authenticated) apps render as
-    /// skeletons in the same density.
+    /// skeletons in the same layout, so unlocking
+    /// doesn't shift anything. Both layouts render
+    /// through LCAppBanner, whose view controller owns
+    /// the tap/scroll discrimination (a scroll starting
+    /// on a cell never launches) and the long-press
+    /// context menu.
     @ViewBuilder
     private func appCells(_ apps: [LCAppModel], locked: Bool) -> some View {
         switch displayMode {
-        case .list1:
-            LazyVStack(spacing: 12) {
-                ForEach(apps, id: \.self) { app in
-                    if locked {
-                        LCAppSkeletonBanner()
-                    } else {
-                        LCAppBanner(appModel: app, delegate: self, layout: .banner)
-                    }
-                }
-            }
-        case .list2:
+        case .list:
             LazyVGrid(
                 columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)],
                 spacing: 12
@@ -201,16 +195,16 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                     }
                 }
             }
-        case .grid3, .grid4, .grid5:
+        case .grid:
             LazyVGrid(
-                columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: displayMode.columns),
+                columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 4),
                 spacing: 16
             ) {
                 ForEach(apps, id: \.self) { app in
                     if locked {
-                        LCAppSkeletonCell(layout: .grid(columns: displayMode.columns))
+                        LCAppSkeletonCell(layout: .grid)
                     } else {
-                        LCAppBanner(appModel: app, delegate: self, layout: .grid(columns: displayMode.columns))
+                        LCAppBanner(appModel: app, delegate: self, layout: .grid)
                     }
                 }
             }
@@ -376,7 +370,10 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                             }
                         }
                         Divider()
-                        Picker("lc.appList.displayMode".loc, selection: $displayMode) {
+                        Picker("lc.appList.displayMode".loc, selection: Binding(
+                            get: { displayMode },
+                            set: { displayModeRawValue = $0.rawValue }
+                        )) {
                             ForEach(LCAppDisplayMode.allCases, id: \.self) { mode in
                                 Label(mode.titleKey.loc, systemImage: mode.systemImage)
                                     .tag(mode)
@@ -587,6 +584,12 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         
     }
     func onAppear() {
+        // Persist the migrated 显示模式 so the stored
+        // value is a current one from here on; reads
+        // already map legacy values correctly.
+        if displayModeRawValue != displayMode.rawValue {
+            displayModeRawValue = displayMode.rawValue
+        }
         for app in sharedModel.apps {
             app.delegate = self
         }

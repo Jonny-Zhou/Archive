@@ -97,8 +97,50 @@ final class LCWallpaperStore: ObservableObject {
         }
     }
 
+    /// The longest side, in pixels, a video wallpaper is
+    /// transcoded to at most, as the resolution choice
+    /// spells it: 480, 720, or 1080. 720 until it's
+    /// changed, which is all a wallpaper behind app
+    /// banners needs.
+    @Published private(set) var videoResolution: Int {
+        didSet {
+            UserDefaults.standard.set(videoResolution, forKey: LCWallpaperFile.videoResolutionKey)
+        }
+    }
+
+    /// The most frames per second a video wallpaper is
+    /// transcoded to: 25, 60, or 120. 60 until it's
+    /// changed.
+    @Published private(set) var videoFPS: Int {
+        didSet {
+            UserDefaults.standard.set(videoFPS, forKey: LCWallpaperFile.videoFPSKey)
+        }
+    }
+
+    /// Counts the times a wallpaper video has been put in
+    /// place, so the background view's player reloads
+    /// when the video file is replaced at the same path
+    /// (a re-transcode, or the LCDesktop module writing a
+    /// new wallpaper over the old one's files).
+    @Published private(set) var videoRevision = 0
+
+    /// Whether the current video wallpaper's original
+    /// file is kept beside the transcoded one, so the
+    /// resolution and frame rate choices can re-transcode
+    /// it. False for a video set before originals were
+    /// kept, and for one whose original was too big to
+    /// keep.
+    @Published private(set) var hasVideoOriginal = false
+
+    /// Whether the last attempt to re-transcode the
+    /// current video at new resolution or frame rate
+    /// settings failed, leaving the video as it was. The
+    /// settings say so until a re-transcode succeeds or a
+    /// new wallpaper is chosen.
+    @Published private(set) var videoRetranscodeFailed = false
+
     /// The defaults key `dimsInDarkMode` is saved under.
-    private static let dimmedKey = "LCWallpaperDimmed"
+    private static let dimmedKey = LCWallpaperFile.dimmedKey
 
     /// The defaults key the media type is saved under. A
     /// wallpaper saved before videos existed has no value
@@ -122,8 +164,36 @@ final class LCWallpaperStore: ObservableObject {
     /// one. Only touched on the main thread.
     private var generation = 0
 
+    /// What the wallpaper's files and defaults looked
+    /// like when the state above was last brought in line
+    /// with them, so `reloadIfChanged` can tell a change
+    /// made outside the store (the LCDesktop module
+    /// writes the wallpaper's files and defaults
+    /// directly) from nothing having changed. Nil until
+    /// the first load lands. Only touched on the main
+    /// thread.
+    private var lastStamp: LCWallpaperStamp?
+
+    /// Whether a reload is decoding right now, so a
+    /// second request waits its turn instead of decoding
+    /// over it.
+    private var isReloading = false
+
+    /// Whether a reload was asked for while a wallpaper
+    /// was being made or reloaded, to run once that
+    /// finishes.
+    private var pendingReload = false
+
+    /// How many times the running reload has started
+    /// over because the files moved again while it was
+    /// decoding (a writer still writing), bounded so a
+    /// file that never settles can't spin it forever.
+    private var reloadRetries = 0
+
     private init() {
         dimsInDarkMode = UserDefaults.standard.object(forKey: Self.dimmedKey) as? Bool ?? true
+        videoResolution = LCWallpaperFile.savedVideoResolution
+        videoFPS = LCWallpaperFile.savedVideoFPS
         load()
     }
 
@@ -156,11 +226,15 @@ final class LCWallpaperStore: ObservableObject {
                 }
                 try LCWallpaperFile.save(jpeg)
                 LCWallpaperFile.removeVideo()
+                LCWallpaperFile.removeOriginal()
                 UserDefaults.standard.set(LCWallpaperMediaType.image.rawValue, forKey: Self.mediaTypeKey)
                 self.image = image
                 self.videoURL = nil
                 self.mediaType = .image
                 self.isCustom = true
+                self.hasVideoOriginal = false
+                self.videoRetranscodeFailed = false
+                self.lastStamp = LCWallpaperFile.currentStamp()
             }
         } catch {
             await MainActor.run {
@@ -177,6 +251,7 @@ final class LCWallpaperStore: ObservableObject {
             if setting == self.generation {
                 self.isPreparing = false
                 self.prepareProgress = nil
+                self.runPendingReload()
             }
         }
     }
@@ -198,6 +273,7 @@ final class LCWallpaperStore: ObservableObject {
             self.prepareProgress = 0
             return self.generation
         }
+        var stagedOriginal: URL?
         do {
             let prepared = try await LCWallpaperVideo.prepare(source: source, stillData: stillData) { progress in
                 Task { @MainActor in
@@ -207,6 +283,15 @@ final class LCWallpaperStore: ObservableObject {
                     }
                 }
             }
+            // The original, staged beside the prepared
+            // video while the picker's copy is still here
+            // to copy from, so a later resolution or frame
+            // rate change can re-transcode from it instead
+            // of from the already-bounded copy. Nil when
+            // the original is too big to keep.
+            stagedOriginal = await Task.detached(priority: .userInitiated) {
+                LCWallpaperFile.stageOriginal(source)
+            }.value
             // Use Default, or media chosen after this one,
             // came later and wins. Saving here on the main
             // thread, with no wait after the check, keeps
@@ -217,11 +302,16 @@ final class LCWallpaperStore: ObservableObject {
                     return false
                 }
                 let url = try LCWallpaperFile.saveVideo(prepared.video, poster: prepared.posterJPEG)
+                LCWallpaperFile.saveOriginal(stagedOriginal)
                 UserDefaults.standard.set(LCWallpaperMediaType.video.rawValue, forKey: Self.mediaTypeKey)
                 self.image = prepared.posterImage
                 self.videoURL = url
+                self.videoRevision += 1
                 self.mediaType = .video
                 self.isCustom = true
+                self.hasVideoOriginal = LCWallpaperFile.savedOriginalURL != nil
+                self.videoRetranscodeFailed = false
+                self.lastStamp = LCWallpaperFile.currentStamp()
                 return true
             }
             if !committed {
@@ -229,6 +319,9 @@ final class LCWallpaperStore: ObservableObject {
                 // wallpaper is on its way, so drop this
                 // one's files without reporting an error.
                 try? FileManager.default.removeItem(at: prepared.video)
+                if let stagedOriginal {
+                    try? FileManager.default.removeItem(at: stagedOriginal)
+                }
                 try? FileManager.default.removeItem(at: source)
                 return
             }
@@ -241,6 +334,9 @@ final class LCWallpaperStore: ObservableObject {
                     self.prepareProgress = nil
                 }
             }
+            if let stagedOriginal {
+                try? FileManager.default.removeItem(at: stagedOriginal)
+            }
             try? FileManager.default.removeItem(at: source)
             throw error
         }
@@ -249,6 +345,7 @@ final class LCWallpaperStore: ObservableObject {
             if setting == self.generation {
                 self.isPreparing = false
                 self.prepareProgress = nil
+                self.runPendingReload()
             }
         }
     }
@@ -259,13 +356,231 @@ final class LCWallpaperStore: ObservableObject {
             generation += 1
             isPreparing = false
             prepareProgress = nil
+            pendingReload = false
             LCWallpaperFile.remove()
             UserDefaults.standard.removeObject(forKey: Self.mediaTypeKey)
             image = nil
             videoURL = nil
             mediaType = .image
             isCustom = false
+            hasVideoOriginal = false
+            videoRetranscodeFailed = false
+            lastStamp = LCWallpaperFile.currentStamp()
         }
+    }
+
+    /// Chooses the resolution video wallpapers are
+    /// transcoded to, and re-transcodes the current video
+    /// from its kept original at the new choice. Without
+    /// a kept original the choice is only saved, and
+    /// applies to the next video chosen.
+    func setVideoResolution(_ resolution: Int) {
+        guard [480, 720, 1080].contains(resolution), resolution != videoResolution else {
+            return
+        }
+        videoResolution = resolution
+        retranscodeVideoIfPossible()
+    }
+
+    /// Chooses the frame rate video wallpapers are
+    /// transcoded to, re-transcoding the current video
+    /// from its kept original as `setVideoResolution`
+    /// does.
+    func setVideoFPS(_ fps: Int) {
+        guard [25, 60, 120].contains(fps), fps != videoFPS else {
+            return
+        }
+        videoFPS = fps
+        retranscodeVideoIfPossible()
+    }
+
+    /// Re-transcodes the current video wallpaper from its
+    /// kept original at the saved resolution and frame
+    /// rate, swapping the video file in place and keeping
+    /// the poster. Does nothing when the wallpaper isn't
+    /// a video, when something is already being made (the
+    /// change is picked up when that finishes), or when
+    /// no original is kept. A failure leaves the current
+    /// video playing and says so in
+    /// `videoRetranscodeFailed`; the settings themselves
+    /// stay saved for the next video chosen.
+    private func retranscodeVideoIfPossible() {
+        guard mediaType == .video, isCustom, !isPreparing,
+              let original = LCWallpaperFile.savedOriginalURL else {
+            return
+        }
+        generation += 1
+        let setting = generation
+        let usedResolution = videoResolution
+        let usedFPS = videoFPS
+        isPreparing = true
+        prepareProgress = 0
+        Task { @MainActor in
+            do {
+                let video = try await LCWallpaperVideo.transcodeOnly(source: original) { progress in
+                    Task { @MainActor in
+                        if setting == self.generation {
+                            self.prepareProgress = progress
+                        }
+                    }
+                }
+                guard setting == self.generation else {
+                    // A newer wallpaper owns the files now.
+                    try? FileManager.default.removeItem(at: video)
+                    return
+                }
+                let url = try LCWallpaperFile.replaceVideo(video)
+                self.videoURL = url
+                self.videoRevision += 1
+                self.videoRetranscodeFailed = false
+                self.lastStamp = LCWallpaperFile.currentStamp()
+            } catch {
+                if setting == self.generation {
+                    self.videoRetranscodeFailed = true
+                    // The swap may have failed halfway, with
+                    // the old video already gone: bring the
+                    // poster back in front of the player
+                    // until the reload below settles what
+                    // the files now say.
+                    self.videoRevision += 1
+                }
+            }
+            guard setting == self.generation else {
+                return
+            }
+            self.isPreparing = false
+            self.prepareProgress = nil
+            // The choices moved again while this ran; run
+            // once more at the ones now saved.
+            if self.videoResolution != usedResolution || self.videoFPS != usedFPS {
+                self.retranscodeVideoIfPossible()
+            }
+            // Settles a reload asked for meanwhile, and
+            // re-syncs after a failed swap; after a clean
+            // one the stamp already matches and this does
+            // nothing.
+            self.pendingReload = false
+            self.reloadIfChangedOnMain()
+        }
+    }
+
+    /// Brings the wallpaper in line with its files and
+    /// defaults when they changed outside the store: the
+    /// LCDesktop module writes a new wallpaper's files,
+    /// media type, and dimming choice directly, and the
+    /// app list picks them up here. Called when the app
+    /// list appears and when the scene becomes active.
+    /// Nothing happens when the files' stamps (size and
+    /// modification time, with the media type and dimming
+    /// defaults) match what the state was last synced
+    /// to. A changed wallpaper is decoded off the main
+    /// thread and swapped in on it, so the old one shows
+    /// until the new one is ready.
+    func reloadIfChanged() {
+        if Thread.isMainThread {
+            reloadRetries = 0
+            reloadIfChangedOnMain()
+        } else {
+            DispatchQueue.main.async { [self] in
+                reloadRetries = 0
+                reloadIfChangedOnMain()
+            }
+        }
+    }
+
+    private func reloadIfChangedOnMain() {
+        // The first load hasn't landed yet; it reads the
+        // files as they are when it runs, so it covers
+        // any change made before it.
+        guard lastStamp != nil else {
+            return
+        }
+        guard !isPreparing, !isReloading else {
+            pendingReload = true
+            return
+        }
+        let stamp = LCWallpaperFile.currentStamp()
+        guard stamp != lastStamp else {
+            return
+        }
+        // Only the dimming choice or the kept original
+        // moved: no picture to decode again.
+        if let lastStamp, stamp.fileSignature == lastStamp.fileSignature {
+            if dimsInDarkMode != stamp.dimmed {
+                dimsInDarkMode = stamp.dimmed
+            }
+            hasVideoOriginal = stamp.hasOriginal
+            self.lastStamp = stamp
+            return
+        }
+        isReloading = true
+        let loading = generation
+        Task { @MainActor in
+            let loaded = await Task.detached(priority: .userInitiated) {
+                LCWallpaperFile.load()
+            }.value
+            self.isReloading = false
+            // A wallpaper set meanwhile is newer than this
+            // reload; its commit already synced the stamp,
+            // and re-checking settles anything after it.
+            guard loading == self.generation else {
+                self.reloadIfChangedOnMain()
+                return
+            }
+            let now = LCWallpaperFile.currentStamp()
+            // The files moved again while decoding, or the
+            // picture is there but wouldn't decode yet: a
+            // writer is likely still writing. Start over,
+            // a bounded number of times.
+            let movedAgain = now.fileSignature != stamp.fileSignature
+            let unreadableYet = loaded == nil && stamp.imageSize != nil
+            if (movedAgain || unreadableYet), self.reloadRetries < 3 {
+                self.reloadRetries += 1
+                if unreadableYet {
+                    try? await Task.sleep(nanoseconds: 300_000_000)
+                }
+                self.reloadIfChangedOnMain()
+                return
+            }
+            if let loaded {
+                self.image = loaded.image
+                self.videoURL = loaded.videoURL
+                if loaded.videoURL != nil {
+                    self.videoRevision += 1
+                }
+                self.mediaType = loaded.videoURL == nil ? .image : .video
+                self.isCustom = true
+            } else {
+                // The wallpaper's files are gone: the
+                // default look, as if Use Default had been
+                // chosen here.
+                self.image = nil
+                self.videoURL = nil
+                self.mediaType = .image
+                self.isCustom = false
+            }
+            if self.dimsInDarkMode != now.dimmed {
+                self.dimsInDarkMode = now.dimmed
+            }
+            self.hasVideoOriginal = now.hasOriginal
+            self.videoRetranscodeFailed = false
+            // When the files never settled, keep the stamp
+            // this decode read, so the next appearance
+            // tries again instead of trusting a mixed read.
+            self.lastStamp = movedAgain ? stamp : now
+            self.runPendingReload()
+        }
+    }
+
+    /// Runs a reload that was asked for while a wallpaper
+    /// was being made or reloaded. Main thread only, as
+    /// its callers are.
+    private func runPendingReload() {
+        guard pendingReload else {
+            return
+        }
+        pendingReload = false
+        reloadIfChangedOnMain()
     }
 
     /// Loads the saved wallpaper off the main thread. The
@@ -280,11 +595,19 @@ final class LCWallpaperStore: ObservableObject {
                 LCWallpaperFile.load()
             }.value
             // A wallpaper set meanwhile is newer than this one.
-            guard loading == self.generation, let loaded else {
+            guard loading == self.generation else {
+                return
+            }
+            self.lastStamp = LCWallpaperFile.currentStamp()
+            self.hasVideoOriginal = self.lastStamp?.hasOriginal ?? false
+            guard let loaded else {
                 return
             }
             self.image = loaded.image
             self.videoURL = loaded.videoURL
+            if loaded.videoURL != nil {
+                self.videoRevision += 1
+            }
             self.mediaType = loaded.videoURL == nil ? .image : .video
             self.isCustom = true
         }
@@ -298,6 +621,47 @@ struct LCWallpaperLoaded {
     let videoURL: URL?
 }
 
+/// A fingerprint of the wallpaper's files and defaults
+/// at a moment: the picture's and video's sizes and
+/// modification times, the saved media type, the dimming
+/// choice, and whether a video original is kept. The
+/// store keeps the stamp its state was synced to and
+/// compares it against a fresh one to notice changes
+/// made outside it.
+struct LCWallpaperStamp: Equatable {
+    var imageSize: Int?
+    var imageModified: Date?
+    var videoName: String?
+    var videoSize: Int?
+    var videoModified: Date?
+    var mediaType: String?
+    var dimmed: Bool
+    var hasOriginal: Bool
+
+    /// The parts that say what picture and video to
+    /// show, as opposed to the dimming choice and the
+    /// kept original, which need no decoding to follow.
+    var fileSignature: FileSignature {
+        FileSignature(
+            imageSize: imageSize,
+            imageModified: imageModified,
+            videoName: videoName,
+            videoSize: videoSize,
+            videoModified: videoModified,
+            mediaType: mediaType
+        )
+    }
+
+    struct FileSignature: Equatable {
+        var imageSize: Int?
+        var imageModified: Date?
+        var videoName: String?
+        var videoSize: Int?
+        var videoModified: Date?
+        var mediaType: String?
+    }
+}
+
 /// The wallpaper's files: in Application Support a JPEG
 /// made from the chosen photo (or a video's poster frame),
 /// turned upright and made no bigger than the largest
@@ -308,6 +672,38 @@ enum LCWallpaperFile {
     /// The defaults key the saved wallpaper's media type
     /// is under.
     static let mediaTypeKey = "LCWallpaperMediaType"
+
+    /// The defaults key the Dark Mode dimming choice is
+    /// under.
+    static let dimmedKey = "LCWallpaperDimmed"
+
+    /// The defaults key the video resolution choice (480,
+    /// 720, or 1080) is under.
+    static let videoResolutionKey = "LCWallpaperVideoResolution"
+
+    /// The defaults key the video frame rate choice (25,
+    /// 60, or 120) is under.
+    static let videoFPSKey = "LCWallpaperVideoFPS"
+
+    /// The saved video resolution choice, 720 when none
+    /// is saved or the saved value isn't a choice.
+    static var savedVideoResolution: Int {
+        let saved = UserDefaults.standard.integer(forKey: videoResolutionKey)
+        return [480, 720, 1080].contains(saved) ? saved : 720
+    }
+
+    /// The saved video frame rate choice, 60 when none
+    /// is saved or the saved value isn't a choice.
+    static var savedVideoFPS: Int {
+        let saved = UserDefaults.standard.integer(forKey: videoFPSKey)
+        return [25, 60, 120].contains(saved) ? saved : 60
+    }
+
+    /// The biggest an original video may be to be kept
+    /// beside its transcoded wallpaper for later
+    /// re-transcoding: 200 MB, the same bound a
+    /// transcoded wallpaper may not pass.
+    private static let maximumRetainedOriginalBytes = 200 * 1024 * 1024
 
     /// The longest side, in pixels, a wallpaper is made at
     /// on iPhone: a little more than the largest iPhone
@@ -357,6 +753,53 @@ enum LCWallpaperFile {
             }
         }
         return nil
+    }
+
+    private static func originalURL(extension ext: String) -> URL? {
+        directory?.appendingPathComponent("Wallpaper-original.\(ext)")
+    }
+
+    /// The kept original of the saved wallpaper video,
+    /// when there is one.
+    static var savedOriginalURL: URL? {
+        for ext in videoExtensions {
+            if let candidate = originalURL(extension: ext),
+               FileManager.default.fileExists(atPath: candidate.path) {
+                return candidate
+            }
+        }
+        return nil
+    }
+
+    /// What the wallpaper's files and defaults look like
+    /// right now: each file's size and modification time,
+    /// the saved media type and dimming choice, and
+    /// whether an original is kept. Comparing stamps is
+    /// how the store notices a wallpaper written outside
+    /// it. Cheap enough to take on the main thread: two
+    /// file lookups and three defaults reads.
+    static func currentStamp() -> LCWallpaperStamp {
+        let image = fileStamp(of: url)
+        let video = savedVideoURL
+        let videoStamp = fileStamp(of: video)
+        return LCWallpaperStamp(
+            imageSize: image.size,
+            imageModified: image.modified,
+            videoName: video?.lastPathComponent,
+            videoSize: videoStamp.size,
+            videoModified: videoStamp.modified,
+            mediaType: UserDefaults.standard.string(forKey: mediaTypeKey),
+            dimmed: UserDefaults.standard.object(forKey: dimmedKey) as? Bool ?? true,
+            hasOriginal: savedOriginalURL != nil
+        )
+    }
+
+    private static func fileStamp(of url: URL?) -> (size: Int?, modified: Date?) {
+        guard let url,
+              let attributes = try? FileManager.default.attributesOfItem(atPath: url.path) else {
+            return (nil, nil)
+        }
+        return (attributes[.size] as? Int, attributes[.modificationDate] as? Date)
     }
 
     /// The saved wallpaper, decoded for drawing, or nil
@@ -430,6 +873,72 @@ enum LCWallpaperFile {
         return destination
     }
 
+    /// Puts a re-transcoded video in place of the saved
+    /// one, leaving the poster as it is, and returns its
+    /// saved file. The prepared file is moved, not
+    /// copied.
+    static func replaceVideo(_ prepared: URL) throws -> URL {
+        guard let directory else {
+            throw LCWallpaperError.unreadableMedia
+        }
+        let ext = prepared.pathExtension.lowercased()
+        guard videoExtensions.contains(ext), let destination = videoURL(extension: ext) else {
+            throw LCWallpaperError.unreadableMedia
+        }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        removeVideo()
+        try FileManager.default.moveItem(at: prepared, to: destination)
+        return destination
+    }
+
+    /// Copies a video's original file to a temporary
+    /// place, for the store to put away as the kept
+    /// original once the wallpaper commits, and returns
+    /// the copy. Nil when the original is too big to
+    /// keep, or can't be copied: the wallpaper still
+    /// sets, it just can't be re-transcoded later.
+    static func stageOriginal(_ source: URL) -> URL? {
+        let ext = source.pathExtension.lowercased()
+        guard videoExtensions.contains(ext),
+              let size = fileSize(source), size <= maximumRetainedOriginalBytes else {
+            return nil
+        }
+        let staged = FileManager.default.temporaryDirectory
+            .appendingPathComponent("LCWallpaperOriginal-\(UUID().uuidString).\(ext)")
+        do {
+            try FileManager.default.copyItem(at: source, to: staged)
+            return staged
+        } catch {
+            return nil
+        }
+    }
+
+    /// Puts a staged original in place of the last
+    /// wallpaper's, or clears the kept original when
+    /// there is none to keep. Best effort: a failure
+    /// leaves no original kept, which only costs later
+    /// re-transcoding.
+    static func saveOriginal(_ staged: URL?) {
+        removeOriginal()
+        guard let staged, let directory,
+              let destination = originalURL(extension: staged.pathExtension.lowercased()) else {
+            if let staged {
+                try? FileManager.default.removeItem(at: staged)
+            }
+            return
+        }
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try FileManager.default.moveItem(at: staged, to: destination)
+        } catch {
+            try? FileManager.default.removeItem(at: staged)
+        }
+    }
+
+    private static func fileSize(_ url: URL) -> Int? {
+        (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? Int
+    }
+
     /// The longest side, in pixels, to make a photo's
     /// wallpaper at. On iPhone it's always
     /// `maximumPixelSize`. On iPad it's enough for the
@@ -455,7 +964,8 @@ enum LCWallpaperFile {
     }
 
     /// Deletes the saved wallpaper video, whichever
-    /// extension it has.
+    /// extension it has. The kept original stays: a
+    /// re-transcode replaces the video from it.
     static func removeVideo() {
         for ext in videoExtensions {
             if let candidate = videoURL(extension: ext) {
@@ -464,20 +974,33 @@ enum LCWallpaperFile {
         }
     }
 
-    /// Deletes the saved wallpaper, picture and video.
+    /// Deletes the kept original, whichever extension it
+    /// has.
+    static func removeOriginal() {
+        for ext in videoExtensions {
+            if let candidate = originalURL(extension: ext) {
+                try? FileManager.default.removeItem(at: candidate)
+            }
+        }
+    }
+
+    /// Deletes the saved wallpaper, picture, video, and
+    /// kept original.
     static func remove() {
         if let url {
             try? FileManager.default.removeItem(at: url)
         }
         removeVideo()
+        removeOriginal()
     }
 }
 
 /// Making a video into a wallpaper: a bounded H.264 MP4
 /// and a poster frame. The whole video is kept; the bound
-/// is its size on screen (at most 1080p, and 720p for
-/// anything bigger, which a wallpaper behind app banners
-/// doesn't need more than) and its bytes on disk.
+/// is its size on screen and frame rate (the saved
+/// choices, 720p and 60 fps until they're changed, which
+/// is all a wallpaper behind app banners needs) and its
+/// bytes on disk.
 enum LCWallpaperVideo {
     /// A prepared wallpaper video: its file (in a
     /// temporary place, for the store to put away), and
@@ -520,20 +1043,81 @@ enum LCWallpaperVideo {
         }
     }
 
+    /// Transcodes a video file again at the saved
+    /// resolution and frame rate choices, without making
+    /// a poster: the current wallpaper's poster already
+    /// shows this video. Used when the choices change
+    /// and the original is kept.
+    static func transcodeOnly(source: URL, progress: @escaping (Double) -> Void) async throws -> URL {
+        let asset = AVURLAsset(url: source)
+        guard asset.tracks(withMediaType: .video).first != nil,
+              asset.duration.isNumeric, asset.duration.seconds > 0 else {
+            throw LCWallpaperError.unreadableMedia
+        }
+        return try await transcode(asset: asset, source: source, progress: progress)
+    }
+
+    /// How a video wallpaper is transcoded at the saved
+    /// choices: the longest side it may keep, the most
+    /// frames per second, and the export preset whose
+    /// bitrate suits that size.
+    private struct Settings {
+        let longEdgeCap: Int
+        let fpsCap: Int
+        let preset: String
+    }
+
+    private static func currentSettings() -> Settings {
+        let fpsCap = LCWallpaperFile.savedVideoFPS
+        switch LCWallpaperFile.savedVideoResolution {
+        case 480:
+            return Settings(longEdgeCap: 854, fpsCap: fpsCap, preset: AVAssetExportPreset960x540)
+        case 1080:
+            return Settings(longEdgeCap: 1920, fpsCap: fpsCap, preset: AVAssetExportPreset1920x1080)
+        default:
+            return Settings(longEdgeCap: 1280, fpsCap: fpsCap, preset: AVAssetExportPreset1280x720)
+        }
+    }
+
     /// Transcodes the video to a temporary H.264 MP4 at
-    /// most 1080p (720p when the source is bigger than
-    /// that, so a 4K clip's wallpaper stays light), and
-    /// returns its file. When transcoding isn't possible,
-    /// a small enough original is copied as-is instead; a
-    /// big one is refused.
+    /// the saved resolution and frame rate choices (720p
+    /// and 60 fps until they're changed, which is all a
+    /// wallpaper behind app banners needs), and returns
+    /// its file. The caps are honored with a video
+    /// composition that scales the picture to the chosen
+    /// longest side and sets its frame duration; when
+    /// that export fails, a plain preset export is tried
+    /// before giving up. When transcoding isn't possible
+    /// at all, a small enough original is copied as-is
+    /// instead; a big one is refused.
     private static func transcode(asset: AVURLAsset, source: URL, progress: @escaping (Double) -> Void) async throws -> URL {
+        let settings = currentSettings()
         let output = FileManager.default.temporaryDirectory
             .appendingPathComponent("LCWallpaper-\(UUID().uuidString).mp4")
-        let preset = preset(for: asset)
-        guard let session = AVAssetExportSession(asset: asset, presetName: preset) else {
+
+        if let composition = makeVideoComposition(asset: asset, settings: settings),
+           let session = AVAssetExportSession(asset: asset, presetName: settings.preset) {
+            session.videoComposition = composition
+            if await runExport(session, to: output, progress: progress) {
+                return try checkedSize(output)
+            }
+            try? FileManager.default.removeItem(at: output)
+        }
+
+        guard let session = AVAssetExportSession(asset: asset, presetName: settings.preset) else {
             progress(1)
             return try keepOriginal(source)
         }
+        guard await runExport(session, to: output, progress: progress) else {
+            try? FileManager.default.removeItem(at: output)
+            return try keepOriginal(source)
+        }
+        return try checkedSize(output)
+    }
+
+    /// Runs an export to `output`, reporting its progress
+    /// while it runs, and says whether it completed.
+    private static func runExport(_ session: AVAssetExportSession, to output: URL, progress: @escaping (Double) -> Void) async -> Bool {
         session.outputURL = output
         session.outputFileType = .mp4
         session.shouldOptimizeForNetworkUse = false
@@ -549,11 +1133,12 @@ enum LCWallpaperVideo {
         await session.runExport()
         polling.cancel()
         progress(1)
+        return session.status == .completed
+    }
 
-        guard session.status == .completed else {
-            try? FileManager.default.removeItem(at: output)
-            return try keepOriginal(source)
-        }
+    /// A finished transcode's file, when it isn't too
+    /// big to keep as wallpaper.
+    private static func checkedSize(_ output: URL) throws -> URL {
         guard let size = fileSize(output), size <= maximumTranscodedBytes else {
             try? FileManager.default.removeItem(at: output)
             throw LCWallpaperError.tooLarge
@@ -561,20 +1146,55 @@ enum LCWallpaperVideo {
         return output
     }
 
-    /// The export preset for a video's displayed size: at
-    /// most 1080p, and 720p for sources bigger than 1080p
-    /// or no bigger than 720p. The presets never grow a
-    /// video, so a small one keeps its size.
-    private static func preset(for asset: AVAsset) -> String {
+    /// A video composition that shows the asset's video
+    /// at the settings' caps: scaled so its longest side
+    /// is at most the cap (never grown), at the slower of
+    /// its own frame rate and the cap. Nil when the
+    /// video's size can't be read, which leaves the
+    /// plain preset export to bound it.
+    private static func makeVideoComposition(asset: AVAsset, settings: Settings) -> AVMutableVideoComposition? {
         guard let track = asset.tracks(withMediaType: .video).first else {
-            return AVAssetExportPreset1280x720
+            return nil
         }
-        let displayed = track.naturalSize.applying(track.preferredTransform)
-        let longSide = max(abs(displayed.width), abs(displayed.height))
-        if longSide > 1280, longSide <= 1920 {
-            return AVAssetExportPreset1920x1080
+        let natural = track.naturalSize
+        guard natural.width > 0, natural.height > 0 else {
+            return nil
         }
-        return AVAssetExportPreset1280x720
+        let displayed = CGRect(origin: .zero, size: natural).applying(track.preferredTransform)
+        let displayedSize = CGSize(width: abs(displayed.width), height: abs(displayed.height))
+        let longSide = max(displayedSize.width, displayedSize.height)
+        guard longSide > 0 else {
+            return nil
+        }
+        let scale = min(1, CGFloat(settings.longEdgeCap) / longSide)
+        // H.264 wants even sides; round down to them.
+        func even(_ side: CGFloat) -> CGFloat {
+            max(2, (side / 2).rounded(.down) * 2)
+        }
+        let renderSize = CGSize(
+            width: even(displayedSize.width * scale),
+            height: even(displayedSize.height * scale)
+        )
+        let layerInstruction = AVMutableVideoCompositionLayerInstruction(assetTrack: track)
+        layerInstruction.setTransform(
+            track.preferredTransform.concatenating(CGAffineTransform(
+                scaleX: renderSize.width / displayedSize.width,
+                y: renderSize.height / displayedSize.height
+            )),
+            at: .zero
+        )
+        let instruction = AVMutableVideoCompositionInstruction()
+        instruction.timeRange = CMTimeRange(start: .zero, duration: asset.duration)
+        instruction.layerInstructions = [layerInstruction]
+
+        let composition = AVMutableVideoComposition()
+        composition.instructions = [instruction]
+        composition.renderSize = renderSize
+        composition.renderScale = 1
+        let sourceFPS = track.nominalFrameRate > 0 ? Double(track.nominalFrameRate) : Double(settings.fpsCap)
+        let fps = max(1, Int(min(sourceFPS, Double(settings.fpsCap)).rounded()))
+        composition.frameDuration = CMTime(value: 1, timescale: CMTimeScale(fps))
+        return composition
     }
 
     /// Keeps a video that couldn't be transcoded, by

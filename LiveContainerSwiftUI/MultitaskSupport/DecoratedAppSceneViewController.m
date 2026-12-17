@@ -7,6 +7,7 @@
 #import "VirtualWindowsHostView.h"
 #import "../../LiveContainer/Localization.h"
 #import "utils.h"
+#include <notify.h>
 
 #pragma mark - Traffic lights (红绿灯)
 
@@ -860,6 +861,27 @@ static const NSTimeInterval LCTrafficLightsAutoHideDelay = 5.0;
     // This window is now focused: its lights show, the previously
     // frontmost window's hide.
     [DecoratedAppSceneViewController refreshTrafficLightsForFocusChange];
+}
+
+/// The floating button's wake from a guest touch, on the fixed name
+/// every multitask guest posts (LC_GUEST_TOUCHED_NOTIFICATION in
+/// TweakLoader's UIKit+GuestHooks.m). A touch on the app goes
+/// straight to its own process, past this process's sendEvent and
+/// hit testing, so this notification is the only way the host hears
+/// it. The fixed name exists so the wake never depends on the
+/// guest's home folder and the host's container UUID spelling the
+/// same name — a silent disagreement there left zContainer's button
+/// hidden for good in guests (2.0.0.44).
++ (uint32_t)registerGuestTouchWakeListener {
+    static uint32_t status = UINT32_MAX;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        int token = 0;
+        status = notify_register_dispatch(LC_GUEST_TOUCHED_NOTIFICATION, &token, dispatch_get_main_queue(), ^(int receivedToken) {
+            [NSNotificationCenter.defaultCenter postNotificationName:@"LCFloatingHomeButtonGuestTouch" object:nil];
+        });
+    });
+    return status;
 }
 
 - (void)updateVerticalConstraints {

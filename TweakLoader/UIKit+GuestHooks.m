@@ -5,6 +5,17 @@
 #import "../LiveContainer/utils.h"
 #import <LocalAuthentication/LocalAuthentication.h>
 #import "Localization.h"
+#include <notify.h>
+
+/// Tells LiveContainer a touch began on this app, in its multitasking
+/// window, so the floating Home button wakes from its five-second
+/// hide. The name is fixed (LC_GUEST_TOUCHED_NOTIFICATION): the wake
+/// must not depend on this app's home folder and the host's container
+/// spelling the same per-container name — in zContainer a silent
+/// disagreement there left the button hidden for good in guests.
+static void LCPostGuestTouched(void) {
+    notify_post(LC_GUEST_TOUCHED_NOTIFICATION);
+}
 
 UIInterfaceOrientation LCOrientationLock = UIInterfaceOrientationUnknown;
 NSMutableArray<NSString*>* LCSupportedUrlSchemes = nil;
@@ -26,6 +37,11 @@ static void UIKitGuestHooksInit() {
     swizzle(UIApplication.class, @selector(setDelegate:), @selector(hook_setDelegate:));
     swizzle(UIScene.class, @selector(scene:didReceiveActions:fromTransitionContext:), @selector(hook_scene:didReceiveActions:fromTransitionContext:));
     swizzle(UIScene.class, @selector(openURL:options:completionHandler:), @selector(hook_openURL:options:completionHandler:));
+    // Only an app in a multitasking window has a host button to wake:
+    // a single-task guest replaces the LC process, button and all.
+    if (NSUserDefaults.isLiveProcess) {
+        swizzle(UIApplication.class, @selector(sendEvent:), @selector(hook_sendEvent:));
+    }
     NSInteger LCOrientationLockDirection = [NSUserDefaults.guestAppInfo[@"LCOrientationLock"] integerValue];
     if(LCOrientationLockDirection != 0 && [UIDevice.currentDevice userInterfaceIdiom] == UIUserInterfaceIdiomPhone) {
         switch (LCOrientationLockDirection) {
@@ -596,6 +612,19 @@ static UIImage* LCGuestAlternateIconImage(NSString* key, NSDictionary* entry) {
 
 // Handler for AppDelegate
 @implementation UIApplication(LiveContainerHook)
+- (void)hook_sendEvent:(UIEvent *)event {
+    [self hook_sendEvent:event];
+    if (event.type != UIEventTypeTouches) {
+        return;
+    }
+    for (UITouch *touch in event.allTouches) {
+        if (touch.phase == UITouchPhaseBegan) {
+            LCPostGuestTouched();
+            return;
+        }
+    }
+}
+
 - (void)hook__applicationOpenURLAction:(id)action payload:(NSDictionary *)payload origin:(id)origin {
     NSURL *url = [NSURL URLWithString:payload[UIApplicationLaunchOptionsURLKey]];
     NSString* replacementURLString = nil;

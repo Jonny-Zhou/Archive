@@ -44,6 +44,36 @@ enum LCDownloadError: LocalizedError {
     }
 }
 
+/// Snapshot of one persisted download job, for the
+/// Sources 下载 page: what the engine holds for it
+/// (partial segments or a finished IPA), how far it
+/// got, and whether it is still transferring.
+struct LCDownloadRecordInfo: Identifiable {
+    enum Status {
+        case downloading
+        case paused
+        case completed
+        case failed
+    }
+
+    let id: String
+    let name: String
+    let iconURL: URL?
+    let bundleId: String?
+    let downloadURL: URL
+    /// Expected total size; negative when unknown.
+    let totalBytes: Int64
+    let receivedBytes: Int64
+    /// Bytes the job's files currently occupy on disk.
+    let storedBytes: Int64
+    let updatedAt: Date
+    let status: Status
+    /// The engine is actively transferring (or queued
+    /// to transfer) this job.
+    let isActive: Bool
+    let hasCompletedFile: Bool
+}
+
 final class LCDownloadEngine: NSObject {
     static let shared = LCDownloadEngine()
 
@@ -228,13 +258,74 @@ final class LCDownloadEngine: NSObject {
     func discardAllPartials() -> Int64 {
         queue.sync {
             var freed: Int64 = 0
-            for (id, job) in jobs where !job.isActive {
+            // A job with waiters is mid-download even
+            // before its first segment starts; deleting
+            // it would leave those waiters unresumed.
+            for (id, job) in jobs where !job.isActive && job.continuations.isEmpty {
                 freed += jobFilesSizeLocked(job)
                 deleteJobFilesLocked(job)
                 jobs[id] = nil
             }
             persistLocked()
             return freed
+        }
+    }
+
+    /// Snapshots of every persisted job, newest
+    /// activity first.
+    func records() -> [LCDownloadRecordInfo] {
+        queue.sync {
+            jobs.values.compactMap { job -> LCDownloadRecordInfo? in
+                guard let url = URL(string: job.record.urlString) else { return nil }
+                let active = job.isActive || job.record.status == .active
+                let status: LCDownloadRecordInfo.Status
+                if active {
+                    status = .downloading
+                } else if job.record.status == .completed {
+                    status = .completed
+                } else if job.record.status == .failed {
+                    status = .failed
+                } else {
+                    status = .paused
+                }
+                return LCDownloadRecordInfo(
+                    id: job.record.id,
+                    name: job.record.name,
+                    iconURL: job.record.iconURLString.flatMap { URL(string: $0) },
+                    bundleId: job.record.bundleId,
+                    downloadURL: url,
+                    totalBytes: job.record.totalBytes,
+                    receivedBytes: job.receivedBytes,
+                    storedBytes: jobFilesSizeLocked(job),
+                    updatedAt: Date(timeIntervalSince1970: job.record.updatedAt),
+                    status: status,
+                    isActive: active,
+                    hasCompletedFile: completedFileLocked(jobId: job.record.id) != nil
+                )
+            }
+            .sorted { $0.updatedAt > $1.updatedAt }
+        }
+    }
+
+    /// Deletes every job's record and files except
+    /// active transfers, jobs with waiters, and the
+    /// excluded ids (jobs an install is currently
+    /// reading from). Returns how many jobs were
+    /// deleted.
+    @discardableResult
+    func discardAll(excludingJobIds: Set<String>) -> Int {
+        queue.sync {
+            var deleted = 0
+            for (id, job) in jobs
+            where !job.isActive && job.continuations.isEmpty && !excludingJobIds.contains(id) {
+                deleteJobFilesLocked(job)
+                jobs[id] = nil
+                deleted += 1
+            }
+            if deleted > 0 {
+                persistLocked()
+            }
+            return deleted
         }
     }
 
@@ -592,6 +683,25 @@ final class LCDownloadEngine: NSObject {
             finishJobLocked(job, result: .failure(LCDownloadError.incomplete), status: .failed)
             return
         }
+        // An IPA is a zip: verify the local-file-header
+        // magic before handing the file to the installer.
+        // A corrupt assembly (or an HTML error page saved
+        // with a 200) must fail here as a download problem
+        // and reset the job, so a retry re-downloads
+        // cleanly instead of failing at unzip time.
+        let magic = (try? FileHandle(forReadingFrom: destination))?.readData(ofLength: 4) ?? Data()
+        let isZip = magic.count == 4 && magic[0] == 0x50 && magic[1] == 0x4B
+            && (magic[2] == 0x03 || magic[2] == 0x05 || magic[2] == 0x07)
+        if !isZip {
+            try? FileManager.default.removeItem(at: destination)
+            for index in job.record.segments.indices {
+                try? FileManager.default.removeItem(at: segmentURL(jobId: job.record.id, index: index))
+            }
+            job.record.segments = []
+            job.record.totalBytes = -1
+            finishJobLocked(job, result: .failure(LCDownloadError.incomplete), status: .failed)
+            return
+        }
         job.record.status = .completed
         job.record.updatedAt = Date().timeIntervalSince1970
         finishJobLocked(job, result: .success(destination), status: .completed)
@@ -749,8 +859,14 @@ extension LCDownloadEngine: URLSessionDataDelegate {
         guard parts.count == 3, let index = Int(parts[2]) else { return }
         let jobId = String(parts[1])
         queue.async { [weak self] in
+            // Identity check: a chunk from a superseded task
+            // (segment restarted as single stream, or retried)
+            // must never write into the new task's file — it
+            // belongs to a different byte stream and would
+            // corrupt the assembled IPA.
             guard let self, let job = self.jobs[jobId],
                   index < job.record.segments.count,
+                  job.segmentTasks[index] === dataTask,
                   let handle = job.segmentHandles[index] else { return }
             var chunk = data
             let segment = job.record.segments[index]
@@ -796,9 +912,11 @@ extension LCDownloadEngine: URLSessionDataDelegate {
         let jobId = String(parts[1])
         queue.async { [weak self] in
             guard let self, let job = self.jobs[jobId] else { return }
-            if job.segmentTasks[index] != nil {
-                job.segmentTasks[index] = nil
-            }
+            // Ignore completions from superseded tasks: only
+            // the currently registered task may finish or
+            // fail the segment.
+            guard job.segmentTasks[index] === task else { return }
+            job.segmentTasks[index] = nil
             guard !job.isCancelled, job.isActive else { return }
             let segment = job.record.segments[index]
             if error == nil {

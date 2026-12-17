@@ -3,6 +3,12 @@
 #include <objc/runtime.h>
 #include <os/lock.h>
 #define PrivClass(name) ((Class)objc_lookUpClass(#name))
+/// The Darwin notification an app in a multitasking window posts as a
+/// touch begins on it (fixed name, zContainer's LC_GUEST_TOUCHED_NOTIFICATION).
+/// A touch on the app goes straight to its own process, past the host's
+/// sendEvent and hit testing, so this is how the host hears it: the
+/// floating Home button's wake from its five-second hide hangs here.
+#define LC_GUEST_TOUCHED_NOTIFICATION "com.kdt.livecontainer.guestTouched"
 
 const char **_CFGetProgname(void);
 const char **_CFGetProcessPath(void);

@@ -244,6 +244,8 @@ static void *getAppEntryPoint(void *handle) {
     return (void *)header + entryoff;
 }
 
+static NSDictionary *LCMaterializeGuestFixDefaults(NSDictionary *info, NSString *bundlePath);
+
 NSString *LCRunGuestExtension(NSDictionary *request, int argc, char *argv[], char *envp[], char *apple[]) {
     lcMainBundle = NSBundle.mainBundle;
     lcUserDefaults = NSUserDefaults.standardUserDefaults;
@@ -257,7 +259,7 @@ NSString *LCRunGuestExtension(NSDictionary *request, int argc, char *argv[], cha
     lcAppUrlScheme = @"liveprocess";
     lcSharedDefaults = [[NSUserDefaults alloc] initWithSuiteName:LCSharedUtils.appGroupID];
     lcAppGroupPath = [request[@"appGroupPath"] length] ? request[@"appGroupPath"] : nil;
-    guestAppInfo = request[@"guestAppInfo"];
+    guestAppInfo = LCMaterializeGuestFixDefaults(request[@"guestAppInfo"], request[@"bundlePath"]);
     guestContainerInfo = request[@"guestContainerInfo"];
 
     static NSMutableArray<NSURL *> *accessedURLs;
@@ -330,6 +332,37 @@ NSString *LCRunGuestExtension(NSDictionary *request, int argc, char *argv[], cha
     return nil;
 }
 
+/// Materializes the default-ON guest fixes （修复文件导入 /
+/// 修复本地通知） into the guest info on the launch path
+/// itself. The LC UI does this when it loads the guest
+/// list (LCAppInfo init), but a cold-start shortcut launch
+/// reaches the guest without the UI ever loading it, and
+/// TweakLoader reads the raw plist keys — an absent key
+/// would read NO. Explicit stored values are untouched;
+/// when a default is added it is also persisted to
+/// LCAppInfo.plist so later launches and the UI agree.
+static NSDictionary *LCMaterializeGuestFixDefaults(NSDictionary *info, NSString *bundlePath) {
+    if (!info) {
+        return info;
+    }
+    NSMutableDictionary *normalized = nil;
+    for (NSString *key in @[@"fixFilePickerNew", @"fixLocalNotification"]) {
+        if (info[key] == nil) {
+            if (!normalized) {
+                normalized = [info mutableCopy];
+            }
+            normalized[key] = @YES;
+        }
+    }
+    if (!normalized) {
+        return info;
+    }
+    if (bundlePath.length) {
+        [normalized writeBinToFile:[NSString stringWithFormat:@"%@/LCAppInfo.plist", bundlePath] atomically:YES];
+    }
+    return normalized;
+}
+
 static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContainer, int argc, char *argv[]) {
     NSString *appError = nil;
     if([[lcUserDefaults objectForKey:@"LCWaitForDebugger"] boolValue]) {
@@ -380,7 +413,8 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     if(!guestAppInfo) {
         return @"App bundle not found! Unable to read LCAppInfo.plist.";
     }
-    
+    guestAppInfo = LCMaterializeGuestFixDefaults(guestAppInfo, bundlePath);
+
     if([guestAppInfo[@"doUseLCBundleId"] boolValue] ) {
         NSMutableDictionary* infoPlist = [NSMutableDictionary dictionaryWithContentsOfFile:[NSString stringWithFormat:@"%@/Info.plist", bundlePath]];
         CFErrorRef error = NULL;

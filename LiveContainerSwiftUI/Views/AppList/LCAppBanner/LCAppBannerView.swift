@@ -7,8 +7,6 @@ import Foundation
 import UIKit
 
 final class LCAppBannerRootView: UIView {
-    static let bannerHeight: CGFloat = 88
-
     // Named colors are dynamic proxies that resolve
     // per trait collection at draw time, so hoisting
     // them out of update() changes nothing visually
@@ -19,13 +17,22 @@ final class LCAppBannerRootView: UIView {
     private static let bit32BadgeColor = UIColor(named: "32BitBadgeColor") ?? .systemBlue
     private static let bannerBackground = UIColor(named: "AppBannerBG") ?? .secondarySystemBackground
 
-    let runControl = LCAppBannerRunControl()
-
     /// VoiceOver activation (double-tap with VoiceOver
     /// on): launches the app, as a tap does.
     var onActivate: (() -> Void)?
 
-    private(set) var layout: LCAppBannerLayout = .banner
+    private(set) var layout: LCAppBannerLayout = .grid
+
+    /// The model most recently passed to update(), so
+    /// an asynchronously computed bundle size can
+    /// re-render the card's version/size line with the
+    /// current signing state when it lands.
+    private weak var currentModel: LCAppModel?
+    /// Cache key (bundle path + bundle modification
+    /// date) of the app currently on display; a size
+    /// result is applied only while it still matches,
+    /// so a reused cell never shows another app's size.
+    private var displayedSizeCacheKey: String?
 
     private let visualBackgroundView = UIView()
     private let iconImageView = UIImageView()
@@ -51,14 +58,17 @@ final class LCAppBannerRootView: UIView {
     private let gridBit32Badge = LCAppBannerBadgeView(text: "32")
     private let gridBadgeStack = UIStackView()
 
-    /// Signing state in card/grid layouts, where the
-    /// run control (with its progress) is hidden: a
-    /// dimmed icon with a spinner, as the banner's
-    /// progress capsule reads at a glance.
+    /// Signing state in the grid layout: a dimmed
+    /// icon with a spinner and the progress percentage.
     private let signingOverlayView = UIView()
     private let signingIndicator = UIActivityIndicatorView(style: .medium)
+    private let signingPercentLabel = UILabel()
 
-    private var bannerConstraints: [NSLayoutConstraint] = []
+    /// Signing progress in the card layout: a bar
+    /// along the card's bottom edge, with the
+    /// percentage in the version/size line.
+    private let signingProgressView = UIProgressView(progressViewStyle: .default)
+
     private var cardConstraints: [NSLayoutConstraint] = []
     private var gridConstraints: [NSLayoutConstraint] = []
 
@@ -158,20 +168,33 @@ final class LCAppBannerRootView: UIView {
         signingIndicator.translatesAutoresizingMaskIntoConstraints = false
         signingIndicator.color = .white
         signingIndicator.hidesWhenStopped = true
+        signingPercentLabel.translatesAutoresizingMaskIntoConstraints = false
+        signingPercentLabel.font = .systemFont(ofSize: 10, weight: .semibold)
+        signingPercentLabel.textColor = .white
+        signingPercentLabel.textAlignment = .center
+        signingPercentLabel.isAccessibilityElement = false
         signingOverlayView.addSubview(signingIndicator)
+        signingOverlayView.addSubview(signingPercentLabel)
 
-        runControl.translatesAutoresizingMaskIntoConstraints = false
+        signingProgressView.translatesAutoresizingMaskIntoConstraints = false
+        signingProgressView.trackTintColor = UIColor.label.withAlphaComponent(0.12)
+        signingProgressView.isUserInteractionEnabled = false
+        signingProgressView.isHidden = true
+        signingProgressView.isAccessibilityElement = false
+
         addSubview(visualBackgroundView)
         addSubview(iconImageView)
         addSubview(detailStack)
         addSubview(gridNameLabel)
         addSubview(gridBadgeStack)
         addSubview(signingOverlayView)
-        addSubview(runControl)
+        addSubview(signingProgressView)
 
         // Always-on: the background fills the cell, the
-        // signing overlay hugs the icon, the spinner
-        // centers in it.
+        // signing overlay hugs the icon with the spinner
+        // centered in it and the percentage under it,
+        // and the card's progress bar runs along the
+        // bottom edge (clipped by the card's corners).
         NSLayoutConstraint.activate([
             visualBackgroundView.leadingAnchor.constraint(equalTo: leadingAnchor),
             visualBackgroundView.trailingAnchor.constraint(equalTo: trailingAnchor),
@@ -183,24 +206,15 @@ final class LCAppBannerRootView: UIView {
             signingOverlayView.topAnchor.constraint(equalTo: iconImageView.topAnchor),
             signingOverlayView.bottomAnchor.constraint(equalTo: iconImageView.bottomAnchor),
             signingIndicator.centerXAnchor.constraint(equalTo: signingOverlayView.centerXAnchor),
-            signingIndicator.centerYAnchor.constraint(equalTo: signingOverlayView.centerYAnchor)
+            signingIndicator.centerYAnchor.constraint(equalTo: signingOverlayView.centerYAnchor, constant: -7),
+            signingPercentLabel.centerXAnchor.constraint(equalTo: signingOverlayView.centerXAnchor),
+            signingPercentLabel.topAnchor.constraint(equalTo: signingIndicator.bottomAnchor, constant: 2),
+
+            signingProgressView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            signingProgressView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            signingProgressView.bottomAnchor.constraint(equalTo: bottomAnchor),
+            signingProgressView.heightAnchor.constraint(equalToConstant: 3)
         ])
-
-        bannerConstraints = [
-            iconImageView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
-            iconImageView.centerYAnchor.constraint(equalTo: centerYAnchor),
-            iconImageView.widthAnchor.constraint(equalToConstant: 60),
-            iconImageView.heightAnchor.constraint(equalToConstant: 60),
-
-            detailStack.leadingAnchor.constraint(equalTo: iconImageView.trailingAnchor, constant: 10),
-            detailStack.trailingAnchor.constraint(lessThanOrEqualTo: runControl.leadingAnchor, constant: -10),
-            detailStack.centerYAnchor.constraint(equalTo: centerYAnchor),
-
-            runControl.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
-            runControl.centerYAnchor.constraint(equalTo: centerYAnchor),
-            runControl.widthAnchor.constraint(equalToConstant: 70),
-            runControl.heightAnchor.constraint(equalToConstant: 32)
-        ]
 
         cardConstraints = [
             iconImageView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
@@ -213,12 +227,11 @@ final class LCAppBannerRootView: UIView {
             detailStack.centerYAnchor.constraint(equalTo: centerYAnchor)
         ]
 
-        applyLayout(.banner)
+        applyLayout(.grid)
     }
 
     /// Switches the cell's arrangement. Constraint
-    /// sets are swapped whole; the grid set is rebuilt
-    /// per column count (the icon size differs).
+    /// sets are swapped whole.
     func setLayout(_ newLayout: LCAppBannerLayout) {
         guard newLayout != layout else { return }
         applyLayout(newLayout)
@@ -226,20 +239,10 @@ final class LCAppBannerRootView: UIView {
 
     private func applyLayout(_ newLayout: LCAppBannerLayout) {
         layout = newLayout
-        NSLayoutConstraint.deactivate(bannerConstraints + cardConstraints + gridConstraints)
+        NSLayoutConstraint.deactivate(cardConstraints + gridConstraints)
         gridConstraints = []
 
         switch newLayout {
-        case .banner:
-            NSLayoutConstraint.activate(bannerConstraints)
-            layer.cornerRadius = 22
-            clipsToBounds = true
-            visualBackgroundView.isHidden = false
-            detailStack.isHidden = false
-            gridNameLabel.isHidden = true
-            gridBadgeStack.isHidden = true
-            iconImageView.layer.cornerRadius = 16
-            isAccessibilityElement = false
         case .card:
             NSLayoutConstraint.activate(cardConstraints)
             layer.cornerRadius = 18
@@ -301,17 +304,22 @@ final class LCAppBannerRootView: UIView {
         let accentColor = dynamicColors ? mainColor : Self.fontColor
         let textColor = Self.readableTextColor(for: accentColor, traitCollection: traitCollection)
 
+        currentModel = model
+        displayedSizeCacheKey = layout == .card ? Self.sizeCacheKey(for: appInfo) : nil
+
         iconImageView.image = icon
         nameLabel.text = model.displayName
         nameLabel.textColor = .label
-        versionLabel.text = "\(model.version) - \(model.bundleIdentifier)"
         versionLabel.textColor = textColor
+        // The card shows name and version/size only;
+        // remark and container stay in the
+        // accessibility label and the app's settings.
         remarkLabel.text = model.uiRemark
         remarkLabel.textColor = textColor.withAlphaComponent(0.8)
-        remarkLabel.isHidden = model.uiRemark.isEmpty || layout == .card
+        remarkLabel.isHidden = true
         containerLabel.text = model.uiSelectedContainer?.name ?? "lc.appBanner.noDataFolder".loc
         containerLabel.textColor = textColor
-        containerLabel.isHidden = layout == .card
+        containerLabel.isHidden = true
         gridNameLabel.text = model.displayName
 
         sharedBadge.isHidden = !model.uiIsShared
@@ -339,24 +347,24 @@ final class LCAppBannerRootView: UIView {
             ? mainColor.withAlphaComponent(0.5)
             : Self.bannerBackground
 
-        // Tap launches in every layout, so the run
-        // capsule only shows while signing, as the
-        // progress readout. Card and grid layouts mark
-        // signing on the icon instead.
+        // Signing progress reads at a glance in both
+        // layouts: the card gets a progress bar along
+        // its bottom edge (percentage in the version
+        // line, set by refreshVersionLabel), the grid a
+        // dimmed icon with spinner and percentage.
         let isSigning = model.isSigningInProgress
-        runControl.update(
-            color: accentColor,
-            isSigning: isSigning,
-            progress: model.signProgress,
-            isEnabled: !model.isAppRunning
-        )
-        runControl.isHidden = layout != .banner || !isSigning
-        signingOverlayView.isHidden = layout == .banner || !isSigning
-        if isSigning {
+        signingProgressView.isHidden = layout != .card || !isSigning
+        signingProgressView.progressTintColor = accentColor
+        signingProgressView.setProgress(Float(min(max(model.signProgress, 0), 1)), animated: false)
+        signingOverlayView.isHidden = layout != .grid || !isSigning
+        signingPercentLabel.text = Self.percentText(model.signProgress)
+        if isSigning && layout == .grid {
             signingIndicator.startAnimating()
         } else {
             signingIndicator.stopAnimating()
         }
+        accessibilityValue = isSigning ? Self.percentText(model.signProgress) : nil
+        refreshVersionLabel()
 
         var accessibilityParts = [model.displayName, "\(model.version) - \(model.bundleIdentifier)"]
         if !model.uiRemark.isEmpty {
@@ -365,6 +373,108 @@ final class LCAppBannerRootView: UIView {
         accessibilityParts.append(model.uiSelectedContainer?.name ?? "lc.appBanner.noDataFolder".loc)
         detailStack.accessibilityLabel = accessibilityParts.joined(separator: ", ")
         accessibilityLabel = accessibilityParts.joined(separator: ", ")
+    }
+
+    /// The card's second line: version · size, or the
+    /// signing percentage while signing. The size is
+    /// computed off the main thread and cached (see
+    /// requestBundleSizeText), so the line shows the
+    /// version alone until the size lands.
+    private func refreshVersionLabel() {
+        guard let model = currentModel else { return }
+        if model.isSigningInProgress {
+            versionLabel.text = "\("lc.appBanner.signing".loc) \(Self.percentText(model.signProgress))"
+            return
+        }
+        var text = model.version
+        if layout == .card,
+           let key = displayedSizeCacheKey,
+           let bundlePath = model.appInfo.bundlePath() {
+            if let sizeText = Self.bundleSizeTextCache[key] {
+                text += " · \(sizeText)"
+            } else {
+                Self.requestBundleSizeText(key: key, bundlePath: bundlePath) { [weak self] _ in
+                    guard let self, self.displayedSizeCacheKey == key else { return }
+                    self.refreshVersionLabel()
+                }
+            }
+        }
+        versionLabel.text = text
+    }
+
+    private static func percentText(_ progress: Double) -> String {
+        NumberFormatter.localizedString(
+            from: NSNumber(value: min(max(progress, 0), 1)),
+            number: .percent
+        )
+    }
+
+    // MARK: - Bundle size (card layout)
+
+    /// Formatted bundle sizes by cache key. Only ever
+    /// touched on the main thread: requests come from
+    /// update(), results are stored in a main-queue
+    /// completion, so no locking is needed.
+    private static var bundleSizeTextCache: [String: String] = [:]
+    private static var pendingBundleSizeCompletions: [String: [(String) -> Void]] = [:]
+
+    /// Bundle path plus the bundle directory's
+    /// modification date: reinstalling or updating an
+    /// app replaces the folder, which changes the key
+    /// and recomputes the size. One stat per update —
+    /// the expensive enumeration happens off-main in
+    /// requestBundleSizeText.
+    private static func sizeCacheKey(for appInfo: LCAppInfo) -> String? {
+        guard let bundlePath = appInfo.bundlePath() else { return nil }
+        var modifiedInterval: TimeInterval = 0
+        if let attributes = try? FileManager.default.attributesOfItem(atPath: bundlePath),
+           let modified = attributes[.modificationDate] as? Date {
+            modifiedInterval = modified.timeIntervalSince1970
+        }
+        return "\(bundlePath)|\(modifiedInterval)"
+    }
+
+    private static func requestBundleSizeText(
+        key: String,
+        bundlePath: String,
+        completion: @escaping (String) -> Void
+    ) {
+        if let cached = bundleSizeTextCache[key] {
+            completion(cached)
+            return
+        }
+        if pendingBundleSizeCompletions[key] != nil {
+            pendingBundleSizeCompletions[key]?.append(completion)
+            return
+        }
+        pendingBundleSizeCompletions[key] = [completion]
+        DispatchQueue.global(qos: .utility).async {
+            let sizeText = computeBundleSizeText(atPath: bundlePath)
+            DispatchQueue.main.async {
+                bundleSizeTextCache[key] = sizeText
+                let completions = pendingBundleSizeCompletions.removeValue(forKey: key) ?? []
+                completions.forEach { $0(sizeText) }
+            }
+        }
+    }
+
+    private static func computeBundleSizeText(atPath bundlePath: String) -> String {
+        var totalSize: Int64 = 0
+        if let enumerator = FileManager.default.enumerator(
+            at: URL(fileURLWithPath: bundlePath),
+            includingPropertiesForKeys: [.isRegularFileKey, .totalFileAllocatedSizeKey, .fileSizeKey],
+            options: []
+        ) {
+            for case let fileURL as URL in enumerator {
+                guard let values = try? fileURL.resourceValues(
+                    forKeys: [.isRegularFileKey, .totalFileAllocatedSizeKey, .fileSizeKey]
+                ), values.isRegularFile == true else {
+                    continue
+                }
+                totalSize += Int64(values.totalFileAllocatedSize ?? values.fileSize ?? 0)
+            }
+        }
+        return ByteCountFormatter.string(fromByteCount: totalSize, countStyle: .file)
     }
 
     private static func extractMainHueColor(appInfo: LCAppInfo, icon: UIImage, darkModeIcon: Bool) -> UIColor {
@@ -501,100 +611,5 @@ private final class LCAppBannerBadgeView: UIView {
             contentView.topAnchor.constraint(equalTo: topAnchor),
             contentView.bottomAnchor.constraint(equalTo: bottomAnchor)
         ])
-    }
-}
-
-final class LCAppBannerRunControl: UIControl {
-    private let baseLayer = CALayer()
-    private let progressCircleLayer = CALayer()
-    private let titleLabel = UILabel()
-    private let activityIndicator = UIActivityIndicatorView(style: .medium)
-    private var progress = 0.0
-
-    override var intrinsicContentSize: CGSize {
-        CGSize(width: 70, height: 32)
-    }
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        setupView()
-    }
-
-    required init?(coder: NSCoder) {
-        super.init(coder: coder)
-        setupView()
-    }
-
-    private func setupView() {
-        clipsToBounds = true
-        layer.addSublayer(baseLayer)
-        layer.addSublayer(progressCircleLayer)
-
-        titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.text = "lc.appBanner.run".loc
-        titleLabel.textColor = .white
-        titleLabel.font = .systemFont(ofSize: 16, weight: .bold)
-        titleLabel.textAlignment = .center
-        titleLabel.adjustsFontSizeToFitWidth = true
-        titleLabel.minimumScaleFactor = 0.1
-        titleLabel.isUserInteractionEnabled = false
-
-        activityIndicator.translatesAutoresizingMaskIntoConstraints = false
-        activityIndicator.color = .white
-        activityIndicator.hidesWhenStopped = true
-        activityIndicator.isUserInteractionEnabled = false
-
-        addSubview(titleLabel)
-        addSubview(activityIndicator)
-        NSLayoutConstraint.activate([
-            titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
-            titleLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
-            titleLabel.topAnchor.constraint(equalTo: topAnchor),
-            titleLabel.bottomAnchor.constraint(equalTo: bottomAnchor),
-            activityIndicator.centerXAnchor.constraint(equalTo: centerXAnchor),
-            activityIndicator.centerYAnchor.constraint(equalTo: centerYAnchor)
-        ])
-
-        isAccessibilityElement = true
-        accessibilityTraits = .button
-        accessibilityLabel = "lc.appBanner.run".loc
-    }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        layer.cornerRadius = bounds.height / 2
-        baseLayer.frame = bounds
-
-        let width = bounds.width
-        progressCircleLayer.frame = CGRect(
-            x: (CGFloat(progress) - 2) * width,
-            y: bounds.height / 2 - width,
-            width: width * 2,
-            height: width * 2
-        )
-        progressCircleLayer.cornerRadius = width
-    }
-
-    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        bounds.insetBy(dx: -4, dy: -6).contains(point)
-    }
-
-    func update(color: UIColor, isSigning: Bool, progress: Double, isEnabled: Bool) {
-        self.progress = min(max(progress, 0), 1)
-        self.isEnabled = isEnabled
-
-        baseLayer.backgroundColor = color.withAlphaComponent(isSigning ? 0.2 : 1).cgColor
-        progressCircleLayer.backgroundColor = color.cgColor
-        progressCircleLayer.isHidden = !isSigning
-        titleLabel.isHidden = isSigning
-        if isSigning {
-            activityIndicator.startAnimating()
-            accessibilityValue = NumberFormatter.localizedString(from: NSNumber(value: self.progress), number: .percent)
-        } else {
-            activityIndicator.stopAnimating()
-            accessibilityValue = nil
-        }
-        accessibilityTraits = isEnabled ? .button : [.button, .notEnabled]
-        setNeedsLayout()
     }
 }

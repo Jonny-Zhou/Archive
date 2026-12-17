@@ -45,6 +45,42 @@ struct LCWallpaperSettingsView: View {
                 }
             }
 
+            if hasWallpaper, wallpaper.mediaType == .video {
+                Section {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("lc.settings.wallpaper.videoResolution".loc)
+                        Picker(selection: videoResolution) {
+                            Text(verbatim: "480P").tag(480)
+                            Text(verbatim: "720P").tag(720)
+                            Text(verbatim: "1080P").tag(1080)
+                        } label: {
+                            Text("lc.settings.wallpaper.videoResolution".loc)
+                        }
+                        .pickerStyle(.segmented)
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("lc.settings.wallpaper.videoFPS".loc)
+                        Picker(selection: videoFPS) {
+                            Text(verbatim: "25Hz").tag(25)
+                            Text(verbatim: "60Hz").tag(60)
+                            Text(verbatim: "120Hz").tag(120)
+                        } label: {
+                            Text("lc.settings.wallpaper.videoFPS".loc)
+                        }
+                        .pickerStyle(.segmented)
+                    }
+                } footer: {
+                    if wallpaper.videoRetranscodeFailed {
+                        Text("lc.settings.wallpaper.videoRetranscodeFailed".loc)
+                    } else if wallpaper.hasVideoOriginal {
+                        Text("lc.settings.wallpaper.videoOptionsDesc".loc)
+                    } else {
+                        Text("lc.settings.wallpaper.videoOptionsNoOriginalDesc".loc)
+                    }
+                }
+                .disabled(wallpaper.isPreparing)
+            }
+
             if hasWallpaper {
                 Section {
                     Button("lc.settings.wallpaper.useDefault".loc) {
@@ -56,7 +92,27 @@ struct LCWallpaperSettingsView: View {
         .navigationTitle("lc.settings.wallpaper".loc)
         .navigationBarTitleDisplayMode(.inline)
         .animation(.default, value: hasWallpaper)
+        .onAppear {
+            wallpaper.reloadIfChanged()
+        }
         .lcWallpaperPicker(isPresented: $isChoosing)
+    }
+
+    /// The resolution choice, saved and re-transcoded
+    /// from the kept original as soon as it changes.
+    private var videoResolution: Binding<Int> {
+        Binding(
+            get: { wallpaper.videoResolution },
+            set: { wallpaper.setVideoResolution($0) }
+        )
+    }
+
+    /// The frame rate choice, as `videoResolution`.
+    private var videoFPS: Binding<Int> {
+        Binding(
+            get: { wallpaper.videoFPS },
+            set: { wallpaper.setVideoFPS($0) }
+        )
     }
 }
 

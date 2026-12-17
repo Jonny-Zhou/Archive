@@ -28,6 +28,16 @@ API_AVAILABLE(ios(16.0))
 /// other window's hide. Call after bringing a window to front,
 /// minimizing, closing or maximizing one.
 + (void)refreshTrafficLightsForFocusChange;
+/// Starts listening for the fixed-name Darwin notification every
+/// multitask guest posts as a touch begins on it
+/// (LC_GUEST_TOUCHED_NOTIFICATION), so the floating Home button can
+/// wake from its five-second hide on a guest touch — a touch on the
+/// app goes straight to its own process, past this process's
+/// sendEvent and hit testing. Each guest touch is reposted as the
+/// LCFloatingHomeButtonGuestTouch notification. Returns the
+/// notify_register_dispatch status (0 is registered); calling again
+/// returns the first call's status.
++ (uint32_t)registerGuestTouchWakeListener;
 @property(nonatomic, copy) void (^pidAvailableHandler)(NSNumber *pid, NSError *error);
 @end
 
