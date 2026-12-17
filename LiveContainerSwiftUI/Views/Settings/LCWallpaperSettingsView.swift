@@ -10,6 +10,7 @@
 //  Home/Wallpaper), in LC's Form style.
 //
 
+import AVFoundation
 import Photos
 import PhotosUI
 import SwiftUI
@@ -61,7 +62,7 @@ struct LCWallpaperSettingsView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("lc.settings.wallpaper.videoFPS".loc)
                         Picker(selection: videoFPS) {
-                            Text(verbatim: "25Hz").tag(25)
+                            Text(verbatim: "30Hz").tag(30)
                             Text(verbatim: "60Hz").tag(60)
                             Text(verbatim: "120Hz").tag(120)
                         } label: {
@@ -72,6 +73,13 @@ struct LCWallpaperSettingsView: View {
                 } footer: {
                     if wallpaper.videoRetranscodeFailed {
                         Text("lc.settings.wallpaper.videoRetranscodeFailed".loc)
+                    } else if let effective = wallpaper.effectiveVideoFPS,
+                              let source = wallpaper.videoSourceFPS,
+                              effective != wallpaper.videoFPS {
+                        // The source is slower than the
+                        // chosen cap: transcoding keeps its
+                        // rate rather than duplicating frames.
+                        Text(String(format: "lc.settings.wallpaper.videoEffectiveFPS".loc, source, effective))
                     } else if wallpaper.hasVideoOriginal {
                         Text("lc.settings.wallpaper.videoOptionsDesc".loc)
                     } else {
@@ -127,6 +135,11 @@ struct LCWallpaperPreview: View {
     @ObservedObject private var wallpaper = LCWallpaperStore.shared
     @Environment(\.colorScheme) private var colorScheme
 
+    /// Whether the preview is playing the wallpaper
+    /// video. Starts paused on the poster; the play
+    /// badge toggles it, and leaving the page pauses.
+    @State private var isPlayingPreview = false
+
     var body: some View {
         let height = Self.height
         let screen = UIScreen.main.bounds.size
@@ -139,6 +152,10 @@ struct LCWallpaperPreview: View {
                     Image(uiImage: image)
                         .resizable()
                         .scaledToFill()
+
+                    if let videoURL = wallpaper.videoURL {
+                        LCWallpaperPreviewPlayer(url: videoURL, isPlaying: isPlayingPreview)
+                    }
 
                     Color.black
                         .opacity(isDimmed ? LCWallpaperStore.dimming : 0)
@@ -153,15 +170,37 @@ struct LCWallpaperPreview: View {
             }
         }
         .frame(width: width, height: height)
-        .overlay(alignment: .bottomTrailing) {
-            if wallpaper.mediaType == .video, wallpaper.isCustom {
-                Image(systemName: "play.fill")
-                    .font(.caption)
+        .overlay(alignment: .topTrailing) {
+            if wallpaper.mediaType == .video, wallpaper.isCustom,
+               let fps = wallpaper.effectiveVideoFPS {
+                Text(verbatim: "\(fps)fps")
+                    .font(.caption2.weight(.semibold))
                     .foregroundStyle(.white)
-                    .padding(6)
-                    .background(Circle().fill(Color.black.opacity(0.45)))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(Color.black.opacity(0.45)))
                     .padding(8)
             }
+        }
+        .overlay(alignment: .bottomTrailing) {
+            if wallpaper.mediaType == .video, wallpaper.isCustom {
+                Button {
+                    isPlayingPreview.toggle()
+                } label: {
+                    Image(systemName: isPlayingPreview ? "pause.fill" : "play.fill")
+                        .font(.caption)
+                        .foregroundStyle(.white)
+                        .padding(6)
+                        .background(Circle().fill(Color.black.opacity(0.45)))
+                }
+                .padding(8)
+            }
+        }
+        .onDisappear {
+            isPlayingPreview = false
+        }
+        .onChange(of: wallpaper.videoURL) { _ in
+            isPlayingPreview = false
         }
         .overlay {
             if wallpaper.isPreparing {
@@ -194,6 +233,108 @@ struct LCWallpaperPreview: View {
     /// than the real ones so the preview still reads as a
     /// screen at this size.
     private static let cornerFraction = SharedModel.isPhone ? 0.058 : 0.025
+}
+
+/// The preview's video: muted and looping while the
+/// play badge says so, paused (poster showing through
+/// from under it) otherwise. The layer stays invisible
+/// until its first frame is ready, so the poster never
+/// flashes black.
+struct LCWallpaperPreviewPlayer: UIViewRepresentable {
+    let url: URL
+    let isPlaying: Bool
+
+    func makeUIView(context: Context) -> LCWallpaperPlayerView {
+        let view = LCWallpaperPlayerView()
+        context.coordinator.attach(to: view, url: url, isPlaying: isPlaying)
+        return view
+    }
+
+    func updateUIView(_ view: LCWallpaperPlayerView, context: Context) {
+        context.coordinator.update(url: url, isPlaying: isPlaying)
+    }
+
+    static func dismantleUIView(_ view: LCWallpaperPlayerView, coordinator: Coordinator) {
+        coordinator.detach()
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
+    final class Coordinator {
+        private weak var view: LCWallpaperPlayerView?
+        private var player: AVQueuePlayer?
+        private var looper: AVPlayerLooper?
+        private var url: URL?
+        private var isPlaying = false
+        private var layerReadyObservation: NSKeyValueObservation?
+
+        func attach(to view: LCWallpaperPlayerView, url: URL, isPlaying: Bool) {
+            self.view = view
+            update(url: url, isPlaying: isPlaying)
+        }
+
+        func update(url: URL, isPlaying: Bool) {
+            self.isPlaying = isPlaying
+            if url != self.url {
+                self.url = url
+                load(url)
+            }
+            applyPlayback()
+        }
+
+        func detach() {
+            layerReadyObservation?.invalidate()
+            layerReadyObservation = nil
+            looper = nil
+            player?.pause()
+            player?.removeAllItems()
+            view?.playerLayer.player = nil
+            player = nil
+            url = nil
+        }
+
+        private func load(_ url: URL) {
+            guard let view else {
+                return
+            }
+            layerReadyObservation?.invalidate()
+            let item = AVPlayerItem(url: url)
+            item.preferredMaximumResolution = UIScreen.main.nativeBounds.size
+            let player = AVQueuePlayer()
+            player.isMuted = true
+            player.actionAtItemEnd = .none
+            player.automaticallyWaitsToMinimizeStalling = false
+            looper = AVPlayerLooper(player: player, templateItem: item)
+            self.player = player
+            let layer = view.playerLayer
+            layer.player = player
+            layer.videoGravity = .resizeAspectFill
+            layer.isOpaque = true
+            layer.opacity = 0
+            layerReadyObservation = layer.observe(\.isReadyForDisplay, options: [.initial, .new]) { observedLayer, _ in
+                guard observedLayer.isReadyForDisplay else {
+                    return
+                }
+                DispatchQueue.main.async {
+                    CATransaction.begin()
+                    CATransaction.setAnimationDuration(0.3)
+                    observedLayer.opacity = 1
+                    CATransaction.commit()
+                }
+            }
+            applyPlayback()
+        }
+
+        private func applyPlayback() {
+            if isPlaying {
+                player?.play()
+            } else {
+                player?.pause()
+            }
+        }
+    }
 }
 
 /// What a pick from the photo library turned into: a

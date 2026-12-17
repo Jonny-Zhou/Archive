@@ -124,6 +124,21 @@ final class LCWallpaperStore: ObservableObject {
         }
     }
 
+    /// The current video wallpaper's source frame rate,
+    /// rounded, when it's known. Nil for a photo
+    /// wallpaper, and for a video set before source
+    /// rates were kept until its file is read again.
+    @Published private(set) var videoSourceFPS: Int?
+
+    /// The frame rate the current video wallpaper
+    /// actually plays at: the slower of its source rate
+    /// and the chosen cap, since transcoding never
+    /// duplicates frames to reach a higher cap. Nil
+    /// when the source rate isn't known.
+    var effectiveVideoFPS: Int? {
+        videoSourceFPS.map { min($0, videoFPS) }
+    }
+
     /// Counts the times a wallpaper video has been put in
     /// place, so the background view's player reloads
     /// when the video file is replaced at the same path
@@ -202,6 +217,7 @@ final class LCWallpaperStore: ObservableObject {
         dimsInDarkMode = UserDefaults.standard.object(forKey: Self.dimmedKey) as? Bool ?? true
         videoResolution = LCWallpaperFile.savedVideoResolution
         videoFPS = LCWallpaperFile.savedVideoFPS
+        videoSourceFPS = LCWallpaperFile.savedVideoSourceFPS
         load()
         registerDesktopNotifications()
     }
@@ -272,6 +288,8 @@ final class LCWallpaperStore: ObservableObject {
                 self.isCustom = true
                 self.hasVideoOriginal = false
                 self.videoRetranscodeFailed = false
+                self.videoSourceFPS = nil
+                UserDefaults.standard.removeObject(forKey: LCWallpaperFile.videoSourceFPSKey)
                 self.lastStamp = LCWallpaperFile.currentStamp()
             }
         } catch {
@@ -335,11 +353,20 @@ final class LCWallpaperStore: ObservableObject {
             // thread, with no wait after the check, keeps
             // the files in the order useDefault removes
             // them in.
+            let sourceFPS = await Task.detached(priority: .userInitiated) {
+                LCWallpaperVideo.sourceFrameRate(of: source)
+            }.value
             let committed = try await MainActor.run { () -> Bool in
                 guard setting == self.generation else {
                     return false
                 }
                 let url = try LCWallpaperFile.saveVideo(prepared.video, poster: prepared.posterJPEG)
+                if let sourceFPS {
+                    UserDefaults.standard.set(sourceFPS, forKey: LCWallpaperFile.videoSourceFPSKey)
+                } else {
+                    UserDefaults.standard.removeObject(forKey: LCWallpaperFile.videoSourceFPSKey)
+                }
+                self.videoSourceFPS = sourceFPS
                 LCWallpaperFile.saveOriginal(stagedOriginal)
                 UserDefaults.standard.set(LCWallpaperMediaType.video.rawValue, forKey: Self.mediaTypeKey)
                 UserDefaults.standard.set(isLivePhoto, forKey: LCWallpaperFile.sourceIsLivePhotoKey)
@@ -407,6 +434,8 @@ final class LCWallpaperStore: ObservableObject {
             isCustom = false
             hasVideoOriginal = false
             videoRetranscodeFailed = false
+            videoSourceFPS = nil
+            UserDefaults.standard.removeObject(forKey: LCWallpaperFile.videoSourceFPSKey)
             lastStamp = LCWallpaperFile.currentStamp()
         }
     }
@@ -429,10 +458,17 @@ final class LCWallpaperStore: ObservableObject {
     /// from its kept original as `setVideoResolution`
     /// does.
     func setVideoFPS(_ fps: Int) {
-        guard [25, 60, 120].contains(fps), fps != videoFPS else {
+        guard [30, 60, 120].contains(fps), fps != videoFPS else {
             return
         }
+        let oldEffective = effectiveVideoFPS
         videoFPS = fps
+        // The source is slower than both caps: the
+        // effective rate didn't move, so re-transcoding
+        // would only rewrite the same frames.
+        if let oldEffective, oldEffective == effectiveVideoFPS {
+            return
+        }
         retranscodeVideoIfPossible()
     }
 
@@ -607,6 +643,10 @@ final class LCWallpaperStore: ObservableObject {
             if self.dimsInDarkMode != now.dimmed {
                 self.dimsInDarkMode = now.dimmed
             }
+            self.videoSourceFPS = loaded?.videoURL == nil ? nil : LCWallpaperFile.savedVideoSourceFPS
+            if self.videoSourceFPS == nil, let videoURL = loaded?.videoURL {
+                self.videoSourceFPS = LCWallpaperVideo.sourceFrameRate(of: videoURL)
+            }
             self.hasVideoOriginal = now.hasOriginal
             self.videoRetranscodeFailed = false
             // When the files never settled, keep the stamp
@@ -656,6 +696,9 @@ final class LCWallpaperStore: ObservableObject {
             self.mediaType = loaded.videoURL == nil ? .image : .video
             self.sourceIsLivePhoto = loaded.videoURL != nil && LCWallpaperFile.savedSourceIsLivePhoto
             self.isCustom = true
+            if let videoURL = loaded.videoURL, self.videoSourceFPS == nil {
+                self.videoSourceFPS = LCWallpaperVideo.sourceFrameRate(of: videoURL)
+            }
         }
     }
 }
@@ -754,7 +797,26 @@ enum LCWallpaperFile {
     /// is saved or the saved value isn't a choice.
     static var savedVideoFPS: Int {
         let saved = UserDefaults.standard.integer(forKey: videoFPSKey)
-        return [25, 60, 120].contains(saved) ? saved : 60
+        // 25 was a choice before 30 replaced it; a saved
+        // 25 reads as 30.
+        if saved == 25 {
+            return 30
+        }
+        return [30, 60, 120].contains(saved) ? saved : 60
+    }
+
+    /// The defaults key the current video wallpaper's
+    /// source frame rate is under, so the settings can
+    /// say what rate the video actually plays at: the
+    /// slower of the source's rate and the chosen cap,
+    /// since transcoding never invents frames.
+    static let videoSourceFPSKey = "LCWallpaperVideoSourceFPS"
+
+    /// The current video wallpaper's source frame rate,
+    /// rounded, when it's known.
+    static var savedVideoSourceFPS: Int? {
+        let saved = UserDefaults.standard.integer(forKey: videoSourceFPSKey)
+        return saved > 0 ? saved : nil
     }
 
     /// The biggest an original video may be to be kept
@@ -1100,6 +1162,17 @@ enum LCWallpaperVideo {
             try? FileManager.default.removeItem(at: video)
             throw error
         }
+    }
+
+    /// A video file's frame rate, rounded, when its
+    /// video track reports one.
+    static func sourceFrameRate(of url: URL) -> Int? {
+        let asset = AVURLAsset(url: url)
+        guard let track = asset.tracks(withMediaType: .video).first,
+              track.nominalFrameRate > 0 else {
+            return nil
+        }
+        return max(1, Int(track.nominalFrameRate.rounded()))
     }
 
     /// Transcodes a video file again at the saved
