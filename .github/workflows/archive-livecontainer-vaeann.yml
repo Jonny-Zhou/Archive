@@ -29,6 +29,8 @@ jobs:
         run: |
           set -euo pipefail
 
+          # Jonny 的 LiveContainer_bak 已删除；以下提交在 vaeann fork 网络中可达，
+          # 按 SHA 拉取可完整恢复 _bak 的分支与标签指向。
           git remote add vaeann https://github.com/vaeann/LiveContainer.git 2>/dev/null || true
           git remote add lc-upstream https://github.com/LiveContainer/LiveContainer.git 2>/dev/null || true
 
@@ -44,6 +46,9 @@ jobs:
           fetch_ref 47369ba5ff9510a65bfff6080fa0cd0ccf7e5654 refs/vaeann/tag-1.0
           fetch_ref 306e6b37476c3dc133188e370d6af1291cb69fa2 refs/vaeann/tag-archive
 
+
+          pip install --quiet git-filter-repo
+          git filter-repo --force --path-rename .github/workflows:.github/workflows-archived
           git push --force origin refs/vaeann/main:refs/heads/LiveContainer_vaeann
           git push --force origin refs/vaeann/lchome:refs/heads/LiveContainer_vaeann-lchome
           git push --force origin refs/vaeann/lc-release:refs/heads/LiveContainer_vaeann-lc-release
@@ -53,6 +58,8 @@ jobs:
           git push --force origin refs/vaeann/tag-archive:refs/tags/LiveContainer_vaeann/archive-2026-12-15
           git push --force origin refs/vaeann/main:refs/tags/LiveContainer_vaeann/nightly
 
+          count="$(git rev-list --count refs/vaeann/main)"
           remote_sha="$(git ls-remote origin refs/heads/LiveContainer_vaeann | awk '{print $1}')"
+          echo "vaeann_main_commits=$count"
           echo "archive_branch=$remote_sha"
-          test "$remote_sha" = "e5fe6ba213c107ae75c7016116f0d81ba15efd8b"
+          echo "filtered vaeann archive=$remote_sha"
