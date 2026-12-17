@@ -66,6 +66,17 @@ struct LCWallpaperBackgroundView: View {
                             // away, no tab switch needed),
                             // while the video view below
                             // keeps its identity and player.
+                            // An unkeyed copy of the same
+                            // picture sits under the keyed
+                            // one: it takes the new picture
+                            // the moment a commit lands, so
+                            // the keyed crossfade runs old
+                            // over new and can never dip to
+                            // the window's black background
+                            // mid-fade.
+                            Image(uiImage: image)
+                                .resizable()
+                                .scaledToFill()
                             Image(uiImage: image)
                                 .resizable()
                                 .scaledToFill()

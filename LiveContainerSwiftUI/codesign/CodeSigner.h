@@ -26,6 +26,11 @@ NS_ASSUME_NONNULL_BEGIN
 /// foreign-team dylib is enough for dyld to refuse
 /// the load and kill the guest.
 + (NSArray<NSURL *> *)invalidlySignedFilesInBundleAtURL:(NSURL *)bundleURL team:(nullable NSString *)team;
+/// The team identifier in a Mach-O's CodeDirectory
+/// (nil for adhoc/unsigned). Used to detect
+/// foreign-signed guests whose main executable
+/// was patched and signed by another container.
++ (nullable NSString *)teamIdentifierOfMachOAtURL:(NSURL *)url;
 @end
 
 @interface LCCertWrapper : NSObject

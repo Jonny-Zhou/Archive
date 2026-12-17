@@ -395,21 +395,34 @@ static void signFiles(NSArray<NSURL *> *files, NSData *data, NSString *password,
     if (!files) {
         return @[];
     }
-    // dyld's rule is bundle-internal: every
-    // library's team must match the main
-    // executable's team. Use the main executable's
-    // own team as the reference (falling back to
-    // the certificate team), so verification can
-    // never false-reject a consistently signed
-    // guest over a certificate-format quirk.
-    NSString *referenceTeam = nil;
-    NSDictionary *info = [NSDictionary dictionaryWithContentsOfURL:[bundleURL URLByAppendingPathComponent:@"Info.plist"]];
-    NSString *execName = info[@"CFBundleExecutable"];
-    if (execName.length) {
-        referenceTeam = fileTeamIdentifier([bundleURL URLByAppendingPathComponent:execName]);
-    }
+    // dyld compares every loaded library's team
+    // against the HOST process team (LC's own
+    // certificate team), not against the guest
+    // main executable's team. A bundle that is
+    // internally consistent but signed by a
+    // foreign team (e.g. copied from another
+    // container signed under a different Apple
+    // ID) passes a bundle-internal check yet
+    // dyld kills it silently at load. The
+    // reference is therefore always the
+    // certificate team; anything else gets
+    // re-signed before launch.
+    // The process team is read from LC's own main
+    // executable — the exact identity dyld checks
+    // against. The certificate team is the
+    // fallback (they match unless the user
+    // imported a different certificate than the
+    // one AltStore signed LC with).
+    NSString *referenceTeam = fileTeamIdentifier([NSURL fileURLWithPath:NSBundle.mainBundle.executablePath]);
     if (!referenceTeam.length) {
         referenceTeam = team;
+    }
+    if (!referenceTeam.length) {
+        NSDictionary *info = [NSDictionary dictionaryWithContentsOfURL:[bundleURL URLByAppendingPathComponent:@"Info.plist"]];
+        NSString *execName = info[@"CFBundleExecutable"];
+        if (execName.length) {
+            referenceTeam = fileTeamIdentifier([bundleURL URLByAppendingPathComponent:execName]);
+        }
     }
     NSMutableArray<NSURL *> *invalid = [NSMutableArray array];
     for (NSURL *url in files) {
@@ -420,6 +433,10 @@ static void signFiles(NSArray<NSURL *> *files, NSData *data, NSString *password,
         }
     }
     return invalid;
+}
+
++ (NSString *)teamIdentifierOfMachOAtURL:(NSURL *)url {
+    return fileTeamIdentifier(url);
 }
 
 + (BOOL)adhocSignMachOAtPath:(NSURL *)fileURL bundleId:(NSString *)bundleId entitlementData:(NSData *)entitlementData {

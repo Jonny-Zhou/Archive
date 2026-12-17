@@ -5,6 +5,7 @@
 #import <UIKit/UIKit.h>
 #import "LCAppInfo.h"
 #import "LCUtils.h"
+#import "../codesign/CodeSigner.h"
 #import "../../LiveContainer/LCSharedUtils.h"
 #import "../../LiveContainer/Localization.h"
 
@@ -387,6 +388,23 @@ static void LCClearSigningInProgress(void) {
     NSFileManager* fm = NSFileManager.defaultManager;
     NSString *execPath = [NSString stringWithFormat:@"%@/%@", appPath, _infoPlist[@"CFBundleExecutable"]];
     
+    // A guest whose main executable carries a
+    // foreign team (copied from another container
+    // signed under a different Apple ID) was
+    // patched by that container, not by LC: its
+    // patch revision is meaningless here and dyld
+    // kills its foreign-team libraries silently
+    // at load. Force LC's own patch + full
+    // re-sign so the guest reaches launch in a
+    // known-good state.
+    if (LCSharedUtils.certificatePassword && LCUtils.certificateData) {
+        NSString *certTeam = [LCUtils getCertTeamIdWithKeyData:LCUtils.certificateData password:LCSharedUtils.certificatePassword];
+        NSString *execTeam = [SecuritySigner teamIdentifierOfMachOAtURL:[NSURL fileURLWithPath:execPath]];
+        if (certTeam.length && execTeam.length && ![execTeam isEqualToString:certTeam]) {
+            info[@"LCPatchRevision"] = @0;
+        }
+    }
+
     // Update patch
     int currentPatchRev = 7;
     bool needPatch = [info[@"LCPatchRevision"] intValue] < currentPatchRev;

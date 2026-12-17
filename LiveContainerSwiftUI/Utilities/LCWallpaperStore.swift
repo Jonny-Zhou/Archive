@@ -736,10 +736,21 @@ final class LCWallpaperStore: ObservableObject {
         }
         LCDebugLog.appendAlways("LCWallpaperReload.log", "reload: proceeding force=\(force) stampEqual=\(stamp == lastStamp)")
         // Only the dimming choice or the kept original
-        // moved: no picture to decode again. A forced
-        // pass still decodes below, so the picture on
-        // screen is re-committed from the files even
-        // when the stamp already matched them.
+        // moved: no picture to decode again. An equal
+        // file signature means the files are byte-for-
+        // byte the picture already on screen (the module
+        // touches the modification time on every write,
+        // so a real change always moves the signature),
+        // and that holds for a forced pass too: force
+        // re-reads the stamp, it does not re-commit an
+        // identical picture. Re-committing swapped in a
+        // fresh image instance and bumped the revision,
+        // crossfading the poster over the window's black
+        // background — the double black flash on desktop
+        // exit, once from the exit signal's reload and
+        // once from its re-check. The one exception is a
+        // store claiming a custom wallpaper with no
+        // picture loaded, which decodes below to heal.
         if let lastStamp, stamp.fileSignature == lastStamp.fileSignature {
             if dimsInDarkMode != stamp.dimmed {
                 dimsInDarkMode = stamp.dimmed
@@ -747,7 +758,8 @@ final class LCWallpaperStore: ObservableObject {
             hasVideoOriginal = stamp.hasOriginal
             sourceIsLivePhoto = mediaType == .video && stamp.sourceIsLivePhoto
             self.lastStamp = stamp
-            if !force {
+            if image != nil || !isCustom {
+                LCDebugLog.appendAlways("LCWallpaperReload.log", "reload skipped: signature unchanged (force=\(force))")
                 return
             }
         }
@@ -782,9 +794,16 @@ final class LCWallpaperStore: ObservableObject {
                 self.reloadIfChangedOnMain(force: force)
                 return
             }
+            // Whether the picture itself moved. A decode
+            // that raced a writer can land back on the
+            // signature already on screen; committing it
+            // anyway would swap the image instance and
+            // bump the revision for nothing, crossfading
+            // the poster over black. Only a moved
+            // signature assigns and bumps below.
+            let signatureChanged = self.lastStamp?.fileSignature != now.fileSignature
+            let wasCustom = self.isCustom
             if let loaded {
-                self.image = loaded.image
-                self.videoURL = loaded.videoURL
                 // Reload the player only when the video
                 // file itself moved. A reload whose change
                 // was only the picture (or a rewrite of
@@ -799,12 +818,16 @@ final class LCWallpaperStore: ObservableObject {
                     || previous?.videoSize != now.videoSize
                     || previous?.videoModified != now.videoModified
                     || previous?.mediaType != now.mediaType
-                if loaded.videoURL != nil, videoMoved {
-                    self.videoRevision += 1
+                if signatureChanged || self.image == nil {
+                    self.image = loaded.image
+                    self.videoURL = loaded.videoURL
+                    if loaded.videoURL != nil, videoMoved {
+                        self.videoRevision += 1
+                    }
+                    self.mediaType = loaded.videoURL == nil ? .image : .video
+                    self.sourceIsLivePhoto = loaded.videoURL != nil && now.sourceIsLivePhoto
+                    self.isCustom = true
                 }
-                self.mediaType = loaded.videoURL == nil ? .image : .video
-                self.sourceIsLivePhoto = loaded.videoURL != nil && now.sourceIsLivePhoto
-                self.isCustom = true
             } else {
                 // The wallpaper's files are gone: the
                 // default look, as if Use Default had been
@@ -820,8 +843,14 @@ final class LCWallpaperStore: ObservableObject {
             // just went away): bump the revision so the
             // background view rebuilds its content with
             // the new wallpaper instead of waiting for a
-            // tab switch to repaint it.
-            self.wallpaperRevision += 1
+            // tab switch to repaint it. An unchanged
+            // signature bumps nothing: the revision is
+            // the poster's identity, and rebuilding an
+            // identical poster is what flashed black on
+            // desktop exit.
+            if signatureChanged || (loaded == nil && wasCustom) {
+                self.wallpaperRevision += 1
+            }
             LCDebugLog.appendAlways("LCWallpaperReload.log", "reload committed revision=\(self.wallpaperRevision) videoRevision=\(self.videoRevision) custom=\(self.isCustom) video=\(loaded?.videoURL != nil) movedAgain=\(movedAgain)")
             if self.dimsInDarkMode != now.dimmed {
                 self.dimsInDarkMode = now.dimmed
