@@ -61,14 +61,35 @@ struct LCWallpaperSettingsView: View {
                     }
                     VStack(alignment: .leading, spacing: 8) {
                         Text("lc.settings.wallpaper.videoFPS".loc)
-                        Picker(selection: videoFPS) {
-                            Text(verbatim: "30Hz").tag(30)
-                            Text(verbatim: "60Hz").tag(60)
-                            Text(verbatim: "120Hz").tag(120)
-                        } label: {
-                            Text("lc.settings.wallpaper.videoFPS".loc)
+                        // Caps above the source rate would
+                        // change nothing (transcoding never
+                        // duplicates frames), so they grey
+                        // out instead of pretending to work.
+                        HStack(spacing: 2) {
+                            ForEach([30, 60, 120], id: \.self) { fps in
+                                let allowed = fps <= wallpaper.maxSelectableVideoFPS
+                                Button {
+                                    wallpaper.setVideoFPS(fps)
+                                } label: {
+                                    Text(verbatim: "\(fps)Hz")
+                                        .font(.subheadline)
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 6)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: 7)
+                                                .fill(wallpaper.videoFPS == fps
+                                                      ? Color(UIColor.systemBackground)
+                                                      : Color.clear)
+                                                .shadow(color: wallpaper.videoFPS == fps ? Color.black.opacity(0.12) : .clear, radius: 2, y: 1)
+                                        )
+                                        .foregroundStyle(allowed ? Color.primary : Color.secondary.opacity(0.5))
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(!allowed)
+                            }
                         }
-                        .pickerStyle(.segmented)
+                        .padding(2)
+                        .background(RoundedRectangle(cornerRadius: 9).fill(Color(UIColor.tertiarySystemFill)))
                     }
                 } footer: {
                     if wallpaper.videoRetranscodeFailed {
@@ -115,13 +136,6 @@ struct LCWallpaperSettingsView: View {
         )
     }
 
-    /// The frame rate choice, as `videoResolution`.
-    private var videoFPS: Binding<Int> {
-        Binding(
-            get: { wallpaper.videoFPS },
-            set: { wallpaper.setVideoFPS($0) }
-        )
-    }
 }
 
 /// The wallpaper as the app list shows it, small and in

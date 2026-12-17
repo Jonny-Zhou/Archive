@@ -139,6 +139,28 @@ final class LCWallpaperStore: ObservableObject {
         videoSourceFPS.map { min($0, videoFPS) }
     }
 
+    /// The highest frame-rate cap worth offering for
+    /// the current source: transcoding never duplicates
+    /// frames, so a cap above the source rate changes
+    /// nothing. Source ≤30 → 30 only; ≤60 → 30/60;
+    /// above 60 → all. Unknown source allows all.
+    var maxSelectableVideoFPS: Int {
+        guard let source = videoSourceFPS else {
+            return 120
+        }
+        return source <= 30 ? 30 : source <= 60 ? 60 : 120
+    }
+
+    /// Keeps the chosen cap inside what the current
+    /// source can use, clamping to the highest allowed
+    /// (and re-transcoding) when a slower source made
+    /// the old choice meaningless.
+    private func clampVideoFPSSelection() {
+        if videoFPS > maxSelectableVideoFPS {
+            setVideoFPS(maxSelectableVideoFPS)
+        }
+    }
+
     /// The stored video's pixel size (its track's
     /// natural size with rotation applied), read off
     /// the main thread during loads. Nil for a photo
@@ -471,6 +493,7 @@ final class LCWallpaperStore: ObservableObject {
                     UserDefaults.standard.removeObject(forKey: LCWallpaperFile.videoSourceFPSKey)
                 }
                 self.videoSourceFPS = sourceFPS
+                self.clampVideoFPSSelection()
                 self.videoPixelSize = preparedPixelSize
                 LCWallpaperFile.saveOriginal(stagedOriginal)
                 UserDefaults.standard.set(LCWallpaperMediaType.video.rawValue, forKey: Self.mediaTypeKey)
@@ -566,7 +589,7 @@ final class LCWallpaperStore: ObservableObject {
     /// from its kept original as `setVideoResolution`
     /// does.
     func setVideoFPS(_ fps: Int) {
-        guard [30, 60, 120].contains(fps), fps != videoFPS else {
+        guard [30, 60, 120].contains(fps), fps <= maxSelectableVideoFPS, fps != videoFPS else {
             return
         }
         let oldEffective = effectiveVideoFPS
@@ -806,7 +829,14 @@ final class LCWallpaperStore: ObservableObject {
             // The frame rate was read during the detached
             // load: reading an asset's tracks here would
             // block the main thread mid-exit.
-            self.videoSourceFPS = loaded?.videoURL == nil ? nil : (LCWallpaperFile.savedVideoSourceFPS ?? loaded?.sourceFPS)
+            // The fresh read wins over the saved value:
+            // older builds saved a nominal-only rate
+            // that under-reported interpolated sources.
+            self.videoSourceFPS = loaded?.videoURL == nil ? nil : (loaded?.sourceFPS ?? LCWallpaperFile.savedVideoSourceFPS)
+            if let fresh = self.videoSourceFPS {
+                UserDefaults.standard.set(fresh, forKey: LCWallpaperFile.videoSourceFPSKey)
+            }
+            self.clampVideoFPSSelection()
             self.videoPixelSize = loaded?.videoPixelSize
             self.hasVideoOriginal = now.hasOriginal
             self.videoRetranscodeFailed = false
@@ -860,8 +890,12 @@ final class LCWallpaperStore: ObservableObject {
             self.sourceIsLivePhoto = loaded.videoURL != nil && LCWallpaperFile.savedSourceIsLivePhoto
             self.isCustom = true
             self.wallpaperRevision += 1
-            if loaded.videoURL != nil, self.videoSourceFPS == nil {
-                self.videoSourceFPS = loaded.sourceFPS
+            if loaded.videoURL != nil {
+                if let fresh = loaded.sourceFPS {
+                    self.videoSourceFPS = fresh
+                    UserDefaults.standard.set(fresh, forKey: LCWallpaperFile.videoSourceFPSKey)
+                }
+                self.clampVideoFPSSelection()
             }
             self.videoPixelSize = loaded.videoPixelSize
         }
@@ -1339,15 +1373,84 @@ enum LCWallpaperVideo {
         }
     }
 
-    /// A video file's frame rate, rounded, when its
-    /// video track reports one.
+    /// A video file's frame rate. `nominalFrameRate`
+    /// alone under-reports interpolated and
+    /// variable-rate tracks (a 120fps file can claim
+    /// 30), so the rate is the highest of the nominal
+    /// rate, the minimum frame duration's rate, and a
+    /// counted rate over the first seconds of samples,
+    /// snapped to a standard rate when close.
     static func sourceFrameRate(of url: URL) -> Int? {
         let asset = AVURLAsset(url: url)
-        guard let track = asset.tracks(withMediaType: .video).first,
-              track.nominalFrameRate > 0 else {
+        guard let track = asset.tracks(withMediaType: .video).first else {
             return nil
         }
-        return max(1, Int(track.nominalFrameRate.rounded()))
+        return frameRate(of: track, in: asset)
+    }
+
+    static func frameRate(of track: AVAssetTrack, in asset: AVAsset) -> Int? {
+        var candidates: [Double] = []
+        if track.nominalFrameRate > 0 {
+            candidates.append(Double(track.nominalFrameRate))
+        }
+        let minDuration = track.minFrameDuration
+        if minDuration.isValid, minDuration.seconds > 0 {
+            candidates.append(1 / minDuration.seconds)
+        }
+        if let counted = countedFrameRate(of: track, in: asset) {
+            candidates.append(counted)
+        }
+        guard let best = candidates.max(), best > 0 else {
+            return nil
+        }
+        return snappedFrameRate(best)
+    }
+
+    /// Counts sample buffers over the first two seconds
+    /// (or the whole track when shorter) for a rate no
+    /// header field can misreport.
+    private static func countedFrameRate(of track: AVAssetTrack, in asset: AVAsset) -> Double? {
+        let duration = asset.duration.seconds
+        guard duration > 0 else {
+            return nil
+        }
+        let span = min(2.0, duration)
+        guard let reader = try? AVAssetReader(asset: asset) else {
+            return nil
+        }
+        reader.timeRange = CMTimeRange(start: .zero, duration: CMTime(seconds: span, preferredTimescale: 600))
+        let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
+        output.alwaysCopiesSampleData = false
+        guard reader.canAdd(output) else {
+            return nil
+        }
+        reader.add(output)
+        guard reader.startReading() else {
+            return nil
+        }
+        var count = 0
+        var lastPTS = 0.0
+        while count < 600, let sample = output.copyNextSampleBuffer() {
+            count += 1
+            lastPTS = CMSampleBufferGetPresentationTimeStamp(sample).seconds
+        }
+        reader.cancelReading()
+        guard count > 1, lastPTS > 0 else {
+            return nil
+        }
+        return Double(count - 1) / lastPTS
+    }
+
+    /// Snaps a measured rate to the nearest standard
+    /// rate when within 6% (119.88 → 120, 29.97 → 30),
+    /// else rounds it.
+    private static func snappedFrameRate(_ rate: Double) -> Int {
+        let standards = [12.0, 15, 24, 25, 30, 48, 50, 60, 90, 120, 240]
+        if let nearest = standards.min(by: { abs($0 - rate) < abs($1 - rate) }),
+           abs(nearest - rate) / nearest <= 0.06 {
+            return Int(nearest)
+        }
+        return max(1, Int(rate.rounded()))
     }
 
     /// The video track's pixel size with its rotation
@@ -1511,7 +1614,7 @@ enum LCWallpaperVideo {
         composition.instructions = [instruction]
         composition.renderSize = renderSize
         composition.renderScale = 1
-        let sourceFPS = track.nominalFrameRate > 0 ? Double(track.nominalFrameRate) : Double(settings.fpsCap)
+        let sourceFPS = frameRate(of: track, in: asset).map(Double.init) ?? Double(settings.fpsCap)
         let fps = max(1, Int(min(sourceFPS, Double(settings.fpsCap)).rounded()))
         composition.frameDuration = CMTime(value: 1, timescale: CMTimeScale(fps))
         return composition
