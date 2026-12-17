@@ -35,6 +35,108 @@ bool isSharedBundle = false;
 bool isSideStore = false;
 bool sideStoreExist = false;
 
+// SideStoreTranslator 平铺迁移（3.8.15.13）：翻译模块统一平铺在 Tweaks 根目录
+// （与 LCDesktop.dylib 同规矩），不再单独建 Tweaks/SideStoreTranslator/ 文件夹。
+// 版本从 dylib 二进制的 STVersionMarker 读出；1.0.0 无标记，按 1.0.0 处理。
+static NSString *LCSSTVersionOfDylib(NSString *path) {
+    NSData *data = [NSData dataWithContentsOfFile:path];
+    if (!data.length) return nil;
+    NSData *marker = [@"STVersionMarker:" dataUsingEncoding:NSUTF8StringEncoding];
+    NSRange r = [data rangeOfData:marker options:0 range:NSMakeRange(0, data.length)];
+    if (r.location == NSNotFound) return @"1.0.0";
+    NSUInteger start = NSMaxRange(r);
+    NSUInteger maxLen = MIN((NSUInteger)16, data.length - start);
+    const char *bytes = (const char *)data.bytes + start;
+    NSUInteger len = 0;
+    while (len < maxLen && ((bytes[len] >= '0' && bytes[len] <= '9') || bytes[len] == '.')) len++;
+    if (!len) return @"1.0.0";
+    return [[NSString alloc] initWithBytes:bytes length:len encoding:NSUTF8StringEncoding];
+}
+
+static NSComparisonResult LCSSTCompareVersions(NSString *a, NSString *b) {
+    NSArray<NSString *> *pa = [a componentsSeparatedByString:@"."];
+    NSArray<NSString *> *pb = [b componentsSeparatedByString:@"."];
+    NSUInteger n = MAX(pa.count, pb.count);
+    for (NSUInteger i = 0; i < n; i++) {
+        NSInteger va = i < pa.count ? pa[i].integerValue : 0;
+        NSInteger vb = i < pb.count ? pb[i].integerValue : 0;
+        if (va != vb) return va > vb ? NSOrderedDescending : NSOrderedAscending;
+    }
+    return NSOrderedSame;
+}
+
+// 候选 = 平铺启用/禁用、旧文件夹启用/禁用、内置副本；按内嵌版本取新
+// （同版本优先级：平铺 > 旧文件夹 > 内置，不降级）；任一禁用副本存在即
+// 视为用户已禁用，最终装到平铺禁用路径。胜出副本装好后删旧文件夹与多余
+// 变体。无旧文件夹时只做常规播种。任何失败都不阻断启动。
+static void LCSSTMigrateToFlat(NSString *tweakFolder, NSString *embeddedPath) {
+    @try {
+        NSFileManager *fm = [NSFileManager defaultManager];
+        NSString *flat = [tweakFolder stringByAppendingPathComponent:@"SideStoreTranslator.dylib"];
+        NSString *flatDisabled = [flat stringByAppendingString:@".disabled"];
+        NSString *oldDir = [tweakFolder stringByAppendingPathComponent:@"SideStoreTranslator"];
+        NSString *oldFlat = [oldDir stringByAppendingPathComponent:@"SideStoreTranslator.dylib"];
+        NSString *oldDisabled = [oldFlat stringByAppendingString:@".disabled"];
+        BOOL hasFlat = [fm fileExistsAtPath:flat];
+        BOOL hasFlatDisabled = [fm fileExistsAtPath:flatDisabled];
+        BOOL hasOld = [fm fileExistsAtPath:oldFlat];
+        BOOL hasOldDisabled = [fm fileExistsAtPath:oldDisabled];
+        BOOL hasEmbedded = embeddedPath.length && [fm fileExistsAtPath:embeddedPath];
+        if (!hasOld && !hasOldDisabled) {
+            if (!hasFlat && !hasFlatDisabled && hasEmbedded) {
+                [fm createDirectoryAtPath:tweakFolder withIntermediateDirectories:YES attributes:nil error:nil];
+                if ([fm copyItemAtPath:embeddedPath toPath:flat error:nil]) {
+                    NSLog(@"[LCBootstrap] SideStoreTranslator seeded flat");
+                }
+            }
+            return;
+        }
+        BOOL disabled = hasFlatDisabled || hasOldDisabled;
+        NSString *finalPath = disabled ? flatDisabled : flat;
+        NSArray<NSString *> *candidates = @[flat, flatDisabled, oldFlat, oldDisabled, embeddedPath ?: @""];
+        NSString *best = nil;
+        NSString *bestVersion = nil;
+        for (NSString *cand in candidates) {
+            if (!cand.length || ![fm fileExistsAtPath:cand]) continue;
+            NSString *v = LCSSTVersionOfDylib(cand);
+            if (!v) continue;
+            if (!best || LCSSTCompareVersions(v, bestVersion) == NSOrderedDescending) {
+                best = cand;
+                bestVersion = v;
+            }
+        }
+        if (!best) return;
+        BOOL installed = [best isEqualToString:finalPath];
+        if (!installed) {
+            [fm createDirectoryAtPath:tweakFolder withIntermediateDirectories:YES attributes:nil error:nil];
+            NSString *staging = [tweakFolder stringByAppendingPathComponent:@".sst-migrate-staging"];
+            [fm removeItemAtPath:staging error:nil];
+            if ([fm copyItemAtPath:best toPath:staging error:nil]) {
+                [fm removeItemAtPath:finalPath error:nil];
+                installed = [fm moveItemAtPath:staging toPath:finalPath error:nil];
+                if (!installed) [fm removeItemAtPath:staging error:nil];
+            }
+        }
+        if (!installed) {
+            NSLog(@"[LCBootstrap] SideStoreTranslator flat migration failed, keeping old layout");
+            return;
+        }
+        NSString *otherFlat = disabled ? flat : flatDisabled;
+        if (![otherFlat isEqualToString:finalPath]) [fm removeItemAtPath:otherFlat error:nil];
+        [fm removeItemAtPath:oldFlat error:nil];
+        [fm removeItemAtPath:oldDisabled error:nil];
+        NSArray *left = [fm contentsOfDirectoryAtPath:oldDir error:nil];
+        if (left.count == 0) {
+            [fm removeItemAtPath:oldDir error:nil];
+        } else {
+            NSLog(@"[LCBootstrap] SideStoreTranslator old folder kept (non-empty: %@)", left);
+        }
+        NSLog(@"[LCBootstrap] SideStoreTranslator migrated to flat version=%@ disabled=%d", bestVersion, disabled);
+    } @catch (NSException *e) {
+        NSLog(@"[LCBootstrap] SideStoreTranslator migration exception: %@", e.reason ?: @"");
+    }
+}
+
 @implementation NSUserDefaults(LiveContainer)
 + (instancetype)lcUserDefaults {
     return lcUserDefaults;
@@ -728,8 +830,9 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
         tweakLoaderLoaded = true;
         dlopen([lcMainBundle.bundlePath stringByAppendingPathComponent:@"Frameworks/TweakLoader.dylib"].UTF8String, RTLD_LAZY|RTLD_GLOBAL);
         // SideStoreTranslator：二合一内置的 SideStore 汉化模块。
-        // 首次打开 SideStore 时把内置副本播种到 Tweaks（模块列表可见、可禁用、可在线更新），
-        // 之后优先载入 Tweaks 副本；载入失败回退内置副本。用户禁用（.disabled）时不载入。
+        // 平铺播种到 Tweaks 根目录（模块列表可见、可禁用、可在线更新），旧版
+        // Tweaks/SideStoreTranslator/ 文件夹副本按版本取新迁移后删除。
+        // 优先载入平铺副本；载入失败回退内置副本。用户禁用（.disabled）时不载入。
         NSString *sstDataDir = [docPath stringByAppendingPathComponent:@"SideStoreTranslator"];
         setenv("LC_SST_DATA_DIR", sstDataDir.UTF8String, 1);
         [fm createDirectoryAtPath:sstDataDir withIntermediateDirectories:YES attributes:nil error:nil];
@@ -738,10 +841,7 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
             : [lcMainBundle.bundlePath stringByAppendingPathComponent:@"Frameworks/SideStoreTranslator.dylib"];
         NSString *sstTweaks = [tweakFolder stringByAppendingPathComponent:@"SideStoreTranslator.dylib"];
         NSString *sstDisabled = [sstTweaks stringByAppendingString:@".disabled"];
-        if (![fm fileExistsAtPath:sstTweaks] && ![fm fileExistsAtPath:sstDisabled] && [fm fileExistsAtPath:sstEmbedded]) {
-            [fm createDirectoryAtPath:tweakFolder withIntermediateDirectories:YES attributes:nil error:nil];
-            [fm copyItemAtPath:sstEmbedded toPath:sstTweaks error:nil];
-        }
+        LCSSTMigrateToFlat(tweakFolder, sstEmbedded);
         if (![fm fileExistsAtPath:sstDisabled]) {
             void *sstHandle = NULL;
             if ([fm fileExistsAtPath:sstTweaks]) {
@@ -1008,6 +1108,18 @@ int LiveContainerMain(int argc, char *argv[]) {
     
     if(sideStoreExist) {
         void* sideStoreHandle = dlopen("@executable_path/Frameworks/SideStoreSupport.framework/SideStoreSupport", RTLD_LAZY);
+        // SideStoreTranslator 平铺迁移：赶在 TweakLoader 载入模块之前，
+        // 让模块列表与在线更新安装都只认平铺路径。
+        NSString *sstTweakFolder = nil;
+        if (isSharedBundle) {
+            NSURL *appGroupPath = [NSFileManager.defaultManager containerURLForSecurityApplicationGroupIdentifier:[LCSharedUtils appGroupID]];
+            sstTweakFolder = [appGroupPath.path stringByAppendingPathComponent:@"LiveContainer/Tweaks"];
+        } else {
+            NSString *docPath = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].lastObject.path;
+            sstTweakFolder = [docPath stringByAppendingPathComponent:@"Tweaks"];
+        }
+        NSString *sstEmbedded = [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"Frameworks/SideStoreTranslator.dylib"];
+        LCSSTMigrateToFlat(sstTweakFolder, sstEmbedded);
     }
 
     if ([lcUserDefaults boolForKey:@"LCLoadTweaksToSelf"]) {

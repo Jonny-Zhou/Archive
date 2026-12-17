@@ -146,6 +146,18 @@ final class LCWallpaperStore: ObservableObject {
     /// new wallpaper over the old one's files).
     @Published private(set) var videoRevision = 0
 
+    /// Counts every commit that changes what picture or
+    /// video the wallpaper is: a photo or video set here,
+    /// the default chosen, the saved one loading, and a
+    /// reload picking up files written outside the store.
+    /// The background view keys its content's identity on
+    /// this, so a commit rebuilds the picture layer
+    /// outright instead of relying on the image instance
+    /// diffing — a reload that lands while the LCDesktop
+    /// desktop covers the app list otherwise leaves the
+    /// old picture on screen until the tab is switched.
+    @Published private(set) var wallpaperRevision = 0
+
     /// Whether the current video wallpaper's original
     /// file is kept beside the transcoded one, so the
     /// resolution and frame rate choices can re-transcode
@@ -290,6 +302,7 @@ final class LCWallpaperStore: ObservableObject {
                 self.videoRetranscodeFailed = false
                 self.videoSourceFPS = nil
                 UserDefaults.standard.removeObject(forKey: LCWallpaperFile.videoSourceFPSKey)
+                self.wallpaperRevision += 1
                 self.lastStamp = LCWallpaperFile.currentStamp()
             }
         } catch {
@@ -378,6 +391,7 @@ final class LCWallpaperStore: ObservableObject {
                 self.isCustom = true
                 self.hasVideoOriginal = LCWallpaperFile.savedOriginalURL != nil
                 self.videoRetranscodeFailed = false
+                self.wallpaperRevision += 1
                 self.lastStamp = LCWallpaperFile.currentStamp()
                 return true
             }
@@ -436,6 +450,7 @@ final class LCWallpaperStore: ObservableObject {
             videoRetranscodeFailed = false
             videoSourceFPS = nil
             UserDefaults.standard.removeObject(forKey: LCWallpaperFile.videoSourceFPSKey)
+            wallpaperRevision += 1
             lastStamp = LCWallpaperFile.currentStamp()
         }
     }
@@ -510,6 +525,7 @@ final class LCWallpaperStore: ObservableObject {
                 let url = try LCWallpaperFile.replaceVideo(video)
                 self.videoURL = url
                 self.videoRevision += 1
+                self.wallpaperRevision += 1
                 self.videoRetranscodeFailed = false
                 self.lastStamp = LCWallpaperFile.currentStamp()
             } catch {
@@ -640,6 +656,13 @@ final class LCWallpaperStore: ObservableObject {
                 self.sourceIsLivePhoto = false
                 self.isCustom = false
             }
+            // The picture or video changed under a view
+            // that may be covered right now (the desktop
+            // just went away): bump the revision so the
+            // background view rebuilds its content with
+            // the new wallpaper instead of waiting for a
+            // tab switch to repaint it.
+            self.wallpaperRevision += 1
             if self.dimsInDarkMode != now.dimmed {
                 self.dimsInDarkMode = now.dimmed
             }
@@ -696,6 +719,7 @@ final class LCWallpaperStore: ObservableObject {
             self.mediaType = loaded.videoURL == nil ? .image : .video
             self.sourceIsLivePhoto = loaded.videoURL != nil && LCWallpaperFile.savedSourceIsLivePhoto
             self.isCustom = true
+            self.wallpaperRevision += 1
             if let videoURL = loaded.videoURL, self.videoSourceFPS == nil {
                 self.videoSourceFPS = LCWallpaperVideo.sourceFrameRate(of: videoURL)
             }

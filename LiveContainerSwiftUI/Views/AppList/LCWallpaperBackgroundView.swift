@@ -11,11 +11,14 @@
 //  poster frame, and only while it can actually be seen:
 //  this tab on screen, the app active, no guest window or
 //  LCDesktop desktop covering it. Hidden, it is paused
-//  and costs nothing. Appearing, and the scene becoming
-//  active again, also ask the store to pick up a
-//  wallpaper written outside it (LCDesktop writes the
-//  files directly), so a change made there shows here
-//  without a relaunch.
+//  and costs nothing. Appearing, the scene becoming
+//  active again, and this window becoming key again
+//  also ask the store to pick up a wallpaper written
+//  outside it (LCDesktop writes the files directly),
+//  and every store commit rebuilds the picture stack
+//  by revision, so a change made there shows here the
+//  moment the desktop goes away — no relaunch, no tab
+//  switch.
 //
 
 import AVFoundation
@@ -65,6 +68,14 @@ struct LCWallpaperBackgroundView: View {
                         Color.black
                             .opacity(isDimmed ? LCWallpaperStore.dimming : 0)
                     }
+                    // A new wallpaper rebuilds this stack
+                    // outright: the store bumps the revision
+                    // on every commit, so a reload landing
+                    // while the desktop covers this tab
+                    // still repaints the moment the desktop
+                    // goes away, with no tab switch needed.
+                    // The transition crossfades old into new.
+                    .id(wallpaper.wallpaperRevision)
                     .transition(.opacity)
                 }
             }
@@ -89,6 +100,20 @@ struct LCWallpaperBackgroundView: View {
             }
             .onChange(of: wallpaper.videoRevision) { _ in
                 isPosterHidden = false
+            }
+            .onChange(of: wallpaper.wallpaperRevision) { _ in
+                // The rebuilt stack's player starts over,
+                // so its poster shows until the first
+                // frame lands again.
+                isPosterHidden = false
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIWindow.didBecomeKeyNotification)) { _ in
+                // This window is frontmost again (the
+                // desktop went away, a guest closed):
+                // re-check the files in case a change
+                // landed while it was covered. The stamp
+                // check makes this free when nothing moved.
+                wallpaper.reloadIfChanged()
             }
     }
 }
