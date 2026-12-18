@@ -9,6 +9,7 @@
 | `LiveContainer_LC` | LiveContainer（Jonny 线，3.8.15.x，终版 3.8.15.33） | 主分支 `LiveContainer_LC`；子分支 `LiveContainer_LC-<原分支名>`（如 `LiveContainer_LC-publish-3.8.15.33`）；标签 `LiveContainer_LC/<原标签>` |
 | `LiveContainer_vaeann` | LiveContainer（vaeann 线，终版 3.8.15.117） | 主分支 `LiveContainer_vaeann`；子分支 `LiveContainer_vaeann-lchome`、`LiveContainer_vaeann-lc-release`、`LiveContainer_vaeann-pages`；标签 `LiveContainer_vaeann/1.0`、`/archive-2026-12-15`、`/nightly` |
 | `zContainer_ZC` | zContainer（2.0.0.x，终版 2.0.0.50） | 主分支 `zContainer_ZC`（原 zcontainer 分支）；子分支 `zContainer_ZC-main`、`zContainer_ZC-zc-release`、`zContainer_ZC-zc-intents`、`zContainer_ZC-icon-car-build`；标签 `zContainer_ZC/zc-1.1` |
+| `translator-original-backup` | SideStore 汉化模块原版文件备份 | 分支 `translator-original-backup`：`SideStoreTranslator.dylib` + `zh-Hans.json`（原版原件，手动导入用） |
 
 ## 封存发布（release）
 
